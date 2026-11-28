@@ -664,10 +664,6 @@ bool shouldPersistRuntimeTrace(const std::string &event, size_t sequence) {
         event.find("B149_") != std::string::npos ||
         event.find("B152_") != std::string::npos ||
         event.find("XENOS_GPU_GUEST_RESOLVE_REJECT") != std::string::npos) return true;
-    if (event.find("XOWUE_INPUT_HOST_STATE") != std::string::npos) {
-        static std::atomic<uint32_t> count{0u};
-        return count.fetch_add(1u, std::memory_order_relaxed) < 128u;
-    }
     if (event.find("XOWUE_INPUT_POLLED") != std::string::npos) {
         static std::atomic<uint32_t> count{0u};
         return count.fetch_add(1u, std::memory_order_relaxed) < 128u;
@@ -5481,20 +5477,6 @@ extern "C" void xowue_set_touch_controller_state(
             .fetch_add(1u, std::memory_order_relaxed);
     }
     if (changed) queueTouchKeystrokeTransitions(previous, current);
-    if (changed) {
-        static std::atomic<uint32_t> hostStateLogs{0u};
-        const uint32_t sample = hostStateLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
-        if (sample <= 128u) {
-            char event[256];
-            std::snprintf(event, sizeof(event),
-                "XOWUE_INPUT_HOST_STATE sample=%u packet=%u buttons=0x%04X "
-                "a_down=%u left_trigger=%u right_trigger=%u",
-                sample, current.packetNumber, current.buttons & 0xFFFFu,
-                (current.buttons & kXInputGamepadA) != 0u ? 1u : 0u,
-                current.leftTrigger, current.rightTrigger);
-            recordRuntimeTrace(event);
-        }
-    }
 }
 
 extern "C" int xowue_set_runtime_trace_path(const char *path) {

@@ -229,16 +229,11 @@ assert 'navigation.exit tapped: dispatching native cancellation' in ui
 assert vulkan.count("UILabel *_fpsLabel;") == 1
 assert "g_xowue_guest_frame_count" in vulkan
 assert "XOWUE_GAME_FPS fps=" in vulkan
-input_start = engine.index('extern "C" void xowue_set_touch_controller_state(')
-input_end = engine.index('extern "C" int xowue_set_runtime_trace_path', input_start)
-input_setter = engine[input_start:input_end]
-assert "XOWUE_INPUT_HOST_STATE" in input_setter
-assert "kXInputGamepadA" in input_setter
 trace_filter_start = engine.index("bool shouldPersistRuntimeTrace(")
 trace_filter_end = engine.index("\nvoid persistRuntimeTrace", trace_filter_start)
 trace_filter = engine[trace_filter_start:trace_filter_end]
-assert 'event.find("XOWUE_INPUT_HOST_STATE")' in trace_filter
 assert 'event.find("XOWUE_INPUT_POLLED")' in trace_filter
+assert 'event.find("XOWUE_INPUT_POLL count=")' in trace_filter
 assert "g_xowue_game_vdswap_request_count" in vulkan
 assert "guest_vdswap_calls=" in vulkan
 assert "xowue_vulkan_backend_game_vdswap_request" in engine
