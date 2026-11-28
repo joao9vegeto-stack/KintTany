@@ -98,7 +98,6 @@ void xowue_note_scratch_reg4_write(uint32_t address, uint32_t value) {
 void pumpGuestXenosRingBuffer();
 static uint32_t loadGuestBe32(const uint8_t *base, uint32_t address);
 static void storeGuestBe32(uint8_t *base, uint32_t address, uint32_t value);
-static bool xowue_stream_logical_end(uint8_t *base, uint32_t object, uint32_t &logicalEnd);
 // Spinlock helpers are defined with the kernel runtime below, but are also
 // called by the earlier import dispatcher; declare the shared guest ABI here.
 static bool tryAcquireGuestSpinLock(uint8_t *base, uint32_t address, uint32_t owner);
@@ -638,29 +637,6 @@ std::atomic<bool> g_schedulerStopRequested{false};
 std::atomic<bool> g_fatalPpcDispatchSeen{false};
 std::mutex g_fatalPpcDispatchMutex;
 std::string g_fatalPpcDispatchEvent;
-std::atomic<bool> g_xowueExpEofZeroEnabled{false};
-std::mutex g_b150EofZeroMutex;
-uint32_t g_b150ZeroBufferAddress = 0u;
-uint32_t g_b150PastEndRequests = 0u;
-uint32_t g_b150AppliedCount = 0u;
-uint32_t g_b150AppliedLogCount = 0u;
-bool g_b150RunawayLogged = false;
-std::mutex g_b162StreamSkipMutex;
-std::unordered_map<uint32_t, uint32_t> g_b162StreamSkipScratchAddresses;
-std::atomic<uint32_t> g_b162StreamSkipBeginLogs{0u};
-std::atomic<uint32_t> g_b162StreamSkipEofLogs{0u};
-std::atomic<uint32_t> g_b162StreamSkipDoneLogs{0u};
-struct XowueB163StreamEofHandoff {
-    bool pending = false;
-    uint32_t object = 0u;
-    uint32_t cursor = 0u;
-    uint32_t logicalEnd = 0u;
-    uint32_t callsite = 0u;
-};
-thread_local XowueB163StreamEofHandoff g_b163StreamEofHandoff{};
-thread_local bool g_b164StreamSkipAbortOuterPending = false;
-std::atomic<uint32_t> g_b163StreamEofArmLogs{0u};
-std::atomic<uint32_t> g_b163StreamEofExitLogs{0u};
 // Host-side latch survives the interval before xowue_boot_xex creates its session.
 std::atomic<bool> g_hostStopRequested{false};
 std::atomic<bool> g_runtimeSessionPoisoned{false};
@@ -686,12 +662,20 @@ bool shouldPersistRuntimeTrace(const std::string &event, size_t sequence) {
     // persisted; these producers already cap their sample counts.
     if (event.find("B148_") != std::string::npos ||
         event.find("B149_") != std::string::npos ||
-        event.find("B150_") != std::string::npos ||
         event.find("B152_") != std::string::npos ||
-        event.find("B162_") != std::string::npos ||
-        event.find("B163_") != std::string::npos ||
-        event.find("B164_") != std::string::npos ||
         event.find("XENOS_GPU_GUEST_RESOLVE_REJECT") != std::string::npos) return true;
+    if (event.find("XOWUE_INPUT_HOST_STATE") != std::string::npos) {
+        static std::atomic<uint32_t> count{0u};
+        return count.fetch_add(1u, std::memory_order_relaxed) < 128u;
+    }
+    if (event.find("XOWUE_INPUT_POLLED") != std::string::npos) {
+        static std::atomic<uint32_t> count{0u};
+        return count.fetch_add(1u, std::memory_order_relaxed) < 128u;
+    }
+    if (event.find("XOWUE_INPUT_POLL count=") != std::string::npos) {
+        static std::atomic<uint32_t> count{0u};
+        return count.fetch_add(1u, std::memory_order_relaxed) < 32u;
+    }
     if (event.find("XOWUE_XAUDIO_") != std::string::npos)
         return g_xaudioTraceLogs.fetch_add(1u, std::memory_order_relaxed) < 96u;
     if (event.find("XOWUE_AOT_HOT_FUNCTION") != std::string::npos) {
@@ -720,7 +704,7 @@ bool shouldPersistRuntimeTrace(const std::string &event, size_t sequence) {
         static std::atomic<uint32_t> count{0u};
         return count.fetch_add(1u, std::memory_order_relaxed) < 8u;
     }
-    if (event.find("XOWUE_VDSWAP_PACKET_QUEUED") != std::string::npos) {
+    if (event.find("XOWUE_VDSWAP_PACKET_PREPARED") != std::string::npos) {
         static std::atomic<uint32_t> count{0u};
         return count.fetch_add(1u, std::memory_order_relaxed) < 8u;
     }
@@ -4957,35 +4941,6 @@ void xowue_trace_stream_eof_poll_b149(PPCContext &ctx, uint8_t *base) {
         return;
     }
 
-    // Build 163: link the actual one-byte EOF read in the UE3 parser to the
-    // following outer-loop iteration. At this callsite r22 is a wrapper;
-    // ctx.r3 is the real indexed stream object.
-    constexpr uint32_t kB163IgnoredByteReadCallsite = 0x82578898u;
-    uint32_t logicalEnd = 0u;
-    if (ctx.lr == kB163IgnoredByteReadCallsite && requested == 1u &&
-        cursor >= currentWindowEnd &&
-        xowue_stream_logical_end(base, object, logicalEnd) &&
-        cursor >= logicalEnd) {
-        g_b163StreamEofHandoff.pending = true;
-        g_b163StreamEofHandoff.object = object;
-        g_b163StreamEofHandoff.cursor = cursor;
-        g_b163StreamEofHandoff.logicalEnd = logicalEnd;
-        g_b163StreamEofHandoff.callsite = static_cast<uint32_t>(ctx.lr);
-
-        const uint32_t armSample =
-            g_b163StreamEofArmLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
-        if (armSample <= 8u) {
-            char handoffEvent[288];
-            std::snprintf(handoffEvent, sizeof(handoffEvent),
-                "B163_STREAM_EOF_HANDOFF_ARMED thread=%u obj=0x%08X "
-                "cursor=0x%08X logical_end=0x%08X requested=%u callsite=0x%08X",
-                g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId,
-                object, cursor, logicalEnd, requested,
-                static_cast<uint32_t>(ctx.lr));
-            recordRuntimeTrace(handoffEvent);
-        }
-    }
-
     if (windowCoversRequest) {
         logSkip("window_covers_request", UINT32_MAX);
         return;
@@ -5186,377 +5141,6 @@ void xowue_trace_chunk_entry(PPCContext &ctx, uint8_t *base) {
     recordRuntimeTrace(event);
 }
 
-// Build 150: intercept only an out-of-table chunk request past every indexed window.
-// sub_82575480 copies from [obj+156] + cursor - [obj+140], then advances [obj+136].
-bool xowue_exp_eof_zero_apply(PPCContext &ctx, uint8_t *base) {
-    if (!base || !g_xowueExpEofZeroEnabled.load(std::memory_order_acquire))
-        return false;
-    const uint32_t object = ctx.r3.u32;
-    const uint32_t index = ctx.r4.u32;
-    if (object == 0u || !validGuestRange(object, 176u))
-        return false;
-
-    const uint32_t cursor = loadGuestBe32(base, object + 136u);
-    const uint32_t windowStart = loadGuestBe32(base, object + 140u);
-    const uint32_t windowEnd = loadGuestBe32(base, object + 148u);
-    const uint32_t table = loadGuestBe32(base, object + 172u);
-
-    if (cursor >= windowStart && cursor < windowEnd)
-        return false;
-    // The observed B149 object size (0x280000) can be lower than the indexed
-    // byte cursor (0xBBE556); table end, not this field, is authoritative here.
-    if (table == 0u || !validGuestRange(table, 8u))
-        return false;
-
-    const uint32_t data = loadGuestBe32(base, table);
-    const uint32_t count = loadGuestBe32(base, table + 4u);
-    if (index < count || count == 0u || count > 65536u || data == 0u)
-        return false;
-    const uint64_t tableBytes = static_cast<uint64_t>(count) * 16u;
-    if (!validGuestRange(data, tableBytes))
-        return false;
-
-    bool haveLastWindow = false;
-    uint64_t lastWindowEnd = 0u;
-    uint64_t maxWindowEnd = 0u;
-    for (uint32_t entryIndex = 0u; entryIndex < count; ++entryIndex) {
-        const uint64_t entryAddress64 =
-            static_cast<uint64_t>(data) + static_cast<uint64_t>(entryIndex) * 16u;
-        if (entryAddress64 > UINT32_MAX ||
-            !validGuestRange(static_cast<uint32_t>(entryAddress64), 16u))
-            return false;
-        const uint32_t entryAddress = static_cast<uint32_t>(entryAddress64);
-        const uint32_t entryStart = loadGuestBe32(base, entryAddress);
-        const uint32_t entrySize = loadGuestBe32(base, entryAddress + 4u);
-        if (entrySize == 0u || entrySize > 0x400000u)
-            continue;
-        const uint64_t entryEnd = static_cast<uint64_t>(entryStart) + entrySize;
-        if (entryEnd > UINT32_MAX)
-            return false;
-        haveLastWindow = true;
-        lastWindowEnd = entryEnd;
-        maxWindowEnd = std::max(maxWindowEnd, entryEnd);
-        if (cursor >= entryStart && static_cast<uint64_t>(cursor) < entryEnd)
-            return false;
-    }
-    if (!haveLastWindow ||
-        static_cast<uint64_t>(cursor) < lastWindowEnd ||
-        static_cast<uint64_t>(cursor) < maxWindowEnd ||
-        cursor > UINT32_MAX - 0x1000u)
-        return false;
-
-    uint32_t applied = 0u;
-    uint32_t zeroBuffer = 0u;
-    uint32_t beyondEndRequests = 0u;
-    bool logApplied = false;
-    bool logRunaway = false;
-    {
-        std::lock_guard<std::mutex> lock(g_b150EofZeroMutex);
-        if (!g_xowueExpEofZeroEnabled.load(std::memory_order_acquire))
-            return false;
-        if (loadGuestBe32(base, object + 136u) != cursor ||
-            loadGuestBe32(base, object + 172u) != table ||
-            loadGuestBe32(base, table + 4u) != count)
-            return false;
-        const uint32_t currentStart = loadGuestBe32(base, object + 140u);
-        const uint32_t currentEnd = loadGuestBe32(base, object + 148u);
-        if (cursor >= currentStart && cursor < currentEnd)
-            return false;
-
-        beyondEndRequests = ++g_b150PastEndRequests;
-        if (beyondEndRequests > 4096u) {
-            g_xowueExpEofZeroEnabled.store(false, std::memory_order_release);
-            if (!g_b150RunawayLogged) {
-                g_b150RunawayLogged = true;
-                logRunaway = true;
-            }
-        } else {
-            if (g_b150ZeroBufferAddress == 0u)
-                g_b150ZeroBufferAddress = allocateSmallGuestPoolBlock(base, 0x1000u, 0x1000u);
-            zeroBuffer = g_b150ZeroBufferAddress;
-            if (zeroBuffer == 0u || !validGuestRange(zeroBuffer, 0x1000u))
-                return false;
-
-            std::memset(base + zeroBuffer, 0, 0x1000u);
-            storeGuestBe32(base, object + 140u, cursor);
-            storeGuestBe32(base, object + 148u, cursor + 0x1000u);
-            storeGuestBe32(base, object + 156u, zeroBuffer);
-            storeGuestBe32(base, object + 164u, 0u);
-            storeGuestBe32(base, object + 168u, 0u);
-            applied = ++g_b150AppliedCount;
-            if (g_b150AppliedLogCount < 16u) {
-                ++g_b150AppliedLogCount;
-                logApplied = true;
-            }
-        }
-    }
-
-    if (logRunaway) {
-        char event[256];
-        std::snprintf(event, sizeof(event),
-            "B150_EOF_ZERO_RUNAWAY obj=0x%08X cursor=0x%08X last_end=0x%08X "
-            "requests=%u action=disabled",
-            object, cursor, static_cast<uint32_t>(lastWindowEnd), beyondEndRequests);
-        recordRuntimeTrace(event);
-        return false;
-    }
-    if (applied == 0u)
-        return false;
-
-    ctx.r3.u64 = 1ull;
-    if (logApplied) {
-        char event[256];
-        std::snprintf(event, sizeof(event),
-            "B150_EOF_ZERO_APPLIED obj=0x%08X cursor=0x%08X last_end=0x%08X "
-            "applied=%u buffer=0x%08X window_end=0x%08X",
-            object, cursor, static_cast<uint32_t>(lastWindowEnd), applied,
-            zeroBuffer, cursor + 0x1000u);
-        recordRuntimeTrace(event);
-    }
-    return true;
-}
-
-static bool xowue_stream_logical_end(uint8_t *base, uint32_t object, uint32_t &logicalEnd) {
-    if (!base || object == 0u || !validGuestRange(object, 176u))
-        return false;
-    const uint32_t table = loadGuestBe32(base, object + 172u);
-    if (table == 0u || !validGuestRange(table, 8u))
-        return false;
-    const uint32_t data = loadGuestBe32(base, table);
-    const uint32_t count = loadGuestBe32(base, table + 4u);
-    if (data == 0u || count == 0u || count > 65536u)
-        return false;
-    const uint64_t tableBytes = static_cast<uint64_t>(count) * 16u;
-    if (!validGuestRange(data, tableBytes))
-        return false;
-
-    uint64_t maximumEnd = 0u;
-    for (uint32_t i = 0u; i < count; ++i) {
-        const uint64_t entry64 = static_cast<uint64_t>(data) + static_cast<uint64_t>(i) * 16u;
-        if (entry64 > UINT32_MAX ||
-            !validGuestRange(static_cast<uint32_t>(entry64), 16u))
-            return false;
-        const uint32_t entry = static_cast<uint32_t>(entry64);
-        const uint32_t start = loadGuestBe32(base, entry);
-        const uint32_t size = loadGuestBe32(base, entry + 4u);
-        if (size == 0u)
-            continue;
-        const uint64_t end = static_cast<uint64_t>(start) + size;
-        if (end > UINT32_MAX)
-            return false;
-        maximumEnd = std::max(maximumEnd, end);
-    }
-    if (maximumEnd == 0u)
-        return false;
-    logicalEnd = static_cast<uint32_t>(maximumEnd);
-    return true;
-}
-
-static uint32_t xowue_stream_skip_scratch(uint8_t *base, uint32_t threadId) {
-    if (!base)
-        return 0u;
-    std::lock_guard<std::mutex> lock(g_b162StreamSkipMutex);
-    uint32_t &address = g_b162StreamSkipScratchAddresses[threadId];
-    if (address == 0u)
-        address = allocateSmallGuestPoolBlock(base, 0x1000u, 0x1000u);
-    return address != 0u && validGuestRange(address, 0x1000u) ? address : 0u;
-}
-
-// Build 164: a confirmed indexed EOF must unwind the entire UE3 parser. The
-// B163 one-byte loop is only an inner loop; returning to loc_82578574 reads a
-// new property header from synthetic zero bytes and loops forever.
-static void xowue_arm_stream_skip_abort_outer(uint32_t streamObject,
-                                              uint32_t cursor,
-                                              uint32_t logicalEnd,
-                                              uint32_t processed,
-                                              uint32_t totalBytes,
-                                              const char *source) {
-    g_b164StreamSkipAbortOuterPending = true;
-    char event[320];
-    std::snprintf(event, sizeof(event),
-        "B164_STREAM_EOF_ABORT_ARMED thread=%u stream_obj=0x%08X "
-        "outer_target=0x82579100 cursor=0x%08X logical_end=0x%08X "
-        "processed=%u total=%u source=%s action=return_from_parser",
-        g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId,
-        streamObject, cursor, logicalEnd, processed, totalBytes,
-        source ? source : "unknown");
-    recordRuntimeTrace(event);
-}
-
-// Build 162: the verified UE3 parser loop at 0x8257887C repeatedly reads one
-// byte into the same unused local. Batch only within the currently available
-// stream window, and unwind the outer parser when its indexed EOF is confirmed.
-bool xowue_prepare_stream_skip(PPCContext &ctx, uint8_t *base) {
-    ctx.r4.u64 = static_cast<uint64_t>(ctx.r1.u32) + 88u;
-    ctx.r29.u64 = 1u;
-    if (!base)
-        return true;
-
-    const uint64_t countAddress64 = static_cast<uint64_t>(ctx.r1.u32) + 172u;
-    if (countAddress64 > UINT32_MAX ||
-        !validGuestRange(static_cast<uint32_t>(countAddress64), 4u))
-        return true;
-    const uint32_t totalBytes = loadGuestBe32(base, static_cast<uint32_t>(countAddress64));
-    if (static_cast<int32_t>(totalBytes) <= 0) {
-        g_b163StreamEofHandoff.pending = false;
-        ctx.r29.u64 = 0u;
-        return false;
-    }
-    const uint32_t processed = ctx.r31.u32;
-    if (processed >= totalBytes) {
-        g_b163StreamEofHandoff.pending = false;
-        ctx.r29.u64 = 0u;
-        return false;
-    }
-
-    if (g_b163StreamEofHandoff.pending) {
-        const XowueB163StreamEofHandoff handoff = g_b163StreamEofHandoff;
-        g_b163StreamEofHandoff.pending = false;
-
-        uint32_t currentLogicalEnd = 0u;
-        uint32_t currentCursor = 0xFFFFFFFFu;
-        const bool handoffObjectValid = handoff.object != 0u &&
-            validGuestRange(handoff.object, 176u);
-        if (handoffObjectValid)
-            currentCursor = loadGuestBe32(base, handoff.object + 136u);
-        const bool handoffStillAtEof =
-            handoff.callsite == 0x82578898u &&
-            handoffObjectValid &&
-            xowue_stream_logical_end(base, handoff.object, currentLogicalEnd) &&
-            currentLogicalEnd == handoff.logicalEnd &&
-            handoff.cursor >= handoff.logicalEnd &&
-            currentCursor >= currentLogicalEnd;
-        if (handoffStillAtEof) {
-            ctx.r31.u64 = totalBytes;
-            ctx.r29.u64 = 0u;
-            xowue_arm_stream_skip_abort_outer(handoff.object, currentCursor,
-                                               currentLogicalEnd, processed,
-                                               totalBytes, "b163_handoff");
-
-            const uint32_t exitSample =
-                g_b163StreamEofExitLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
-            if (exitSample <= 8u) {
-                char handoffEvent[384];
-                std::snprintf(handoffEvent, sizeof(handoffEvent),
-                    "B163_STREAM_EOF_HANDOFF_EXIT thread=%u stream_obj=0x%08X "
-                    "outer_obj=0x%08X observed_cursor=0x%08X current_cursor=0x%08X "
-                    "logical_end=0x%08X processed=%u total=%u "
-                    "action=abort_outer_parser",
-                    g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId,
-                    handoff.object, ctx.r22.u32, handoff.cursor, currentCursor,
-                    currentLogicalEnd, processed, totalBytes);
-                recordRuntimeTrace(handoffEvent);
-            }
-            return false;
-        }
-    }
-
-    const uint32_t object = ctx.r22.u32;
-    const bool objectValid = object != 0u && validGuestRange(object, 176u);
-    uint32_t cursor = 0xFFFFFFFFu;
-    uint32_t windowStart = 0xFFFFFFFFu;
-    uint32_t windowEnd = 0xFFFFFFFFu;
-    if (objectValid) {
-        cursor = loadGuestBe32(base, object + 136u);
-        windowStart = loadGuestBe32(base, object + 140u);
-        windowEnd = loadGuestBe32(base, object + 148u);
-    }
-
-    if (processed == 0u) {
-        const uint32_t sample =
-            g_b162StreamSkipBeginLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
-        if (sample <= 16u) {
-            char event[256];
-            std::snprintf(event, sizeof(event),
-                "B162_STREAM_BYTE_LOOP_BEGIN thread=%u obj=0x%08X count=%u "
-                "cursor=0x%08X window_start=0x%08X window_end=0x%08X",
-                g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId,
-                object, totalBytes, cursor, windowStart, windowEnd);
-            recordRuntimeTrace(event);
-        }
-    }
-
-    uint32_t logicalEnd = 0u;
-    const bool endValid = objectValid && xowue_stream_logical_end(base, object, logicalEnd);
-    if (endValid && cursor >= logicalEnd) {
-        ctx.r31.u64 = totalBytes;
-        ctx.r29.u64 = 0u;
-        g_b163StreamEofHandoff.pending = false;
-        xowue_arm_stream_skip_abort_outer(object, cursor, logicalEnd,
-                                           processed, totalBytes,
-                                           "b162_indexed_eof");
-        const uint32_t sample =
-            g_b162StreamSkipEofLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
-        if (sample <= 32u) {
-            char event[256];
-            std::snprintf(event, sizeof(event),
-                "B162_STREAM_BYTE_LOOP_EOF thread=%u obj=0x%08X count=%u "
-                "processed=%u remaining=%u cursor=0x%08X logical_end=0x%08X "
-                "action=abort_outer_parser",
-                g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId,
-                object, totalBytes, processed, totalBytes - processed, cursor, logicalEnd);
-            recordRuntimeTrace(event);
-        }
-        return false;
-    }
-
-    const uint32_t remaining = totalBytes - processed;
-    uint32_t chunk = std::min<uint32_t>(remaining, 0x1000u);
-    if (objectValid && cursor >= windowStart && cursor < windowEnd) {
-        chunk = std::min<uint32_t>(chunk, windowEnd - cursor);
-    } else {
-        // Ask the existing stream worker for one byte to open the next window.
-        chunk = 1u;
-    }
-    if (endValid && cursor < logicalEnd)
-        chunk = std::min<uint32_t>(chunk, logicalEnd - cursor);
-    if (chunk == 0u)
-        chunk = 1u;
-
-    const uint32_t threadId = g_currentGuestThread
-        ? g_currentGuestThread->id : g_currentGuestThreadId;
-    const uint32_t scratch = xowue_stream_skip_scratch(base, threadId);
-    if (scratch != 0u)
-        ctx.r4.u64 = scratch;
-    else
-        chunk = 1u;
-    ctx.r29.u64 = chunk;
-    return true;
-}
-
-bool xowue_stream_skip_abort_outer() {
-    if (!g_b164StreamSkipAbortOuterPending)
-        return false;
-    g_b164StreamSkipAbortOuterPending = false;
-    char event[192];
-    std::snprintf(event, sizeof(event),
-        "B164_STREAM_EOF_ABORT_DISPATCH thread=%u target=0x82579100 "
-        "action=return_stream_object",
-        g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId);
-    recordRuntimeTrace(event);
-    return true;
-}
-
-void xowue_trace_stream_skip_done(PPCContext &ctx, uint8_t *base) {
-    const uint32_t sample =
-        g_b162StreamSkipDoneLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
-    if (sample > 16u)
-        return;
-    const uint32_t object = ctx.r22.u32;
-    const uint64_t countAddress64 = static_cast<uint64_t>(ctx.r1.u32) + 172u;
-    const uint32_t totalBytes = base && countAddress64 <= UINT32_MAX &&
-        validGuestRange(static_cast<uint32_t>(countAddress64), 4u)
-            ? loadGuestBe32(base, static_cast<uint32_t>(countAddress64)) : 0xFFFFFFFFu;
-    const uint32_t cursor = base && object != 0u && validGuestRange(object, 140u)
-        ? loadGuestBe32(base, object + 136u) : 0xFFFFFFFFu;
-    char event[192];
-    std::snprintf(event, sizeof(event),
-        "B162_STREAM_BYTE_LOOP_DONE thread=%u obj=0x%08X count=%u cursor=0x%08X",
-        g_currentGuestThread ? g_currentGuestThread->id : g_currentGuestThreadId,
-        object, totalBytes, cursor);
-    recordRuntimeTrace(event);
-}
-
 void xowue_dispatch_indirect(PPCContext &context, uint8_t *base, uint32_t target) {
     // Build 90: retain callback telemetry without replacing native PPC return values.
     if (target == 0x82DC2390u && xowue_82dc2390_observe(context, base)) return;
@@ -5736,11 +5320,10 @@ extern "C" bool xowue_xenos_copy_guest_physical(uint32_t address, void *out, siz
 }
 
 
-// Commit a GPU-generated Xenos resolve into the original guest texture.
-// Only validates and writes bytes produced by actual shaders. No fake pixels.
-// The active VdSwap texture descriptor supplies layout/endian/swizzle.
-// Original format adapters are defined below the PM4 decoder. Forward
-// declarations preserve one exact implementation (not an emulator fallback).
+// Commit GPU-produced resolve pixels into the guest render target.
+// RB_COPY_DEST_INFO and RB_COPY_DEST_PITCH describe the destination format,
+// endian, pitch, and height; shader texture-fetch state describes sampled input
+// textures and must not be used to validate the resolve destination.
 static uint64_t xenosTiledOffset2D(uint32_t x,uint32_t y,
                                    uint32_t pitchAligned,uint32_t bytesPerPixelLog2);
 static void swapXenosPixelEndian(uint8_t* pixel,uint32_t bytesPerPixel,
@@ -5749,9 +5332,18 @@ static void swapXenosPixelEndian(uint8_t* pixel,uint32_t bytesPerPixel,
 extern "C" bool xowue_xenos_commit_resolved_rgba(
     uint32_t dest,uint32_t pitch,uint32_t height,uint32_t info,
     const uint8_t* rgba,size_t sourceBytes) {
-    std::array<uint32_t,6> fetch{};
     bool latestValid = false;
     uint32_t latestAddress = 0u, latestWidth = 0u, latestHeight = 0u;
+    {
+        std::lock_guard<std::mutex> lk(g_xenosMutex);
+        latestAddress = g_xenosFrontend.latestFrontbufferAddress;
+        latestWidth = g_xenosFrontend.latestWidth;
+        latestHeight = g_xenosFrontend.latestHeight;
+        // A swap has its own validity: the shader fetch descriptor is draw
+        // state and is not the destination descriptor for RB_COPY writeback.
+        latestValid = latestAddress != 0u && latestWidth != 0u && latestHeight != 0u;
+    }
+    const uint32_t resolveEndian = info & 7u;
     const auto reject = [&](const char *reason, uint32_t x, uint32_t y,
                             uint64_t address) {
         static std::atomic<uint32_t> rejectLogs{0u};
@@ -5761,11 +5353,11 @@ extern "C" bool xowue_xenos_commit_resolved_rgba(
             std::snprintf(event, sizeof(event),
                 "XENOS_GPU_GUEST_RESOLVE_REJECT sample=%u reason=%s "
                 "dest=%08X pitch=%u height=%u info=%08X info_format=%u "
-                "latest_valid=%u latest=%08X latest_size=%ux%u fetch1=%08X "
+                "resolve_endian=%u latest_valid=%u latest=%08X latest_size=%ux%u "
                 "x=%u y=%u address=0x%016llX",
                 sample, reason, dest, pitch, height, info, (info >> 7u) & 63u,
-                latestValid ? 1u : 0u, latestAddress, latestWidth, latestHeight,
-                fetch[1], x, y, static_cast<unsigned long long>(address));
+                resolveEndian, latestValid ? 1u : 0u, latestAddress, latestWidth,
+                latestHeight, x, y, static_cast<unsigned long long>(address));
             recordRuntimeTrace(event);
         }
         return false;
@@ -5773,59 +5365,40 @@ extern "C" bool xowue_xenos_commit_resolved_rgba(
     if(!rgba || pitch==0u || height==0u || pitch>2048u || height>2048u ||
        ((info>>7u)&63u)!=6u || (uint64_t(pitch)*height*4u)!=sourceBytes)
         return reject("invalid_request", 0u, 0u, 0u);
-    {
-        std::lock_guard<std::mutex> lk(g_xenosMutex);
-        latestValid = g_xenosFrontend.swapFetchValid;
-        latestAddress = g_xenosFrontend.latestFrontbufferAddress;
-        latestWidth = g_xenosFrontend.latestWidth;
-        latestHeight = g_xenosFrontend.latestHeight;
-        fetch = g_xenosFrontend.swapFetch;
-    }
+    if(resolveEndian>3u)
+        return reject("unsupported_resolve_endian", 0u, 0u, 0u);
     if(!latestValid || latestAddress!=dest || latestWidth!=pitch || latestHeight!=height)
         return reject("latest_frame_mismatch", 0u, 0u, 0u);
-    if((fetch[1]&63u)!=6u || (((fetch[1]>>12u)&0xFFFFFu)<<12u)!=dest)
-        return reject("fetch_descriptor_mismatch", 0u, 0u, 0u);
-    const uint32_t actualPitch=((fetch[0]>>22u)&0x1FFu)<<5u;
-    const bool tiled=(fetch[0]>>31u)!=0u;
-    const uint32_t pitchPixels=(actualPitch>=pitch)?actualPitch:
-        (tiled?((pitch+31u)&~31u):pitch);
-    const uint32_t alignedPitch=(pitchPixels+31u)&~31u;
-    const uint32_t endian=(fetch[1]>>6u)&3u;
+
+    // Xenia's RB_COPY_DEST_INFO, rather than the shader's texture-fetch state,
+    // carries the writeback endian. Xenos color resolves use the tiled 2D
+    // destination layout with the destination pitch aligned to 32 pixels.
+    const uint32_t alignedPitch=(pitch+31u)&~31u;
     const auto memory=acquireGraphicsGuestMemory();
     if(!memory || !memory->base)return reject("guest_memory_unavailable",0u,0u,0u);
-    // The fetch-constant swizzle controls texture sampling, not the memory
-    // layout of a color render-target resolve. The Vulkan readback is already
-    // RGBA8; applying the sampling swizzle here (or rejecting repeated
-    // selectors such as the valid default descriptor) can prevent every
-    // rendered frame from reaching the guest framebuffer.
-    // Verify the entire native texture destination before the first write.
-    // A partially committed framebuffer could corrupt the AOT state.
     for(uint32_t y=0;y<height;++y)for(uint32_t x=0;x<pitch;++x){
-        const uint64_t off=tiled?xenosTiledOffset2D(x,y,alignedPitch,2u):
-            (uint64_t(y)*pitchPixels+x)*4u;
-        const uint64_t addr=uint64_t(dest)+off;
-        if(addr>UINT32_MAX || !validGuestRange(uint32_t(addr),4u))
-            return reject("guest_range_invalid",x,y,addr);
+        const uint64_t offset=xenosTiledOffset2D(x,y,alignedPitch,2u);
+        const uint64_t address=uint64_t(dest)+offset;
+        if(address>UINT32_MAX || !validGuestRange(uint32_t(address),4u))
+            return reject("guest_range_invalid",x,y,address);
     }
     uint64_t committed=0u;
     for(uint32_t y=0;y<height;++y)for(uint32_t x=0;x<pitch;++x) {
-        const uint64_t offset=tiled?
-            xenosTiledOffset2D(x,y,alignedPitch,2u):
-            (uint64_t(y)*pitchPixels+x)*4u;
+        const uint64_t offset=xenosTiledOffset2D(x,y,alignedPitch,2u);
         const uint64_t address=uint64_t(dest)+offset;
         if(address>UINT32_MAX || !validGuestRange(uint32_t(address),4u))
             return reject("guest_range_changed",x,y,address);
         const uint8_t* source=rgba+(size_t(y)*pitch+x)*4u;
         uint8_t pixel[4];
         std::memcpy(pixel,source,sizeof(pixel));
-        swapXenosPixelEndian(pixel,4u,endian);
+        swapXenosPixelEndian(pixel,4u,resolveEndian);
         std::memcpy(memory->base+address,pixel,4u);
         ++committed;
     }
     char event[240];
     std::snprintf(event,sizeof(event),
-        "XENOS_GPU_GUEST_RESOLVE_COMMITTED dest=%08X %ux%u format=6 tiled=%u endian=%u pixels=%llu",
-        dest,pitch,height,tiled?1u:0u,endian,
+        "XENOS_GPU_GUEST_RESOLVE_COMMITTED dest=%08X %ux%u format=6 layout=xenos_tiled2d endian=%u pixels=%llu",
+        dest,pitch,height,resolveEndian,
         static_cast<unsigned long long>(committed));
     recordRuntimeTrace(event);
     xowue::xenos::NotifyGuestResolve(dest,pitch,height,pitch,info & 0x1Fu,committed?1u:0u);
@@ -5908,6 +5481,20 @@ extern "C" void xowue_set_touch_controller_state(
             .fetch_add(1u, std::memory_order_relaxed);
     }
     if (changed) queueTouchKeystrokeTransitions(previous, current);
+    if (changed) {
+        static std::atomic<uint32_t> hostStateLogs{0u};
+        const uint32_t sample = hostStateLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        if (sample <= 128u) {
+            char event[256];
+            std::snprintf(event, sizeof(event),
+                "XOWUE_INPUT_HOST_STATE sample=%u packet=%u buttons=0x%04X "
+                "a_down=%u left_trigger=%u right_trigger=%u",
+                sample, current.packetNumber, current.buttons & 0xFFFFu,
+                (current.buttons & kXInputGamepadA) != 0u ? 1u : 0u,
+                current.leftTrigger, current.rightTrigger);
+            recordRuntimeTrace(event);
+        }
+    }
 }
 
 extern "C" int xowue_set_runtime_trace_path(const char *path) {
@@ -5984,9 +5571,6 @@ static bool translateGuestFilePath(const std::string &guestPath, bool forWrite,
 
 // Exit must terminate guest PPC execution; dismissing the view alone leaves
 // native guest workers running indefinitely behind the single-game launcher.
-extern "C" void xowue_set_exp_eof_zero_enabled(int enabled) {
-    g_xowueExpEofZeroEnabled.store(enabled != 0, std::memory_order_release);
-}
 
 extern "C" void xowue_begin_session(void) {
     // Called synchronously by the launcher before starting the detached boot task.
@@ -6203,21 +5787,6 @@ extern "C" int xowue_boot_xex(const char *path, char *output, size_t output_capa
         GuestXenosPumpSessionGuard xenosPumpSession;
         g_nextVirtualAllocation = kFirstVirtualAllocation;
         { std::lock_guard<std::mutex> poolLock(g_smallGuestPoolMutex); g_smallGuestPoolCursor=0u; g_smallGuestPoolEnd=0u; g_smallGuestPoolLogs.store(0u,std::memory_order_relaxed); }
-        {
-            std::lock_guard<std::mutex> b150Lock(g_b150EofZeroMutex);
-            g_b150ZeroBufferAddress = 0u;
-            g_b150PastEndRequests = 0u;
-            g_b150AppliedCount = 0u;
-            g_b150AppliedLogCount = 0u;
-            g_b150RunawayLogged = false;
-        }
-        {
-            std::lock_guard<std::mutex> skipLock(g_b162StreamSkipMutex);
-            g_b162StreamSkipScratchAddresses.clear();
-        }
-        g_b162StreamSkipBeginLogs.store(0u, std::memory_order_relaxed);
-        g_b162StreamSkipEofLogs.store(0u, std::memory_order_relaxed);
-        g_b162StreamSkipDoneLogs.store(0u, std::memory_order_relaxed);
         g_build66AuditEmitted.store(false,std::memory_order_relaxed);
         g_nextPhysicalAllocation = kFirstPhysicalAllocation;
         g_nextGuestHandle = 0x100u;
@@ -9726,6 +9295,10 @@ void xowue_VdSwap(PPCContext &context, uint8_t *base) {
     constexpr uint32_t kReservedDwords = 64u;
     constexpr uint32_t kSwapSignature = 0x53574150u;
     constexpr uint32_t kType2Nop = 0x80000000u;
+    constexpr uint32_t kType0FetchHeader =
+        (5u << 16u) | kXenosShaderConstantFetchRegister; // six fetch dwords
+    constexpr uint32_t kType3SwapHeader =
+        (3u << 30u) | (4u << 16u) | (kXenosPm4SwapOpcode << 8u); // five payload dwords
     const uint32_t commandBuffer = context.r3.u32;
     const uint32_t fetch = context.r4.u32;
     const uint32_t frontbufferPointer = context.r8.u32;
@@ -9733,7 +9306,8 @@ void xowue_VdSwap(PPCContext &context, uint8_t *base) {
     const uint32_t colorSpacePointer = context.r10.u32;
     const uint32_t widthPointer = guestStackArgument(context, base, 9u);
     const uint32_t heightPointer = guestStackArgument(context, base, 10u);
-    if (!base || !validGuestRange(commandBuffer, kReservedDwords * 4u) ||
+    if (!base || (commandBuffer & 3u) != 0u ||
+        !validGuestRange(commandBuffer, kReservedDwords * 4u) ||
         !validGuestRange(fetch, 6u * 4u) ||
         !validGuestRange(frontbufferPointer, 4u) ||
         !validGuestRange(textureFormatPointer, 4u) ||
@@ -9743,35 +9317,53 @@ void xowue_VdSwap(PPCContext &context, uint8_t *base) {
         context.r3.u32 = kNtStatusInvalidParameter;
         std::lock_guard<std::mutex> lock(g_xenosMutex);
         ++g_xenosFrontend.malformedPackets;
-        recordRuntimeTrace("VdSwap rejected invalid guest pointer or stack argument");
+        recordRuntimeTrace("VdSwap rejected invalid guest pointer, alignment or stack argument");
         return;
     }
 
     const uint32_t frontbufferVirtualAddress = PPC_LOAD_U32(frontbufferPointer);
     const uint32_t textureFormat = PPC_LOAD_U32(textureFormatPointer);
     const uint32_t colorSpace = PPC_LOAD_U32(colorSpacePointer);
-    const uint32_t requestedWidth = PPC_LOAD_U32(widthPointer);
-    const uint32_t requestedHeight = PPC_LOAD_U32(heightPointer);
+    const uint32_t width = PPC_LOAD_U32(widthPointer);
+    const uint32_t height = PPC_LOAD_U32(heightPointer);
     uint32_t fetchWords[6]{};
     for (uint32_t i = 0u; i < 6u; ++i)
         fetchWords[i] = PPC_LOAD_U32(fetch + i * 4u);
+    const uint32_t fetchVirtualAddress =
+        ((fetchWords[1] >> 12u) & 0xFFFFFu) << 12u;
     const uint32_t fetchWidth = (fetchWords[2] & 0x1FFFu) + 1u;
     const uint32_t fetchHeight = ((fetchWords[2] >> 13u) & 0x1FFFu) + 1u;
-    const uint32_t width = fetchWidth > 1u ? fetchWidth : requestedWidth;
-    const uint32_t height = fetchHeight > 1u ? fetchHeight : requestedHeight;
-    const uint32_t frontbufferPhysicalAddress =
-        ((fetchWords[1] >> 12u) & 0xFFFFFu) << 12u;
-    if (frontbufferVirtualAddress != frontbufferPhysicalAddress)
-        recordRuntimeTrace("VdSwap frontbuffer pointer differs from fetch base; fetch physical address retained");
+    if (frontbufferVirtualAddress == 0u || (frontbufferVirtualAddress & 0xFFFu) != 0u ||
+        !validGuestRange(frontbufferVirtualAddress, 4u) ||
+        width == 0u || height == 0u || width > 2048u || height > 2048u ||
+        fetchWidth != width || fetchHeight != height ||
+        (textureFormat != 6u && textureFormat != 54u) || colorSpace > 2u) {
+        context.r3.u32 = kNtStatusInvalidParameter;
+        recordRuntimeTrace("VdSwap rejected unsupported frontbuffer, extent, format or color space");
+        return;
+    }
+
+    // XOWUE's current Xbox memory model implements MmGetPhysicalAddress as an
+    // identity mapping. Keep the API's frontbuffer pointer authoritative and
+    // make the fetch packet agree with it, matching Xenia/XeniOS VdSwap.
+    const uint32_t frontbufferPhysicalAddress = frontbufferVirtualAddress;
+    const bool fetchBaseRepaired = fetchVirtualAddress != frontbufferVirtualAddress;
+    fetchWords[1] = (fetchWords[1] & 0x00000FFFu) |
+        (((frontbufferPhysicalAddress >> 12u) & 0x000FFFFFu) << 12u);
 
     for (uint32_t i = 0u; i < kReservedDwords; ++i)
         PPC_STORE_U32(commandBuffer + i * 4u, kType2Nop);
-    PPC_STORE_U32(commandBuffer + 0u,
-        (3u << 30u) | (3u << 16u) | (kXenosPm4SwapOpcode << 8u));
-    PPC_STORE_U32(commandBuffer + 4u, kSwapSignature);
-    PPC_STORE_U32(commandBuffer + 8u, frontbufferPhysicalAddress);
-    PPC_STORE_U32(commandBuffer + 12u, width);
-    PPC_STORE_U32(commandBuffer + 16u, height);
+    // VdSwap's command buffer must carry the current fetch descriptor before
+    // XE_SWAP; the ring parser only updates swapFetch from consumed Type0 packets.
+    PPC_STORE_U32(commandBuffer + 0u, kType0FetchHeader);
+    for (uint32_t i = 0u; i < 6u; ++i)
+        PPC_STORE_U32(commandBuffer + (i + 1u) * 4u, fetchWords[i]);
+    PPC_STORE_U32(commandBuffer + 28u, kType3SwapHeader);
+    PPC_STORE_U32(commandBuffer + 32u, kSwapSignature);
+    PPC_STORE_U32(commandBuffer + 36u, frontbufferPhysicalAddress);
+    PPC_STORE_U32(commandBuffer + 40u, width);
+    PPC_STORE_U32(commandBuffer + 44u, height);
+    PPC_STORE_U32(commandBuffer + 48u, colorSpace);
 
     uint32_t ringAddress = 0u;
     uint32_t ringSize = 0u;
@@ -9784,14 +9376,31 @@ void xowue_VdSwap(PPCContext &context, uint8_t *base) {
         commandBuffer >= ringAddress &&
         static_cast<uint64_t>(commandBuffer) + kReservedDwords * 4u <=
             static_cast<uint64_t>(ringAddress) + ringSize;
-    char event[320];
+    // VdSwap writes the frontbuffer fetch packet to its supplied command
+    // buffer. The diagnostic run showed that address outside the configured
+    // ring, while the ring later consumed XE_SWAP without this descriptor.
+    // Latch the same six Type0 words into command-processor state atomically
+    // with ring parsing, so the following XE_SWAP uses this frontbuffer fetch.
+    {
+        std::lock_guard<std::mutex> pumpLock(g_xenosPumpMutex);
+        std::lock_guard<std::mutex> stateLock(g_xenosMutex);
+        for (uint32_t i = 0u; i < 6u; ++i)
+            g_xenosFrontend.swapFetch[i] = fetchWords[i];
+        g_xenosFrontend.swapFetchMask = 0x3Fu;
+        g_xenosFrontend.swapFetchValid = true;
+    }
+    char event[512];
     std::snprintf(event, sizeof(event),
-        "XOWUE_VDSWAP_PACKET_QUEUED command=0x%08X ring=0x%08X ring_size=0x%08X "
-        "in_ring=%u frontbuffer=0x%08X width=%u height=%u fetch_format=%u "
-        "requested=%ux%u colorspace=%u",
+        "XOWUE_VDSWAP_PACKET_PREPARED command=0x%08X ring=0x%08X ring_size=0x%08X "
+        "in_ring=%u fetch_state_latched=1 frontbuffer_virtual=0x%08X "
+        "frontbuffer_physical=0x%08X fetch_virtual_before=0x%08X "
+        "fetch_virtual_after=0x%08X fetch_base_repaired=%u size=%ux%u "
+        "fetch_size=%ux%u frontbuffer_format=%u colorspace=%u",
         commandBuffer, ringAddress, ringSize, commandBufferInsideRing ? 1u : 0u,
-        frontbufferPhysicalAddress, width, height, textureFormat,
-        requestedWidth, requestedHeight, colorSpace);
+        frontbufferVirtualAddress, frontbufferPhysicalAddress, fetchVirtualAddress,
+        ((fetchWords[1] >> 12u) & 0xFFFFFu) << 12u,
+        fetchBaseRepaired ? 1u : 0u, width, height, fetchWidth, fetchHeight,
+        textureFormat, colorSpace);
     recordRuntimeTrace(event);
     // Count this validated request from the guest title separately from
     // the later PM4/XE_SWAP packet consumed by the Xenos renderer.
@@ -9799,6 +9408,7 @@ void xowue_VdSwap(PPCContext &context, uint8_t *base) {
         xowue_vulkan_backend_game_vdswap_request();
     context.r3.u32 = 0u;
 }
+
 void xowue_VdInitializeScalerCommandBuffer(PPCContext &context, uint8_t *base) {
     const uint32_t destination = guestStackArgument(context, base, 11u);
     const uint32_t wordCount = guestStackArgument(context, base, 12u);

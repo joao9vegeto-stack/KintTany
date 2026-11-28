@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""B150 EOF recovery stays bounded; B164 unwinds the parser at verified stream EOF."""
+"""Guard against EOF instrumentation that changes guest execution."""
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -8,58 +9,40 @@ header = (root / "Runtime" / "xowue_engine.h").read_text(encoding="utf-8")
 swift = (root / "iOS" / "App" / "XOWUEApp.swift").read_text(encoding="utf-8")
 patcher = (root / "tools" / "patch_xowue_stream_memset_probe.py").read_text(encoding="utf-8")
 
-assert "runtime.XOWUE_EXP_EOF_ZERO enabled=true" in swift
-assert "xowue_set_exp_eof_zero_enabled(1)" in swift
-assert 'UserDefaults.standard.object(forKey: "XOWUE_EXP_EOF_ZERO") as? Bool' not in swift
-assert 'let build150Default = XOWUEBuild.number' not in swift
-assert "void xowue_set_exp_eof_zero_enabled(int enabled);" in header
-assert 'extern "C" void xowue_set_exp_eof_zero_enabled(int enabled)' in engine
+for forbidden in (
+    "xowue_exp_eof_zero_apply",
+    "xowue_set_exp_eof_zero_enabled",
+    "xowue_prepare_stream_skip",
+    "xowue_trace_stream_skip_done",
+    "xowue_stream_skip_abort_outer",
+    "B150_EOF_ZERO_APPLIED",
+    "B164_STREAM_EOF_ABORT",
+    "g_b163StreamEofHandoff",
+    "g_b164StreamSkipAbortOuterPending",
+):
+    assert forbidden not in engine, f"execution-changing EOF hook remains in engine: {forbidden}"
+assert "xowue_set_exp_eof_zero_enabled" not in header
+assert "XOWUE_EXP_EOF_ZERO" not in swift
+assert not re.search(
+    r"ctx\.r3\.u64\s*=\s*ctx\.r22\.u64;\s*goto\s+loc_82579100;",
+    engine,
+), "legacy B164 inline return still changes guest stream flow"
 
-assert "bool xowue_exp_eof_zero_apply(PPCContext &ctx, uint8_t *base)" in engine
-start = engine.index("bool xowue_exp_eof_zero_apply(")
-end = engine.index("\n}\n", start) + 2
-helper = engine[start:end]
-assert "g_xowueExpEofZeroEnabled.load" in helper
-assert "index < count || count == 0u || count > 65536u" in helper
-assert "cursor >= windowStart && cursor < windowEnd" in helper
-assert "cursor >= entryStart && static_cast<uint64_t>(cursor) < entryEnd" in helper
-assert "static_cast<uint64_t>(cursor) < lastWindowEnd" in helper
-assert "static_cast<uint64_t>(cursor) < maxWindowEnd" in helper
-assert "streamSize" not in helper
-assert "table == 0u || !validGuestRange(table, 8u)" in helper
-assert "entrySize > 0x400000u" in helper
-assert "allocateSmallGuestPoolBlock(base, 0x1000u, 0x1000u)" in helper
-assert "std::memset(base + zeroBuffer, 0, 0x1000u)" in helper
-for offset in (140, 148, 156, 164, 168):
-    assert f"object + {offset}u" in helper
-assert "cursor + 0x1000u" in helper
-assert "ctx.r3.u64 = 1ull;" in helper
+assert "def _reject_legacy_execution_hooks(source: str)" in patcher
+assert "def _patch_eof_zero_probe(" not in patcher
+assert "def _patch_stream_skip_loop(" not in patcher
+assert "STREAM_SKIP_PREP_CALL =" not in patcher
+assert "EOF_ZERO_CALL =" not in patcher
+assert "ctx.r3.u64 = ctx.r22.u64;\n            goto loc_82579100;" not in patcher
 
-assert "beyondEndRequests > 4096u" in helper
-assert "B150_EOF_ZERO_RUNAWAY" in helper
-assert "g_xowueExpEofZeroEnabled.store(false" in helper
-assert "g_b150RunawayLogged" in helper
-assert "g_b150AppliedLogCount < 16u" in helper
-assert "B150_EOF_ZERO_APPLIED" in helper
-assert "applied=%u" in helper
-persist = engine[engine.index("bool shouldPersistRuntimeTrace"):engine.index("void persistRuntimeTrace")]
-assert 'event.find("B148_")' in persist and 'event.find("B149_")' in persist and 'event.find("B150_")' in persist
-assert 'event.find("B164_")' in persist
-assert "B164_STREAM_EOF_ABORT_ARMED" in engine
-assert "B164_STREAM_EOF_ABORT_DISPATCH" in engine
-assert "xowue_stream_skip_abort_outer" in patcher
-assert "goto loc_82579100;" in patcher
-assert 'action=abort_outer_parser' in engine
-
-assert 'EOF_ZERO_CALL = "if (xowue_exp_eof_zero_apply(ctx, base)) return;"' in patcher
-assert 'prologue = "PPC_FUNC_PROLOGUE();"' in patcher
-assert "B150 EOF-zero hook must run after PPC_FUNC_PROLOGUE" in patcher
-assert "eof_zero_function" in patcher and "eof_zero_inserted" in patcher
-assert "assert zero_pos > prologue_pos" in patcher
-
-for tag in ("B147_VM_RECOMMIT", "B147_VM_RELEASE", "B147_CHUNK_ENTRY",
-            "B148_STREAM_EOF_POLL", "B148_CHUNK_IDX_OOB", "B148_READ_ZERO",
-            "B149_STREAM_EOF_POLL", "B149_STREAM_LAST_READS",
-            "B149_CHUNK_ENTRY", "B149_CHUNK_IDX_OOB"):
-    assert tag in engine or tag in patcher, f"missing retained diagnostic {tag}"
-print("PASS: B150 terminal read bounded; B164 returns the UE3 parser at verified EOF")
+b149_start = engine.index("void xowue_trace_stream_eof_poll_b149(")
+b149_end = engine.index("\n}\n", b149_start) + 2
+b149 = engine[b149_start:b149_end]
+assert "B149_STREAM_EOF_POLL" in b149
+assert "B149_STREAM_LAST_READS" in b149
+assert "PPC_STORE_U32" not in b149
+assert "storeGuestBe32" not in b149
+assert "std::memset" not in b149
+assert "B148_STREAM_EOF_POLL" in engine
+assert "B149_CHUNK_IDX_OOB" in engine
+print("PASS: stream EOF/chunk instrumentation is log-only; original PPC read and parser flow is preserved")

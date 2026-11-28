@@ -142,14 +142,18 @@ assert "xowue_xenos_commit_resolved_rgba" in engine
 assert "xowue_xenos_commit_resolved_rgba" in color
 assert "VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL" in color
 assert "g_xd_guest_resolves_count=0" in color
+assert "const uint32_t resolveEndian = info & 7u;" in engine
+assert "const uint32_t alignedPitch=(pitch+31u)&~31u;" in engine
 assert "xenosTiledOffset2D(x,y,alignedPitch,2u)" in engine
+assert "fetch_descriptor_mismatch" not in engine
+assert "latestValid = latestAddress != 0u && latestWidth != 0u && latestHeight != 0u;" in engine
 assert 'const std::array<uint32_t, 6>& frameFetch = frontend.swapFetch;' in engine
 assert 'const bool frameFetchValid = frontend.swapFetchValid;' in engine
 assert "vdSwapFetch" not in engine
 assert "XENOS_GPU_GUEST_RESOLVE_COMMITTED" in engine
+assert "layout=xenos_tiled2d" in engine
 assert "g_xd_guest_resolves_count=0" in color
-assert "xenosTiledOffset2D(x,y,alignedPitch,2u)" in engine
-print("PASS: native guest EDRAM GPU writeback linked to Xenos tiled original framebuffer")
+print("PASS: guest resolve uses RB_COPY_DEST_INFO endian and Xenos tiled destination, independent of shader fetch state")
 
 # The frontend is compiled as Objective-C (.m), not Objective-C++ (.mm).
 # Do not use C++-only functional casts in the Vulkan guest resolve.
@@ -225,12 +229,27 @@ assert 'navigation.exit tapped: dispatching native cancellation' in ui
 assert vulkan.count("UILabel *_fpsLabel;") == 1
 assert "g_xowue_guest_frame_count" in vulkan
 assert "XOWUE_GAME_FPS fps=" in vulkan
+input_start = engine.index('extern "C" void xowue_set_touch_controller_state(')
+input_end = engine.index('extern "C" int xowue_set_runtime_trace_path', input_start)
+input_setter = engine[input_start:input_end]
+assert "XOWUE_INPUT_HOST_STATE" in input_setter
+assert "kXInputGamepadA" in input_setter
+trace_filter_start = engine.index("bool shouldPersistRuntimeTrace(")
+trace_filter_end = engine.index("\nvoid persistRuntimeTrace", trace_filter_start)
+trace_filter = engine[trace_filter_start:trace_filter_end]
+assert 'event.find("XOWUE_INPUT_HOST_STATE")' in trace_filter
+assert 'event.find("XOWUE_INPUT_POLLED")' in trace_filter
 assert "g_xowue_game_vdswap_request_count" in vulkan
 assert "guest_vdswap_calls=" in vulkan
 assert "xowue_vulkan_backend_game_vdswap_request" in engine
 vd_start = engine.index("void xowue_VdSwap(")
 vd_end = engine.index("void xowue_VdInitializeScalerCommandBuffer", vd_start)
 assert "xowue_vulkan_backend_game_vdswap_request()" in engine[vd_start:vd_end]
+assert "fetchWidth != width || fetchHeight != height" in engine[vd_start:vd_end]
+assert "g_xenosFrontend.swapFetchMask = 0x3Fu;" in engine[vd_start:vd_end]
+assert "g_xenosFrontend.swapFetchValid = true;" in engine[vd_start:vd_end]
+assert "fetch_state_latched=1" in engine[vd_start:vd_end]
+assert "XOWUE_VDSWAP_PACKET_PREPARED" in engine[vd_start:vd_end]
 assert "guest_content_updates=" in vulkan
 assert "metal_host_presents=" in vulkan
 assert '@" FPS JOGO %.1f"' in vulkan and "XENOS SWAP" not in vulkan
@@ -387,15 +406,19 @@ assert swap.index("xowue_vulkan_backend_guest_swap") < swap.index("if (!frameFet
 vd_start = engine.index("void xowue_VdSwap(")
 vd_end = engine.index("\nvoid xowue_VdInitializeScalerCommandBuffer", vd_start)
 vd = engine[vd_start:vd_end]
-assert "XOWUE_VDSWAP_PACKET_QUEUED" in vd
+assert "XOWUE_VDSWAP_PACKET_PREPARED" in vd
 assert "decodeXenosSwapTexture" not in vd
 assert "xowue_vulkan_backend_guest_frame_rgba" not in vd
-assert "PPC_STORE_U32(commandBuffer + 4u, kSwapSignature)" in vd
-assert "PPC_STORE_U32(commandBuffer + 8u, frontbufferPhysicalAddress)" in vd
-assert "PPC_STORE_U32(commandBuffer + 12u, width)" in vd
-assert "PPC_STORE_U32(commandBuffer + 16u, height)" in vd
+assert "kType0FetchHeader" in vd
+assert "(5u << 16u) | kXenosShaderConstantFetchRegister" in vd
+assert "(3u << 30u) | (4u << 16u) | (kXenosPm4SwapOpcode << 8u)" in vd
+assert "PPC_STORE_U32(commandBuffer + 0u, kType0FetchHeader)" in vd
+assert "PPC_STORE_U32(commandBuffer + 28u, kType3SwapHeader)" in vd
+assert "PPC_STORE_U32(commandBuffer + 32u, kSwapSignature)" in vd
+assert "PPC_STORE_U32(commandBuffer + 36u, frontbufferPhysicalAddress)" in vd
+assert "PPC_STORE_U32(commandBuffer + 48u, colorSpace)" in vd
+assert "fetchWords[1] = (fetchWords[1] & 0x00000FFFu)" in vd
 assert "context.r3.u32 = 0u" in vd
-assert "kFetchPacketHeader" not in vd
 assert "XOWUE_VDSWAP_FETCH" not in vd
 assert "last_guest_swap_count" in vulkan
 assert "guestSwapSerial == state->last_guest_swap_count" in vulkan
@@ -439,7 +462,7 @@ assert 'if "PPC_CALL_INDIRECT_FUNC" in chunk:' in audit_script
 assert '{0x82495C30u, 0x82495C90u, "STREAM_CALLER_82495C64"}' in engine
 assert '{0x82575320u, 0x82575600u, "STREAM_LOOP_CONT_82575510"}' in engine
 assert 'g_runtimeTracePersistB84.fetch_add(1, std::memory_order_relaxed) < 128u' in engine
-assert 'event.find("XOWUE_VDSWAP_PACKET_QUEUED")' in engine
+assert 'event.find("XOWUE_VDSWAP_PACKET_PREPARED")' in engine
 assert 'r5=0x%08X r6=0x%08X r7=0x%08X r8=0x%08X' in engine
 print("PASS: stream-stall caller/back-edge audit and VdSwap CP provenance")
 

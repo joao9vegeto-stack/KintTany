@@ -512,7 +512,7 @@ jobs:
           test -s "$GITHUB_WORKSPACE/artifacts/xowue-aot-arm64-semantics.json"
           python3 -m json.tool "$GITHUB_WORKSPACE/artifacts/xowue-aot-arm64-semantics.json" >/dev/null
 
-      - name: Instrument B146/B147/B148/B149/B150 PPC stream, EOF-poll and chunk callsites
+      - name: Instrument log-only B146/B147/B148/B149 stream and chunk callsites
         run: |
           set -euo pipefail
           python3 -m py_compile tools/patch_xowue_stream_memset_probe.py
@@ -532,10 +532,13 @@ jobs:
             "$GITHUB_WORKSPACE/generated/ppc"/ppc_recomp.*.cpp
           grep -R -Fq 'xowue_trace_chunk_idx_oob(ctx, base);' \
             "$GITHUB_WORKSPACE/generated/ppc"/ppc_recomp.*.cpp
-          grep -R -Fq 'if (xowue_exp_eof_zero_apply(ctx, base)) return;' \
-            "$GITHUB_WORKSPACE/generated/ppc"/ppc_recomp.*.cpp
+          if grep -R -E 'xowue_exp_eof_zero_apply|xowue_prepare_stream_skip|xowue_stream_skip_abort_outer|xowue_trace_stream_skip_done' \
+              "$GITHUB_WORKSPACE/generated/ppc"/ppc_recomp.*.cpp; then
+            echo "Generated AOT contains a legacy execution-changing EOF hook" >&2
+            exit 1
+          fi
 
-      - name: Verify B147/B148/B149/B150 source instrumentation and all XOWUE tests
+      - name: Verify B147/B148/B149 log-only instrumentation and all XOWUE tests
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -548,9 +551,10 @@ jobs:
           assert all(tag in src for tag in ("B147_VM_RECOMMIT", "B147_VM_RELEASE", "B147_CHUNK_ENTRY"))
           assert all(tag in src for tag in ("B148_STREAM_EOF_POLL", "B148_CHUNK_IDX_OOB", "B148_READ_ZERO"))
           assert all(tag in src for tag in ("B149_STREAM_EOF_POLL", "B149_STREAM_LAST_READS", "B149_CHUNK_IDX_OOB"))
-          assert all(tag in src for tag in ("B150_EOF_ZERO_APPLIED", "B150_EOF_ZERO_RUNAWAY"))
-          assert "g_xowueExpEofZeroEnabled" in src
-          assert not re.search(r"if \(commit && \(allocationType & 0x00800000u\) == 0\) \{\s*std::memset\(base \+ address, 0, adjustedSize\);", src)
+          assert not any(tag in src for tag in (
+              "xowue_exp_eof_zero_apply", "xowue_prepare_stream_skip",
+              "xowue_stream_skip_abort_outer", "B150_EOF_ZERO_APPLIED",
+              "B164_STREAM_EOF_ABORT"))
           PY
 
           # Source-only B149 inventory. This step intentionally does not inspect game-data files.
@@ -579,21 +583,22 @@ jobs:
           echo "XOWUE_SOURCE_TESTS_PASSED count=$test_count"
           test "$test_count" -gt 0
 
-          # Exact user-requested source-only scan; do not inspect game-data folders.
+          # Exact source-only scan; generated AOT must retain guest stream semantics.
           python3 - <<'PY'
-          import pathlib
-          txt = "\n".join(
-              p.read_text(errors="replace")
-              for p in pathlib.Path(".").rglob("*")
-              if p.suffix in {".cpp", ".h", ".mm", ".swift", ".py"} and "ppc_recomp" not in p.name
-          )
-          for tag in ("B149_BOOT_MARK", "B149_STREAM_POLL_ENTRY", "B149_CHUNK_ENTRY",
-                      "B148_READ_ZERO", "B148_FILE_OPEN_SIZE",
-                      "XOWUE_EXP_EOF_ZERO", "B150_EOF_ZERO_APPLIED", "B150_EOF_ZERO_RUNAWAY"):
-              print(tag, "no codigo" if tag in txt else "AUSENTE")
-          assert all(tag in txt for tag in ("XOWUE_EXP_EOF_ZERO",
-                                           "B150_EOF_ZERO_APPLIED",
-                                           "B150_EOF_ZERO_RUNAWAY"))
+          from pathlib import Path
+          engine = Path("Runtime/XOWUEEngine.cpp").read_text(errors="replace")
+          swift = Path("iOS/App/XOWUEApp.swift").read_text(errors="replace")
+          patcher = Path("tools/patch_xowue_stream_memset_probe.py").read_text(errors="replace")
+          for tag in ("B149_STREAM_EOF_POLL", "B149_STREAM_LAST_READS",
+                      "B149_CHUNK_IDX_OOB", "B148_READ_ZERO"):
+              print(tag, "presente" if tag in engine else "AUSENTE")
+          assert all(token not in engine for token in (
+              "xowue_exp_eof_zero_apply", "xowue_prepare_stream_skip",
+              "xowue_stream_skip_abort_outer", "B150_EOF_ZERO_APPLIED",
+              "B164_STREAM_EOF_ABORT"))
+          assert "XOWUE_EXP_EOF_ZERO" not in swift
+          assert "def _patch_eof_zero_probe(" not in patcher
+          assert "def _patch_stream_skip_loop(" not in patcher
           PY
 
 
