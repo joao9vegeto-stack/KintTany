@@ -1,0 +1,12 @@
+# Proprietary game input and generated recompiler output stay local.
+/game/
+/generated/
+/out/
+/rexglue-sdk/
+
+# Local Apple/IDE output.
+/iOS/build/
+/iOS/DerivedData/
+*.xcuserstate
+.DS_Store
+

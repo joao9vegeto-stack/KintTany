@@ -1,56 +1,35 @@
-# KintTany iOS
+# XOWUE2iOS — X-Men Origins: Wolverine
 
-## Versão atual
+Branch de trabalho: XOWUE2iOS. Esta árvore inicia um caminho de recompilação estática do
+executável Xbox 360 com ReXGlue, usando como referência técnica o port Android de Gears of War 2:
 
-**KintTany v2.0 (build 20)**.
+https://github.com/santiquiroz/gears-of-war-2-pc-port/tree/master/android
 
+## Estado
 
-Projeto iOS nativo Swift/SwiftUI.
+O bootstrap do projeto está feito; ainda não há IPA nem execução do jogo nesta branch.
+O manifesto e a validação de entrada estão preparados para o default.xex enviado pelo João.
+O próximo bloqueio técnico é adicionar suporte iOS ao runtime ReXGlue. Na versão fixada pelo
+projeto de referência, o CMake do SDK declara suporte a Windows, Linux e macOS, mas não iOS.
 
-## Fluxo oficial sem Mac
+O projeto de Gears 2 serve como referência de recompilação e integração do runtime. Seus fontes,
+patches, endereços, tabelas e interface Android são específicos de Gears 2 e não foram copiados.
 
-O repositório contém dois pipelines de compilação remota:
+## Entrada do jogo
 
-- `codemagic.yaml` — fluxo mais simples para compilar e baixar pelo iPhone usando Codemagic;
-- `.github/workflows/ios.yml` — pipeline equivalente no GitHub Actions.
+Coloque uma cópia local do arquivo fornecido em game/default.xex. O arquivo e toda saída gerada
+estão ignorados pelo Git. A identidade conhecida do arquivo consta em docs/XEX_INPUT.json.
 
-Nenhum dos dois exige Mac ou Xcode local.
-Cada push ou pull request executa, em um runner macOS do GitHub:
+Para validar o arquivo e gerar o C++ AOT no Windows:
 
-1. seleção da toolchain Xcode disponível;
-2. XCTest no simulador iOS;
-3. build `iphoneos` sem assinatura;
-4. geração de `KintTany-unsigned.ipa` e `KintTany.app`;
-5. upload dos arquivos na aba **Actions → Artifacts**.
+    powershell -ExecutionPolicy Bypass -File scripts/codegen.ps1 -SdkRoot C:\caminho\para\rexglue-sdk
 
-Assim, o projeto pode ser compilado e baixado inteiramente pelo navegador do
-iPhone. Nenhuma etapa fundamental exige abrir o projeto no Xcode localmente.
+O SDK precisa ser o ReXGlue 0.10.0.9-dev, commit 923c1a5. Essa etapa executa somente o codegen;
+ela ainda não compila nem empacota um app iOS.
 
-## IPA assinado
+## Escopo da branch
 
-Sem Secrets de assinatura, o workflow sempre gera o artefato não assinado para
-o fluxo posterior de sideload. Para gerar também `KintTany.ipa` assinado,
-configure no GitHub Actions os Secrets:
+Esta branch começa com os arquivos do projeto XOWUE2iOS e não traz os diretórios, workflows ou
+regras de build dos outros ports do KintTany. Nenhum default.xex, conteúdo do jogo ou saída
+recompilada é versionado.
 
-- `IOS_DISTRIBUTION_CERTIFICATE_BASE64`: certificado `.p12` em Base64;
-- `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`;
-- `IOS_PROVISIONING_PROFILE_BASE64`: perfil `.mobileprovision` em Base64;
-- `APPLE_TEAM_ID`;
-- `KEYCHAIN_PASSWORD` (opcional; há valor temporário para o runner).
-
-O certificado, o perfil e as credenciais nunca são incluídos no repositório ou
-nos artefatos não assinados.
-
-Não inclua cookies, chaves privadas, carteiras ou arquivos `.env` no projeto.
-
-
-## Codemagic
-
-1. Suba o conteúdo desta pasta para a raiz do repositório GitHub.
-2. Conecte esse repositório ao Codemagic.
-3. Selecione a branch `main` e toque em **Check for configuration files**.
-4. O workflow **KintTany iOS - Unsigned IPA** será encontrado a partir de `codemagic.yaml`.
-5. Inicie o build. O runner Mac executará XCTest, compilará para `iphoneos` e publicará `KintTany-unsigned.ipa`.
-6. Baixe o artifact diretamente pelo navegador do iPhone e assine-o pelo seu fluxo de sideload.
-
-O workflow do Codemagic usa Xcode 26.5 em Mac mini M2 e não requer certificado Apple para o artifact sem assinatura.

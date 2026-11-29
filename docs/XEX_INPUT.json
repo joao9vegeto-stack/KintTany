@@ -1,0 +1,14 @@
+{
+  "file_name": "default.xex",
+  "origin": "arquivo anexado pelo usuário para o projeto XOWUE2iOS",
+  "observed_on": "2026-11-28",
+  "size_bytes": 23052288,
+  "sha256": "b5afa6ff191194e5cc0a29302878b154baccfa7073868108c5e7416d08b3aa9a",
+  "magic": "XEX2",
+  "title_id": "41560816",
+  "media_id": "09ff5403",
+  "execution_version_u32": "00000101",
+  "execution_base_version_u32": "00000000",
+  "verification": "identidade lida do cabeçalho XEX2 e do optional header Execution Info"
+}
+
