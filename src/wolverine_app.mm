@@ -1,5 +1,7 @@
 #include "wolverine_app.h"
 
+#include "xowue2ios_init.h"
+
 #include <cstdlib>
 #include <filesystem>
 
