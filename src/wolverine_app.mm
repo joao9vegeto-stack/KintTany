@@ -9,6 +9,8 @@
 #include <rex/ui/imgui_drawer.h>
 
 #include <array>
+#include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -96,28 +98,23 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override {
     RefreshWhenDue();
 
-    const float width = io.DisplaySize.x > 520.0f
-                            ? 520.0f
-                            : (io.DisplaySize.x > 352.0f ? io.DisplaySize.x - 32.0f
-                                                        : 320.0f);
+    // ImGuiDrawer uses physical pixels for both layout and touch coordinates.
+    // A fixed 520x360 window was only about one fifth of an iPhone 17 Pro's
+    // landscape width and clipped the buttons below the fold.
+    const float width = std::max(280.0f, io.DisplaySize.x * 0.94f);
+    const float height = std::max(240.0f, io.DisplaySize.y * 0.90f);
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f,
                                    io.DisplaySize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(width, 360.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
     ImGui::Begin("X-Men Origins: Wolverine", nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-                     ImGuiWindowFlags_NoSavedSettings);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
 
     ImGui::TextWrapped("XOWUE2iOS");
     ImGui::Separator();
-    ImGui::TextWrapped(
-        "O launcher fica disponível mesmo sem os arquivos do jogo. Copie o "
-        "conteúdo extraído do Wolverine para a pasta game, incluindo "
-        "default.xex.");
-    ImGui::Spacing();
-
     if (entrypoint_valid_) {
-      ImGui::TextWrapped("Jogo localizado: default.xex válido.");
+      ImGui::TextWrapped("Jogo localizado: default.xex com cabeçalho XEX2 válido.");
     } else if (entrypoint_present_) {
       ImGui::TextWrapped(
           "default.xex foi encontrado, mas não tem um cabeçalho XEX2 válido. "
@@ -126,17 +123,15 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
       ImGui::TextWrapped("Aguardando os arquivos do jogo.");
     }
 
-    ImGui::TextWrapped("Local no app Arquivos:");
-    ImGui::TextWrapped("No Meu iPhone > XOWUE2iOS > game");
-    ImGui::TextWrapped("Pasta: %s", game_root_.string().c_str());
     ImGui::Spacing();
 
-    if (ImGui::Button("Atualizar", ImVec2(120.0f, 44.0f))) {
-      Refresh();
-    }
-    ImGui::SameLine();
+    // Keep both controls at the top of the window. On the previous build the
+    // explanatory text pushed them below the clipped 360 px window, so the
+    // user could see a valid XEX but could never start it.
+    const float button_height =
+        std::max(56.0f, ImGui::GetTextLineHeightWithSpacing() * 2.0f);
     ImGui::BeginDisabled(!entrypoint_valid_);
-    const bool launch = ImGui::Button("Iniciar Wolverine", ImVec2(220.0f, 44.0f));
+    const bool launch = ImGui::Button("Iniciar Wolverine", ImVec2(-FLT_MIN, button_height));
     ImGui::EndDisabled();
     if (launch && entrypoint_valid_) {
       auto resume = std::move(resume_);
@@ -148,6 +143,16 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
       }
       return;
     }
+    if (ImGui::Button("Atualizar pasta do jogo", ImVec2(-FLT_MIN, button_height))) {
+      Refresh();
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextWrapped("Pasta detectada: %s", game_root_.string().c_str());
+    ImGui::TextWrapped(
+        "No app Arquivos, copie o conteúdo extraído do jogo para "
+        "No Meu iPhone > XOWUE2iOS > game, incluindo default.xex.");
 
     ImGui::End();
   }
@@ -162,6 +167,15 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void Refresh() {
+    // Resolve both supported Files locations on every scan. Users often copy
+    // the dump after opening the launcher; retaining only the path selected at
+    // app startup made that valid copy invisible until a relaunch.
+    const auto documents = DocumentsDirectory();
+    if (!documents.empty()) {
+      game_root_ = ResolveGameRoot(documents);
+      paths_.game_data_root = game_root_;
+    }
+
     const auto xex = game_root_ / "default.xex";
     std::error_code error;
     entrypoint_present_ = std::filesystem::is_regular_file(xex, error) && !error;
