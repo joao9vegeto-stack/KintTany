@@ -42,6 +42,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Restore pinned macOS build cache
+        id: xowue2ios-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            out/sdk-ios-src
+            out/rexglue-host
+            out/moltenvk-ios/MoltenVK
+          key: xowue2ios-macos-arm64-${{ hashFiles('sdk.lock', 'scripts/prepare-sdk-ios.sh', 'tools/patch_sdk_ios_paths.py', 'tools/codegen_macos.py') }}
+
       - name: Install private Drive client dependencies
         shell: bash
         run: |
@@ -76,6 +86,17 @@ jobs:
         if: always()
         shell: bash
         run: rm -f game/default.xex
+
+      - name: Save pinned macOS build cache
+        if: always() && steps.xowue2ios-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            out/sdk-ios-src
+            out/rexglue-host
+            out/moltenvk-ios/MoltenVK
+          key: xowue2ios-macos-arm64-${{ hashFiles('sdk.lock', 'scripts/prepare-sdk-ios.sh', 'tools/patch_sdk_ios_paths.py', 'tools/codegen_macos.py') }}
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v6
