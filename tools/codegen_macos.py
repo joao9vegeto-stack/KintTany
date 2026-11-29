@@ -75,7 +75,7 @@ def main() -> int:
     configure = [
         cmake, "-S", str(sdk), "-B", str(build_dir), "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release",
-        "-DREXGLUE_USE_SDL=OFF",
+        "-DREXGLUE_USE_SDL=ON",
         "-DREXGLUE_USE_VULKAN=ON",
         "-DREXGLUE_BUILD_TESTS=OFF",
         "-DREXGLUE_ENABLE_TRACY=OFF",
