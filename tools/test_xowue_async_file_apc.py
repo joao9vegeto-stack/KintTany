@@ -77,12 +77,13 @@ require("GuestEventSignalOnReturn eventSignal(eventHandle, eventWaitable);" in c
         "eventSignal.signalNow();" in completion_body and
         "true);" in completion_body,
         "file completion and supplied event must both be signaled, matching Xenia SubmitRequest")
-require("((length != 0u && bytesRead == 0u && readEof)" in read and
-        "? kNtStatusEndOfFile : kNtStatusSuccess" in read and
+require("readEof = file->stream.eof();" in read and
+        "readStatus = (readBad || (readFailed && !readEof))" in read and
+        "? kNtStatusUnsuccessful : kNtStatusSuccess;" in read and
         "const bool shouldPend = mayPend && result.status == kNtStatusSuccess &&" in read and
         "fileSizeKnown && result.offset < fileSize;" in read and
         "context.r3.u32 = returnStatus;" in read,
-        "zero-byte NT EOF stays distinct; only async nonbuffered reads before EOF report STATUS_PENDING")
+        "Apple POSIX zero-byte EOF completes successfully; only async nonbuffered reads before EOF report STATUS_PENDING")
 require("eventWaitable->kind != GuestWaitable::Kind::Event" in read,
         "a non-null invalid event handle must be rejected instead of silently ignored")
 require(completion_end < async_read.index("queueGuestApc("),
