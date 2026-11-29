@@ -24,6 +24,11 @@
 #include <utility>
 #include <vector>
 
+// These settings are defined by the SDK touch driver and accessed here by
+// their exported storage accessors.
+REXCVAR_DECLARE(bool, touch_controls);
+REXCVAR_DECLARE(double, touch_opacity);
+
 namespace {
 
 std::filesystem::path DocumentsDirectory() {
@@ -196,7 +201,7 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override {
     if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f ||
-        !REXCVAR_QUERY<bool>("touch_controls")) {
+        !REXCVAR_GET(touch_controls)) {
       return;
     }
 
@@ -205,7 +210,7 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     const auto state = rex::input::touch::GetTouchVisualState();
     const float shorter_side = std::min(io.DisplaySize.x, io.DisplaySize.y);
     const float opacity = std::clamp(
-        float(REXCVAR_QUERY<double>("touch_opacity")), 0.0f, 2.0f);
+        float(REXCVAR_GET(touch_opacity)), 0.0f, 2.0f);
     if (opacity <= 0.0f) {
       return;
     }
