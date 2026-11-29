@@ -7,3 +7,8 @@ game_root = "game"
 file_path = "game/default.xex"
 out_directory_path = "generated/default"
 includes = []
+
+[entrypoint.functions]
+# Verified in-image destinations of unconditional branches missed by discovery.
+0x82B98968 = {}
+0x82BBF518 = {}
