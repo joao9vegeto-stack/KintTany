@@ -82,7 +82,7 @@ def main() -> int:
         "-DREXGLUE_ENABLE_PERF_COUNTERS=OFF",
     ]
     run(configure)
-    run([cmake, "--build", str(build_dir), "--target", "rexglue", "--parallel"])
+    run([cmake, "--build", str(build_dir), "--target", "rexglue", "--parallel", "2"])
 
     candidates = [
         build_dir / "src/rexglue/rexglue",

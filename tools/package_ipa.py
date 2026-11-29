@@ -29,6 +29,11 @@ def compile_assets(app: Path, assets: Path) -> None:
         raise RuntimeError("xcrun ausente; actool precisa do Xcode")
     if not assets.is_dir():
         raise RuntimeError(f"asset catalog ausente: {assets}")
+    with (app / "Info.plist").open("rb") as handle:
+        bundle_info = plistlib.load(handle)
+    minimum_os = bundle_info.get("MinimumOSVersion")
+    if not isinstance(minimum_os, str) or not minimum_os:
+        raise RuntimeError("MinimumOSVersion ausente no Info.plist")
 
     with tempfile.TemporaryDirectory(prefix="xowue2ios-actool-") as temp:
         partial = Path(temp) / "asset-info.plist"
@@ -36,7 +41,7 @@ def compile_assets(app: Path, assets: Path) -> None:
             xcrun, "--sdk", "iphoneos", "actool",
             "--compile", str(app),
             "--platform", "iphoneos",
-            "--minimum-deployment-target", "16.0",
+            "--minimum-deployment-target", minimum_os,
             "--app-icon", "AppIcon",
             "--target-device", "iphone",
             "--target-device", "ipad",
@@ -45,13 +50,11 @@ def compile_assets(app: Path, assets: Path) -> None:
         ]
         subprocess.run(command, check=True)
         if partial.is_file():
-            with (app / "Info.plist").open("rb") as handle:
-                info = plistlib.load(handle)
             with partial.open("rb") as handle:
                 partial_info = plistlib.load(handle)
-            merge_dict(info, partial_info)
+            merge_dict(bundle_info, partial_info)
             with (app / "Info.plist").open("wb") as handle:
-                plistlib.dump(info, handle, sort_keys=False)
+                plistlib.dump(bundle_info, handle, sort_keys=False)
 
 
 def main() -> int:

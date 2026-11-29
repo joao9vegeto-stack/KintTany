@@ -8,6 +8,8 @@ MVK_TAG="v1.4.2"
 MVK_LIB="$MVK_DIR/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a"
 BUILD_DIR="$ROOT/out/ios-build"
 IPA_DIR="$ROOT/out/ipa"
+IOS_DEPLOYMENT_TARGET="${XOWUE2IOS_IOS_DEPLOYMENT_TARGET:-26.0}"
+BUILD_JOBS="${XOWUE2IOS_BUILD_JOBS:-2}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "A compilação iOS precisa ser executada em macOS com Xcode." >&2
@@ -45,12 +47,12 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_SYSTEM_NAME=iOS \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
   -DCMAKE_OSX_SYSROOT=iphoneos \
   -DREXSDK_DIR="$SDK_DIR" \
   -DREXGLUE_IOS_MOLTENVK_STATIC_LIB="$MVK_LIB" \
   -DXOWUE_IOS_BUNDLE_ID=com.joaovegeto.xowue2ios
-cmake --build "$BUILD_DIR" --target xowue2ios --parallel
+cmake --build "$BUILD_DIR" --target xowue2ios --parallel "$BUILD_JOBS"
 
 APP="$BUILD_DIR/xowue2ios.app"
 [[ -d "$APP" ]] || {

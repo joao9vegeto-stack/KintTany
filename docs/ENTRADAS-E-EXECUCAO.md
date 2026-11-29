@@ -29,11 +29,12 @@ O compartilhamento de arquivos do bundle expõe Documents/XOWUE2iOS no app Arqui
 
 ## Sequência local
 
-Na raiz do projeto, em Mac com Xcode:
+Na raiz do projeto, com `game/default.xex` já presente, uma única chamada prepara o SDK, reutiliza ou gera AOT, compila o app e empacota a IPA:
 
-1. python3 tools/verify_xex.py game/default.xex
-2. ./scripts/prepare-sdk-ios.sh
-3. python3 tools/codegen_macos.py
-4. ./scripts/build-ios.sh
+    ./scripts/build-ios.sh
 
 O codegen e a compilação não baixam jogo, Title Update nem conteúdo de outro projeto. O primeiro uso do Wolverine servirá para confirmar a árvore de arquivos exigida, configuração do XEX, barreiras PPC remanescentes, inicialização de vídeo/input e caminho até o menu. Se o runtime apontar arquivo ausente, esse caminho e a exceção devem ser registrados no log antes de qualquer patch de jogo.
+
+## GitHub Actions
+
+O workflow XOWUE2iOS iOS 26 é manual e só aceita execução na branch `XOWUE2iOS`, em runner `xcode-27`. Antes da primeira run, configure `XOWUE2IOS_XEX_URL` nos segredos do repositório para uma URL privada que entregue o XEX original; configure `XOWUE2IOS_XEX_BEARER_TOKEN` somente se o servidor exigir autenticação Bearer. O workflow valida o mesmo SHA-256, mantém o XEX no runner, e publica somente a IPA unsigned como artefato temporário.

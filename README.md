@@ -23,17 +23,16 @@ O XEX sozinho não contém os dados completos do jogo. Para execução, a pasta 
 
 No iPhone, o caminho adotado é Arquivos > No Meu iPhone > XOWUE2iOS > game. O bundle e o IPA não recebem os arquivos do jogo. Os logs de sessão ficam acessíveis em Arquivos > No Meu iPhone > XOWUE2iOS > logs. Veja docs/ENTRADAS-E-EXECUCAO.md.
 
-## Preparar e compilar em um Mac
+## Build iOS 26 no GitHub Actions
 
-Requisitos: macOS com Xcode completo e SDK iOS, CMake 3.25+, Ninja, Git e Python 3.10+.
+O workflow `.github/workflows/xowue2ios-ios26.yml` é manual, roda somente na branch `XOWUE2iOS` em um runner `xcode-27` e gera uma IPA unsigned com deployment target iOS 26. Para manter o XEX fora do Git, configure o segredo de repositório `XOWUE2IOS_XEX_URL` com uma URL de download privada e temporária. Se a origem exigir bearer token, configure também `XOWUE2IOS_XEX_BEARER_TOKEN`.
 
-1. Extraia sua cópia própria do jogo para game/, mantendo a árvore original.
-2. Rode ./scripts/build-ios.sh. O script prepara o SDK fixado, gera o AOT localmente, prepara MoltenVK, compila o app e empacota a IPA sem assinatura. O codegen é reutilizado quando o XEX, o manifesto e o SDK não mudam.
+Na página Actions, selecione o workflow **XOWUE2iOS iOS 26 Build** e execute-o com a branch `XOWUE2iOS`. A run valida o SHA-256/XEX, prepara o SDK fixado, gera o AOT, compila MoltenVK e o app, e publica apenas a IPA como artefato por sete dias. O codegen é reutilizado quando XEX, manifesto e SDK não mudam.
 
-A IPA é criada em out/ipa/XOWUE2iOS.ipa. Ela não inclui a pasta game/; copie os dados próprios para a pasta do app pelo app Arquivos depois de instalar.
+Também é possível rodar `./scripts/build-ios.sh` em um Mac com Xcode 27, CMake 3.25+, Ninja, Git e Python 3.10+. A IPA fica em `out/ipa/XOWUE2iOS.ipa` e não inclui o XEX nem a pasta `game/`; copie os dados próprios para a pasta do app pelo app Arquivos depois de instalar.
 
 Os caminhos foram preparados, mas ainda não houve compilação ou execução em iOS nesta branch. O workspace desta etapa não tem Xcode. Por isso, este README não declara IPA funcional nem avanço confirmado até o menu do Wolverine. A primeira instalação deve registrar se o worker Bink conclui, o thread PPC deixa a espera, os envios VdSwap/PM4 voltam, a imagem muda e o menu aceita controle; os sinais esperados e a comparação com o XOWUE anterior estão em docs/XOWUE-ANTERIOR.md.
 
 ## Regras desta branch
 
-Somente arquivos pertinentes ao XOWUE2iOS. O XEX, dados extraídos, código recompilado, SDK externo, MoltenVK e saídas ficam fora do Git. Nenhum workflow foi adicionado ou disparado. Nenhuma outra branch foi alterada.
+Somente arquivos pertinentes ao XOWUE2iOS. O XEX, dados extraídos, código recompilado, SDK externo, MoltenVK e saídas ficam fora do Git. O workflow próprio é manual, restrito a esta branch e não dispara com commits. Nenhuma outra branch foi alterada.

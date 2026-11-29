@@ -1,0 +1,69 @@
+name: XOWUE2iOS iOS 26 Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: XOWUE2iOS-iOS26
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/XOWUE2iOS' && github.actor == 'joao9vegeto-stack'
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      XOWUE2IOS_XEX_URL: ${{ secrets.XOWUE2IOS_XEX_URL }}
+      XOWUE2IOS_XEX_BEARER_TOKEN: ${{ secrets.XOWUE2IOS_XEX_BEARER_TOKEN }}
+      XOWUE2IOS_IOS_DEPLOYMENT_TARGET: 26.0
+      XOWUE2IOS_BUILD_JOBS: 2
+    steps:
+      - name: Checkout XOWUE2iOS branch
+        uses: actions/checkout@v6
+        with:
+          ref: XOWUE2iOS
+          persist-credentials: false
+
+      - name: Check secure XEX source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$XOWUE2IOS_XEX_URL" ]]; then
+            echo "Configure repository secret XOWUE2IOS_XEX_URL with a private download URL for default.xex." >&2
+            exit 1
+          fi
+          printf '::add-mask::%s\n' "$XOWUE2IOS_XEX_URL"
+          if [[ -n "$XOWUE2IOS_XEX_BEARER_TOKEN" ]]; then
+            printf '::add-mask::%s\n' "$XOWUE2IOS_XEX_BEARER_TOKEN"
+          fi
+          umask 077
+          mkdir -p game
+          if [[ -n "$XOWUE2IOS_XEX_BEARER_TOKEN" ]]; then
+            curl --fail --location --retry 3 --retry-all-errors --silent --show-error \
+              --header "Authorization: Bearer $XOWUE2IOS_XEX_BEARER_TOKEN" \
+              --output game/default.xex "$XOWUE2IOS_XEX_URL"
+          else
+            curl --fail --location --retry 3 --retry-all-errors --silent --show-error \
+              --output game/default.xex "$XOWUE2IOS_XEX_URL"
+          fi
+          python3 tools/verify_xex.py game/default.xex
+
+      - name: Build unsigned iOS 26 IPA
+        shell: bash
+        run: ./scripts/build-ios.sh
+
+      - name: Remove XEX from runner workspace
+        if: always()
+        shell: bash
+        run: rm -f game/default.xex
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: XOWUE2iOS-iOS26-${{ github.run_number }}
+          path: out/ipa/XOWUE2iOS.ipa
+          if-no-files-found: error
+          retention-days: 7
