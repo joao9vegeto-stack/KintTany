@@ -470,85 +470,79 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
         !REXCVAR_GET(touch_controls)) {
       return;
     }
-
     size_t count = 0;
     const auto* controls = rex::input::touch::TouchLayout(&count);
-    if (!controls || count == 0) {
-      return;
-    }
+    if (!controls || count == 0) return;
+
     const auto state = rex::input::touch::GetTouchVisualState();
     const float shorter = std::min(io.DisplaySize.x, io.DisplaySize.y);
-    const float scale = std::clamp(shorter / 390.0f, 0.72f, 1.25f);
-    const float opacity = std::clamp(float(REXCVAR_GET(touch_opacity)), 0.0f, 2.0f);
-    if (opacity <= 0.0f) {
-      return;
-    }
+    const float opacity = std::clamp(float(REXCVAR_GET(touch_opacity)), 0.0f, 1.5f);
+    if (opacity <= 0.0f) return;
+
+    // Keep the SDK's full touch hit areas; reduce only the visible artwork.
+    const float visual_scale = io.DisplaySize.x > io.DisplaySize.y ? 0.72f : 0.78f;
+    const float line = std::max(1.0f, shorter * 0.0017f);
+    const ImU32 ivory = HudColor(0.89f, 0.91f, 0.90f,
+                                  std::clamp(0.76f * opacity, 0.0f, 0.94f));
+    const ImU32 steel = HudColor(0.48f, 0.53f, 0.57f,
+                                  std::clamp(0.50f * opacity, 0.0f, 0.68f));
+    const ImU32 gold = HudColor(0.81f, 0.59f, 0.31f,
+                                 std::clamp(0.52f * opacity, 0.0f, 0.76f));
+    const ImU32 idle = HudColor(0.035f, 0.046f, 0.052f,
+                                 std::clamp(0.39f * opacity, 0.0f, 0.58f));
+    const ImU32 pressed_fill = HudColor(0.34f, 0.13f, 0.08f,
+                                         std::clamp(0.70f * opacity, 0.0f, 0.88f));
 
     ImDrawList* draw = ImGui::GetForegroundDrawList();
-    const float line = std::max(1.35f, shorter * 0.0025f);
-    const ImU32 ivory = HudColor(0.93f, 0.93f, 0.89f,
-                                  std::clamp(0.78f * opacity, 0.0f, 0.95f));
-    const ImU32 amber = HudColor(0.96f, 0.57f, 0.12f,
-                                  std::clamp(0.72f * opacity, 0.0f, 0.88f));
-    const ImU32 idle = HudColor(0.025f, 0.032f, 0.041f,
-                                 std::clamp(0.24f * opacity, 0.0f, 0.47f));
-    const ImU32 pressed_fill = HudColor(0.73f, 0.24f, 0.09f,
-                                        std::clamp(0.74f * opacity, 0.0f, 0.92f));
-
     for (size_t i = 0; i < count; ++i) {
       const auto& control = controls[i];
-      const float radius = control.radius * shorter;
+      const float radius = control.radius * shorter * visual_scale;
       const ImVec2 center(control.centre_x * io.DisplaySize.x,
                           control.centre_y * io.DisplaySize.y);
       const size_t id = size_t(control.id);
       const bool pressed = state.active && id < state.pressed.size() &&
                            state.pressed[id];
-      const ImU32 accent = pressed ? ivory : amber;
+      const ImU32 outline = pressed ? ivory : steel;
+      const ImU32 icon = pressed ? gold : ivory;
       const ImU32 fill = pressed ? pressed_fill : idle;
+      const char* label = control.label ? control.label : "";
 
       if (control.is_stick) {
         draw->AddCircleFilled(center, radius, fill, 48);
-        draw->AddCircle(center, radius, accent, 48, line);
-        draw->AddCircle(center, radius * 0.62f,
-                        HudColor(0.82f, 0.83f, 0.82f,
-                                 std::clamp(0.16f * opacity, 0.0f, 0.25f)),
-                        36, line * 0.75f);
+        draw->AddCircle(center, radius, outline, 48, line);
+        draw->AddCircle(center, radius * 0.66f,
+                        HudColor(0.62f, 0.66f, 0.67f,
+                                 std::clamp(0.18f * opacity, 0.0f, 0.27f)),
+                        40, line * 0.8f);
         const float x = control.id == rex::input::touch::TouchControlId::kLeftStick
                             ? state.left_x : state.right_x;
         const float y = control.id == rex::input::touch::TouchControlId::kLeftStick
                             ? state.left_y : state.right_y;
-        const ImVec2 thumb(center.x + x * radius * 0.57f,
-                           center.y - y * radius * 0.57f);
-        const float thumb_radius = radius * 0.31f;
+        const ImVec2 thumb(center.x + x * radius * 0.49f,
+                           center.y - y * radius * 0.49f);
+        const float thumb_radius = radius * 0.27f;
         draw->AddCircleFilled(thumb, thumb_radius,
-                              HudColor(0.12f, 0.14f, 0.16f,
-                                       std::clamp(0.46f * opacity, 0.0f, 0.70f)),
+                              HudColor(0.10f, 0.12f, 0.13f,
+                                       std::clamp(0.75f * opacity, 0.0f, 0.92f)),
                               36);
-        draw->AddCircle(thumb, thumb_radius, accent, 36, line * 0.9f);
-        draw->AddLine(ImVec2(thumb.x - thumb_radius * 0.37f, thumb.y),
-                      ImVec2(thumb.x + thumb_radius * 0.37f, thumb.y), accent,
-                      line * 0.75f);
-        draw->AddLine(ImVec2(thumb.x, thumb.y - thumb_radius * 0.37f),
-                      ImVec2(thumb.x, thumb.y + thumb_radius * 0.37f), accent,
-                      line * 0.75f);
+        draw->AddCircle(thumb, thumb_radius, icon, 36, line);
+        draw->AddCircleFilled(thumb, std::max(1.5f, thumb_radius * 0.07f),
+                              icon, 16);
         continue;
       }
 
-      const char* label = control.label ? control.label : "";
       const bool shoulder =
           control.id == rex::input::touch::TouchControlId::kLeftShoulder ||
           control.id == rex::input::touch::TouchControlId::kRightShoulder ||
           control.id == rex::input::touch::TouchControlId::kLeftTrigger ||
           control.id == rex::input::touch::TouchControlId::kRightTrigger;
       if (shoulder) {
-        const ImVec2 half(radius * 1.52f, radius * 0.72f);
-        draw->AddRectFilled(ImVec2(center.x - half.x, center.y - half.y),
-                            ImVec2(center.x + half.x, center.y + half.y), fill,
-                            half.y);
-        draw->AddRect(ImVec2(center.x - half.x, center.y - half.y),
-                      ImVec2(center.x + half.x, center.y + half.y), accent,
-                      half.y);
-        const float font_size = std::clamp(radius * 0.62f, 10.0f, 19.0f);
+        const ImVec2 half(radius * 1.43f, radius * 0.67f);
+        const ImVec2 lo(center.x - half.x, center.y - half.y);
+        const ImVec2 hi(center.x + half.x, center.y + half.y);
+        draw->AddRectFilled(lo, hi, fill, half.y);
+        draw->AddRect(lo, hi, outline, half.y, 0, line);
+        const float font_size = std::clamp(radius * 0.63f, 10.0f, 18.0f);
         const ImVec2 text_size = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
             font_size, FLT_MAX, 0.0f, label);
         draw->AddText(imgui_drawer()->ui_font_semibold(), font_size,
@@ -558,50 +552,65 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
         continue;
       }
 
-      draw->AddCircleFilled(center, radius, fill, 36);
-      draw->AddCircle(center, radius, accent, 36, line);
-      if (control.glyph == rex::input::touch::TouchGlyph::kUp ||
+      const bool direction =
+          control.glyph == rex::input::touch::TouchGlyph::kUp ||
           control.glyph == rex::input::touch::TouchGlyph::kDown ||
           control.glyph == rex::input::touch::TouchGlyph::kLeft ||
-          control.glyph == rex::input::touch::TouchGlyph::kRight) {
-        const float half = radius * 0.34f;
-        ImVec2 a(center.x, center.y - half);
-        ImVec2 b(center.x - half, center.y + half);
-        ImVec2 c(center.x + half, center.y + half);
+          control.glyph == rex::input::touch::TouchGlyph::kRight;
+      if (direction) {
+        const float half = radius * 0.62f;
+        const ImVec2 lo(center.x - half, center.y - half);
+        const ImVec2 hi(center.x + half, center.y + half);
+        draw->AddRectFilled(lo, hi, fill, half * 0.23f);
+        draw->AddRect(lo, hi, outline, half * 0.23f, 0, line);
+        const float tip = radius * 0.32f;
+        ImVec2 a(center.x, center.y - tip);
+        ImVec2 b(center.x - tip, center.y + tip);
+        ImVec2 c(center.x + tip, center.y + tip);
         if (control.glyph == rex::input::touch::TouchGlyph::kDown) {
-          a.y = center.y + half; b.y = center.y - half; c.y = center.y - half;
+          a.y = center.y + tip; b.y = center.y - tip; c.y = center.y - tip;
         } else if (control.glyph == rex::input::touch::TouchGlyph::kLeft) {
-          a = ImVec2(center.x - half, center.y);
-          b = ImVec2(center.x + half, center.y - half);
-          c = ImVec2(center.x + half, center.y + half);
+          a = ImVec2(center.x - tip, center.y);
+          b = ImVec2(center.x + tip, center.y - tip);
+          c = ImVec2(center.x + tip, center.y + tip);
         } else if (control.glyph == rex::input::touch::TouchGlyph::kRight) {
-          a = ImVec2(center.x + half, center.y);
-          b = ImVec2(center.x - half, center.y - half);
-          c = ImVec2(center.x - half, center.y + half);
+          a = ImVec2(center.x + tip, center.y);
+          b = ImVec2(center.x - tip, center.y - tip);
+          c = ImVec2(center.x - tip, center.y + tip);
         }
         draw->AddTriangleFilled(a, b, c, ivory);
-      } else if (control.glyph == rex::input::touch::TouchGlyph::kBack) {
-        draw->AddLine(ImVec2(center.x + radius * 0.22f, center.y - radius * 0.32f),
+        continue;
+      }
+
+      const float button_radius = radius * 0.82f;
+      draw->AddCircleFilled(center, button_radius, fill, 40);
+      draw->AddCircle(center, button_radius, outline, 40, line);
+      if (control.glyph == rex::input::touch::TouchGlyph::kBack) {
+        draw->AddLine(ImVec2(center.x + radius * 0.19f, center.y - radius * 0.27f),
                       ImVec2(center.x - radius * 0.18f, center.y), ivory, line * 1.5f);
         draw->AddLine(ImVec2(center.x - radius * 0.18f, center.y),
-                      ImVec2(center.x + radius * 0.22f, center.y + radius * 0.32f), ivory, line * 1.5f);
+                      ImVec2(center.x + radius * 0.19f, center.y + radius * 0.27f),
+                      ivory, line * 1.5f);
       } else if (control.glyph == rex::input::touch::TouchGlyph::kStart) {
-        draw->AddLine(ImVec2(center.x - radius * 0.30f, center.y - radius * 0.12f),
-                      ImVec2(center.x + radius * 0.30f, center.y - radius * 0.12f), ivory, line * 1.5f);
-        draw->AddLine(ImVec2(center.x - radius * 0.30f, center.y + radius * 0.12f),
-                      ImVec2(center.x + radius * 0.30f, center.y + radius * 0.12f), ivory, line * 1.5f);
+        draw->AddLine(ImVec2(center.x - radius * 0.23f, center.y - radius * 0.10f),
+                      ImVec2(center.x + radius * 0.23f, center.y - radius * 0.10f),
+                      ivory, line * 1.5f);
+        draw->AddLine(ImVec2(center.x - radius * 0.23f, center.y + radius * 0.10f),
+                      ImVec2(center.x + radius * 0.23f, center.y + radius * 0.10f),
+                      ivory, line * 1.5f);
       } else if (control.glyph == rex::input::touch::TouchGlyph::kMenu) {
-        draw->AddCircle(center, radius * 0.28f, ivory, 24, line * 1.2f);
+        draw->AddCircle(center, radius * 0.23f, gold, 24, line * 1.2f);
         for (int tooth = 0; tooth < 8; ++tooth) {
           const float angle = float(tooth) * 0.78539816339f;
-          const ImVec2 a(center.x + std::cos(angle) * radius * 0.36f,
-                         center.y + std::sin(angle) * radius * 0.36f);
-          const ImVec2 b(center.x + std::cos(angle) * radius * 0.55f,
-                         center.y + std::sin(angle) * radius * 0.55f);
-          draw->AddLine(a, b, ivory, line * 1.2f);
+          draw->AddLine(
+              ImVec2(center.x + std::cos(angle) * radius * 0.31f,
+                     center.y + std::sin(angle) * radius * 0.31f),
+              ImVec2(center.x + std::cos(angle) * radius * 0.42f,
+                     center.y + std::sin(angle) * radius * 0.42f),
+              gold, line * 1.1f);
         }
       } else if (*label) {
-        const float font_size = std::clamp(radius * 0.72f, 13.0f, 28.0f);
+        const float font_size = std::clamp(radius * 0.72f, 12.0f, 25.0f);
         const ImVec2 text_size = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
             font_size, FLT_MAX, 0.0f, label);
         draw->AddText(imgui_drawer()->ui_font_bold(), font_size,
@@ -651,13 +660,15 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
 
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 background = HudColor(0.025f, 0.029f, 0.034f, 1.0f);
-    const ImU32 card = HudColor(0.055f, 0.062f, 0.068f, 1.0f);
-    const ImU32 inset = HudColor(0.034f, 0.039f, 0.044f, 1.0f);
-    const ImU32 amber = HudColor(0.94f, 0.49f, 0.12f, 1.0f);
-    const ImU32 muted = HudColor(0.57f, 0.61f, 0.65f, 1.0f);
-    const ImU32 white = HudColor(0.91f, 0.91f, 0.88f, 1.0f);
-    const ImU32 border = HudColor(0.25f, 0.27f, 0.28f, 1.0f);
+    const ImU32 background = HudColor(0.025f, 0.030f, 0.034f, 1.0f);
+    const ImU32 card = HudColor(0.055f, 0.063f, 0.069f, 1.0f);
+    const ImU32 inset = HudColor(0.035f, 0.043f, 0.048f, 1.0f);
+    const ImU32 panel = HudColor(0.073f, 0.082f, 0.087f, 1.0f);
+    const ImU32 gold = HudColor(0.78f, 0.59f, 0.30f, 1.0f);
+    const ImU32 gold_dim = HudColor(0.49f, 0.36f, 0.19f, 1.0f);
+    const ImU32 muted = HudColor(0.62f, 0.66f, 0.68f, 1.0f);
+    const ImU32 white = HudColor(0.93f, 0.93f, 0.90f, 1.0f);
+    const ImU32 border = HudColor(0.25f, 0.28f, 0.29f, 1.0f);
     const bool data_ready = entrypoint_valid_ && payload_ready_;
     const ImU32 status = data_ready ? HudColor(0.38f, 0.77f, 0.53f, 1.0f)
                                     : HudColor(0.81f, 0.34f, 0.22f, 1.0f);
@@ -670,149 +681,214 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                                    0.039f + float(i) * 0.0011f,
                                    0.044f + float(i) * 0.0010f, 1.0f));
     }
-    draw->AddRectFilled(card_min, card_max, card, 22.0f * scale);
-    draw->AddRect(card_min, card_max, border, 22.0f * scale);
-    draw->AddRectFilled(ImVec2(card_min.x, card_min.y + 22.0f * scale),
-                        ImVec2(card_min.x + 4.0f * scale, card_max.y - 22.0f * scale),
-                        amber, 2.0f * scale);
+    draw->AddRectFilled(card_min, card_max, card, 18.0f * scale);
+    draw->AddRect(card_min, card_max, border, 18.0f * scale, 0, 1.0f * scale);
 
     bool launch_clicked = false;
     ImVec2 button_min;
     ImVec2 button_size;
 
     if (landscape) {
-      const float left_width = card_width * 0.41f;
+      const float left_width = card_width * 0.43f;
       const float split_x = card_min.x + left_width;
-      const float pad = 30.0f * scale;
-      DrawClawMark(draw, ImVec2(card_min.x + pad, card_min.y + 35.0f * scale),
-                   44.0f * scale, amber, 4.2f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 104.0f * scale), muted,
-                "MARVEL  /  2009");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 38.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 137.0f * scale), white,
-                "WOLVERINE");
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 15.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 187.0f * scale), amber,
-                "X-MEN ORIGINS");
-      DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(card_min.x + pad, card_max.y - 44.0f * scale), muted,
-                "IOS 26  /  XBOX 360 EMULATION");
-      draw->AddLine(ImVec2(split_x, card_min.y + 26.0f * scale),
-                    ImVec2(split_x, card_max.y - 26.0f * scale), border,
+      const float pad = 38.0f * scale;
+      draw->AddLine(ImVec2(split_x, card_min.y + 28.0f * scale),
+                    ImVec2(split_x, card_max.y - 28.0f * scale), border,
                     1.0f * scale);
-      DrawClawMark(draw, ImVec2(card_max.x - 84.0f * scale, card_min.y + 23.0f * scale),
-                   42.0f * scale, HudColor(0.39f, 0.18f, 0.13f, 0.68f),
-                   3.2f * scale);
 
-      const float right_x = split_x + pad;
-      const float right_width = card_max.x - pad - right_x;
-      const float status_y = card_min.y + 31.0f * scale;
-      draw->AddRectFilled(ImVec2(right_x, status_y),
-                          ImVec2(right_x + right_width, status_y + 74.0f * scale),
-                          inset, 11.0f * scale);
-      draw->AddCircleFilled(ImVec2(right_x + 19.0f * scale,
-                                   status_y + 22.0f * scale),
+      DrawClawMark(draw,
+                   ImVec2(split_x - 282.0f * scale,
+                          card_min.y + 154.0f * scale),
+                   210.0f * scale,
+                   HudColor(0.72f, 0.43f, 0.19f, 0.13f), 10.0f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
+                ImVec2(card_min.x + pad, card_min.y + 82.0f * scale), muted,
+                "MARVEL  /  2009");
+      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 54.0f * scale,
+                ImVec2(card_min.x + pad - 2.0f * scale,
+                       card_min.y + 125.0f * scale), white, "WOLVERINE");
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 17.0f * scale,
+                ImVec2(card_min.x + pad, card_min.y + 207.0f * scale), gold,
+                "X-MEN ORIGINS");
+
+      const float badge_y = card_min.y + 304.0f * scale;
+      const ImVec2 badge_min(card_min.x + pad, badge_y);
+      const ImVec2 badge_max(split_x - pad, badge_y + 78.0f * scale);
+      draw->AddRectFilled(badge_min, badge_max, inset, 8.0f * scale);
+      draw->AddRect(badge_min, badge_max, border, 8.0f * scale, 0,
+                    0.8f * scale);
+      draw->AddRectFilled(ImVec2(badge_min.x, badge_min.y),
+                          ImVec2(badge_min.x + 3.0f * scale, badge_max.y),
+                          gold_dim, 1.5f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 12.0f * scale,
+                ImVec2(badge_min.x + 18.0f * scale,
+                       badge_min.y + 14.0f * scale), gold, "PORT NATIVO iOS");
+      DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
+                ImVec2(badge_min.x + 18.0f * scale,
+                       badge_min.y + 43.0f * scale), white,
+                "RECOMPILAÇÃO AOT  /  ARM64");
+      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
+                ImVec2(card_min.x + pad, card_max.y - 57.0f * scale), muted,
+                "iOS 26  ·  BUILD NATIVO PARA iPHONE");
+
+      const float right_x = split_x + 38.0f * scale;
+      const float right_width = card_max.x - right_x - 38.0f * scale;
+      const float status_y = card_min.y + 42.0f * scale;
+      const ImVec2 status_min(right_x, status_y);
+      const ImVec2 status_max(right_x + right_width,
+                              status_y + 74.0f * scale);
+      draw->AddRectFilled(status_min, status_max, inset, 10.0f * scale);
+      draw->AddCircleFilled(ImVec2(right_x + 20.0f * scale,
+                                   status_y + 23.0f * scale),
                             4.0f * scale, status, 20);
       const char* headline = !entrypoint_present_ ? "ARQUIVOS DO JOGO NÃO ENCONTRADOS"
                               : !entrypoint_valid_ ? "DEFAULT.XEX INVÁLIDO"
-                              : !payload_ready_ ? "SÓ O EXECUTÁVEL FOI ENCONTRADO"
-                                                : "JOGO PRONTO PARA INICIAR";
+                              : !payload_ready_ ? "DADOS DO JOGO INCOMPLETOS"
+                                                : "ARQUIVOS DO JOGO VALIDADOS";
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-                ImVec2(right_x + 32.0f * scale, status_y + 12.0f * scale), status,
-                headline);
-      const std::string details = entrypoint_valid_
-          ? "default.xex  /  XEX2 validado"
-          : "Copie o jogo extraído para a pasta game";
+                ImVec2(right_x + 34.0f * scale, status_y + 12.0f * scale),
+                status, headline);
+      const std::string executable_detail = entrypoint_valid_
+          ? "default.xex  ·  XEX2"
+          : "A entrada do jogo ainda não foi encontrada";
       DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(right_x + 18.0f * scale, status_y + 42.0f * scale), muted,
-                details.c_str());
+                ImVec2(right_x + 18.0f * scale, status_y + 43.0f * scale),
+                muted, executable_detail.c_str());
 
       const std::string root_label = RelativeGamePath();
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
-                ImVec2(right_x, status_y + 91.0f * scale), muted,
-                "PASTA DE DADOS");
+                ImVec2(right_x, card_min.y + 162.0f * scale), muted,
+                "LOCAL DOS DADOS");
+      const ImVec2 path_min(right_x, card_min.y + 184.0f * scale);
+      const ImVec2 path_max(right_x + right_width,
+                            path_min.y + 68.0f * scale);
+      draw->AddRectFilled(path_min, path_max, panel, 8.0f * scale);
+      draw->AddRect(path_min, path_max, border, 8.0f * scale, 0,
+                    0.8f * scale);
       DrawLabel(draw, imgui_drawer()->ui_font(), 13.0f * scale,
-                ImVec2(right_x, status_y + 111.0f * scale), white,
-                root_label.c_str());
-      const std::string payload_label =
-          std::to_string(location_.payload.files) + " arquivos  /  " +
-          HumanSize(location_.payload.bytes);
+                ImVec2(path_min.x + 17.0f * scale,
+                       path_min.y + 24.0f * scale), white, root_label.c_str());
+
+      const float metric_y = card_min.y + 296.0f * scale;
+      const float gap = 11.0f * scale;
+      const float metric_width = (right_width - 2.0f * gap) / 3.0f;
+      const float metric_height = 112.0f * scale;
+      const std::string file_count = std::to_string(location_.payload.files);
+      const std::string total_size = HumanSize(location_.payload.bytes);
+      const std::string update_state = HasXexp() ? "ENCONTRADO" : "OPCIONAL";
+      const auto draw_metric = [&](int index, const char* title,
+                                   const std::string& value) {
+        const float x = right_x + float(index) * (metric_width + gap);
+        const ImVec2 lo(x, metric_y);
+        const ImVec2 hi(x + metric_width, metric_y + metric_height);
+        draw->AddRectFilled(lo, hi, inset, 8.0f * scale);
+        draw->AddRect(lo, hi, border, 8.0f * scale, 0, 0.8f * scale);
+        DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
+                  ImVec2(x + 14.0f * scale, metric_y + 15.0f * scale),
+                  muted, title);
+        DrawLabel(draw, imgui_drawer()->ui_font_bold(), 21.0f * scale,
+                  ImVec2(x + 14.0f * scale, metric_y + 52.0f * scale),
+                  white, value.c_str());
+      };
+      draw_metric(0, "ARQUIVOS", file_count);
+      draw_metric(1, "CONTEÚDO", total_size);
+      draw_metric(2, "ATUALIZAÇÃO", update_state);
+
+      const float port_y = card_min.y + 470.0f * scale;
+      const ImVec2 port_min(right_x, port_y);
+      const ImVec2 port_max(right_x + right_width,
+                            port_y + 176.0f * scale);
+      draw->AddRectFilled(port_min, port_max, inset, 10.0f * scale);
+      draw->AddRect(port_min, port_max, border, 10.0f * scale, 0,
+                    0.8f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
+                ImVec2(port_min.x + 18.0f * scale,
+                       port_min.y + 18.0f * scale), gold,
+                "PORT NATIVO PARA iOS");
+      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 22.0f * scale,
+                ImVec2(port_min.x + 18.0f * scale,
+                       port_min.y + 49.0f * scale), white,
+                "RECOMPILAÇÃO AOT ARM64");
       DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(right_x, status_y + 135.0f * scale), muted,
-                payload_label.c_str());
-      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
-                ImVec2(right_x, status_y + 158.0f * scale), muted,
-                "A pasta é verificada automaticamente.");
-      const std::string xexp_label = HasXexp()
-          ? "DEFAULT.XEXP DETECTADO"
-          : "SEM DEFAULT.XEXP  /  UPDATE OPCIONAL";
+                ImVec2(port_min.x + 18.0f * scale,
+                       port_min.y + 91.0f * scale), muted,
+                "XEX2  →  CÓDIGO NATIVO  →  iOS 26");
       DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(right_x, status_y + 178.0f * scale), muted,
-                xexp_label.c_str());
+                ImVec2(right_x, card_max.y - 59.0f * scale), muted,
+                "PASTA CONFERIDA AUTOMATICAMENTE");
 
-      button_size = ImVec2(right_width, 60.0f * scale);
-      button_min = ImVec2(right_x, card_max.y - button_size.y - 27.0f * scale);
+      button_size = ImVec2(std::min(right_width, 340.0f * scale),
+                           58.0f * scale);
+      button_min = ImVec2(card_max.x - 28.0f * scale - button_size.x,
+                          card_max.y - button_size.y - 25.0f * scale);
     } else {
-      const float pad = 25.0f * scale;
-      DrawClawMark(draw, ImVec2(card_min.x + pad, card_min.y + 29.0f * scale),
-                   42.0f * scale, amber, 4.0f * scale);
+      const float pad = 23.0f * scale;
+      DrawClawMark(draw, ImVec2(card_max.x - 105.0f * scale,
+                                card_min.y + 28.0f * scale),
+                   82.0f * scale, HudColor(0.72f, 0.43f, 0.19f, 0.17f),
+                   4.0f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
+                ImVec2(card_min.x + pad, card_min.y + 48.0f * scale), muted,
+                "MARVEL  ·  X-MEN ORIGINS  ·  2009");
+      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 39.0f * scale,
+                ImVec2(card_min.x + pad - 1.0f * scale,
+                       card_min.y + 78.0f * scale), white, "WOLVERINE");
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 12.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 91.0f * scale), muted,
-                "MARVEL  /  X-MEN ORIGINS  /  2009");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 38.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 119.0f * scale), white,
-                "WOLVERINE");
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 14.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 169.0f * scale), amber,
-                "XOWUE2iOS  ·  IOS 26");
-      DrawClawMark(draw, ImVec2(card_max.x - 90.0f * scale, card_min.y + 44.0f * scale),
-                   48.0f * scale, HudColor(0.39f, 0.18f, 0.13f, 0.7f),
-                   3.6f * scale);
+                ImVec2(card_min.x + pad, card_min.y + 132.0f * scale),
+                gold, "PORT NATIVO iOS  ·  RECOMPILAÇÃO AOT ARM64");
 
-      const float info_y = card_min.y + 218.0f * scale;
-      const float info_h = std::min(166.0f * scale, card_height * 0.24f);
-      draw->AddRectFilled(ImVec2(card_min.x + pad, info_y),
-                          ImVec2(card_max.x - pad, info_y + info_h), inset,
-                          12.0f * scale);
-      draw->AddCircleFilled(ImVec2(card_min.x + pad + 15.0f * scale,
+      const float info_y = card_min.y + 177.0f * scale;
+      const float info_h = std::min(190.0f * scale, card_height * 0.31f);
+      const ImVec2 info_min(card_min.x + pad, info_y);
+      const ImVec2 info_max(card_max.x - pad, info_y + info_h);
+      draw->AddRectFilled(info_min, info_max, inset, 10.0f * scale);
+      draw->AddRect(info_min, info_max, border, 10.0f * scale, 0,
+                    0.8f * scale);
+      draw->AddCircleFilled(ImVec2(info_min.x + 17.0f * scale,
                                    info_y + 20.0f * scale),
                             4.0f * scale, status, 20);
       const char* headline = !entrypoint_present_ ? "ARQUIVOS NÃO ENCONTRADOS"
                               : !entrypoint_valid_ ? "DEFAULT.XEX INVÁLIDO"
                               : !payload_ready_ ? "DADOS DO JOGO INCOMPLETOS"
-                                                : "JOGO PRONTO PARA INICIAR";
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 12.0f * scale,
-                ImVec2(card_min.x + pad + 27.0f * scale,
+                                                : "ARQUIVOS DO JOGO VALIDADOS";
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
+                ImVec2(info_min.x + 30.0f * scale,
                        info_y + 11.0f * scale), status, headline);
       const std::string payload_label =
-          std::to_string(location_.payload.files) + " arquivos  /  " +
+          std::to_string(location_.payload.files) + " arquivos  ·  " +
           HumanSize(location_.payload.bytes);
       DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(card_min.x + pad + 15.0f * scale,
-                       info_y + 42.0f * scale), white, payload_label.c_str());
+                ImVec2(info_min.x + 15.0f * scale,
+                       info_y + 43.0f * scale), white, payload_label.c_str());
       const std::string root_label = RelativeGamePath();
-      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
-                ImVec2(card_min.x + pad + 15.0f * scale,
-                       info_y + 66.0f * scale), muted, root_label.c_str());
-      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
-                ImVec2(card_min.x + pad + 15.0f * scale,
-                       info_y + 88.0f * scale), muted,
-                entrypoint_valid_ ? "default.xex / XEX2 validado"
-                                  : "Extraia os arquivos do jogo para game/");
+      DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
+                ImVec2(info_min.x + 15.0f * scale,
+                       info_y + 70.0f * scale), muted, root_label.c_str());
       const std::string xexp_label = HasXexp()
-          ? "default.xexp detectado"
-          : "default.xexp ausente (update opcional)";
+          ? "default.xexp encontrado"
+          : "default.xexp é opcional";
       DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(card_min.x + pad + 15.0f * scale,
-                       info_y + 112.0f * scale), muted, xexp_label.c_str());
+                ImVec2(info_min.x + 15.0f * scale,
+                       info_y + 99.0f * scale), muted, xexp_label.c_str());
 
-      button_size = ImVec2(card_width - 2.0f * pad, 62.0f * scale);
+      const float port_y = info_y + info_h + 13.0f * scale;
+      const ImVec2 port_min(card_min.x + pad, port_y);
+      const ImVec2 port_max(card_max.x - pad, port_y + 70.0f * scale);
+      draw->AddRectFilled(port_min, port_max, panel, 8.0f * scale);
+      draw->AddRect(port_min, port_max, border, 8.0f * scale, 0,
+                    0.8f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
+                ImVec2(port_min.x + 14.0f * scale,
+                       port_min.y + 11.0f * scale), gold,
+                "RECOMPILAÇÃO AOT  ·  ARM64");
+      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
+                ImVec2(port_min.x + 14.0f * scale,
+                       port_min.y + 39.0f * scale), white,
+                "PORT NATIVO PARA iOS 26");
+
+      button_size = ImVec2(card_width - 2.0f * pad, 58.0f * scale);
       button_min = ImVec2(card_min.x + pad,
-                          card_max.y - button_size.y - 34.0f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(button_min.x, button_min.y - 22.0f * scale), muted,
-                "DESTINO AUTOMÁTICO  /  ARQUIVOS > XOWUE2iOS > game");
+                          card_max.y - button_size.y - 23.0f * scale);
     }
 
     ImGui::SetCursorScreenPos(button_min);
@@ -821,10 +897,10 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     const ImU32 button_color = !data_ready
-                                   ? HudColor(0.14f, 0.15f, 0.15f, 1.0f)
-                               : active ? HudColor(0.70f, 0.27f, 0.10f, 1.0f)
-                               : hovered ? HudColor(1.0f, 0.58f, 0.17f, 1.0f)
-                                         : amber;
+                                   ? HudColor(0.14f, 0.16f, 0.16f, 1.0f)
+                               : active ? HudColor(0.55f, 0.37f, 0.17f, 1.0f)
+                               : hovered ? HudColor(0.90f, 0.69f, 0.37f, 1.0f)
+                                         : gold;
     draw->AddRectFilled(button_min,
                         ImVec2(button_min.x + button_size.x,
                                button_min.y + button_size.y),
@@ -832,12 +908,12 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     draw->AddRect(button_min,
                   ImVec2(button_min.x + button_size.x,
                          button_min.y + button_size.y),
-                  HudColor(1.0f, 0.73f, 0.34f, data_ready ? 0.75f : 0.14f),
+                  HudColor(0.99f, 0.87f, 0.64f, data_ready ? 0.48f : 0.14f),
                   9.0f * scale);
-    const char* button_label = !entrypoint_valid_ ? "AGUARDANDO JOGO"
-                               : !payload_ready_ ? "COPIE OS DADOS DO JOGO"
-                                                 : "INICIAR WOLVERINE";
-    const float label_size = 18.0f * scale;
+    const char* button_label = !entrypoint_valid_ ? "AGUARDANDO ARQUIVOS"
+                               : !payload_ready_ ? "DADOS INCOMPLETOS"
+                                                 : "INICIAR O JOGO";
+    const float label_size = 16.0f * scale;
     const ImVec2 label_extent = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
         label_size, FLT_MAX, button_size.x - 20.0f * scale, button_label);
     draw->AddText(imgui_drawer()->ui_font_bold(), label_size,

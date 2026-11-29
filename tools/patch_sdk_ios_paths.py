@@ -127,6 +127,29 @@ NEW_TOUCH_ACTIVE = '''bool TouchControlsActive() {
 
 OLD_TOUCH_CONTROLLER_LOG = '''    REXLOG_WARN("touch: physical controller {}; on-screen controls {}",
                 connected ? "connected" : "disconnected", connected ? "hidden" : "shown");'''
+OLD_INVALID_CALL_CONTEXT = """    std::string backtrace;
+    if (Runtime* runtime = Runtime::instance()) {
+      if (rex::memory::Memory* mem = runtime->memory()) {
+        uint32_t sp = ctx.r1.u32;"""
+NEW_INVALID_CALL_CONTEXT = """    std::string backtrace;
+    std::string instruction_window;
+    if (Runtime* runtime = Runtime::instance()) {
+      if (rex::memory::Memory* mem = runtime->memory()) {
+        const uint32_t callsite = static_cast<uint32_t>(ctx.lr) - 4;
+        for (int32_t delta = -20; delta <= 8; delta += 4) {
+          const uint32_t address = callsite + static_cast<uint32_t>(delta);
+          if (auto* word = mem->TranslateVirtual(address)) {
+            instruction_window += fmt::format(" [{:08X}]={:08X}", address,
+                                              memory::load_and_swap<uint32_t>(word));
+          }
+        }
+        uint32_t sp = ctx.r1.u32;"""
+
+OLD_INVALID_CALL_LOG = """        backtrace.empty() ? " (none)" : backtrace.c_str());"""
+NEW_INVALID_CALL_LOG = """        backtrace.empty() ? " (none)" : backtrace.c_str());
+    REXCPU_ERROR("Invalid call PPC words: {}",
+                 instruction_window.empty() ? " (unavailable)" : instruction_window.c_str());"""
+
 NEW_TOUCH_CONTROLLER_LOG = '''    REXLOG_WARN("touch: physical controller {}; on-screen controls remain enabled",
                 connected ? "connected" : "disconnected");'''
 
@@ -219,7 +242,21 @@ def main() -> int:
                               "touch/gamepad diagnostic wording")
     touch_source.write_text(touch_text, encoding="utf-8", newline="")
 
-    print("Wolverine iOS paths, fresh logs, touch HUD, and Vulkan defaults applied")
+    # Record guest instructions around a null indirect call. The XEX is already
+    # mapped, so these PPC words identify the callsite without dumping game data.
+    dispatcher_source = sdk / "src/system/function_dispatcher.cpp"
+    dispatcher_text = dispatcher_source.read_text(encoding="utf-8")
+    dispatcher_text = replace_once(
+        dispatcher_text, OLD_INVALID_CALL_CONTEXT, NEW_INVALID_CALL_CONTEXT,
+        "invalid-call caller instruction window"
+    )
+    dispatcher_text = replace_once(
+        dispatcher_text, OLD_INVALID_CALL_LOG, NEW_INVALID_CALL_LOG,
+        "invalid-call instruction log"
+    )
+    dispatcher_source.write_text(dispatcher_text, encoding="utf-8", newline="")
+
+    print("Wolverine iOS paths, fresh logs, touch HUD, and PPC callsite diagnostics applied")
     return 0
 
 
