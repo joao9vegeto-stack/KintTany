@@ -1,7 +1,18 @@
 name: XOWUE2iOS iOS 26 Build
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [XOWUE2iOS]
+    paths:
+      - '.github/workflows/xowue2ios-ios26.yml'
+      - 'CMakeLists.txt'
+      - 'sdk.lock'
+      - 'xowue2_manifest.toml'
+      - 'src/**'
+      - 'ios/**'
+      - 'scripts/**'
+      - 'tools/**'
+      - 'third_party/**'
 
 permissions:
   contents: read
@@ -12,48 +23,54 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/XOWUE2iOS' && github.actor == 'joao9vegeto-stack'
+    if: github.ref == 'refs/heads/XOWUE2iOS'
     runs-on: xcode-27
     timeout-minutes: 360
     env:
-      XOWUE2IOS_XEX_URL: ${{ secrets.XOWUE2IOS_XEX_URL }}
-      XOWUE2IOS_XEX_BEARER_TOKEN: ${{ secrets.XOWUE2IOS_XEX_BEARER_TOKEN }}
+      XOWUE2IOS_XEX_DRIVE_FILE_ID: ${{ vars.XOWUE2IOS_XEX_DRIVE_FILE_ID }}
       XOWUE2IOS_IOS_DEPLOYMENT_TARGET: 26.0
       XOWUE2IOS_BUILD_JOBS: 2
     steps:
-      - name: Checkout XOWUE2iOS branch
+      - name: Checkout triggering XOWUE2iOS commit
         uses: actions/checkout@v6
         with:
-          ref: XOWUE2iOS
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Check secure XEX source
+      - name: Select Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      - name: Install private Drive client dependencies
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "$XOWUE2IOS_XEX_URL" ]]; then
-            echo "Configure repository secret XOWUE2IOS_XEX_URL with a private download URL for default.xex." >&2
+          python3 -m pip install --disable-pip-version-check --no-input \
+            google-api-python-client google-auth
+
+      - name: Download and verify the private XEX
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$XOWUE2IOS_XEX_DRIVE_FILE_ID" ]]; then
+            echo "Repository variable XOWUE2IOS_XEX_DRIVE_FILE_ID is missing." >&2
             exit 1
-          fi
-          printf '::add-mask::%s\n' "$XOWUE2IOS_XEX_URL"
-          if [[ -n "$XOWUE2IOS_XEX_BEARER_TOKEN" ]]; then
-            printf '::add-mask::%s\n' "$XOWUE2IOS_XEX_BEARER_TOKEN"
           fi
           umask 077
           mkdir -p game
-          if [[ -n "$XOWUE2IOS_XEX_BEARER_TOKEN" ]]; then
-            curl --fail --location --retry 3 --retry-all-errors --silent --show-error \
-              --header "Authorization: Bearer $XOWUE2IOS_XEX_BEARER_TOKEN" \
-              --output game/default.xex "$XOWUE2IOS_XEX_URL"
-          else
-            curl --fail --location --retry 3 --retry-all-errors --silent --show-error \
-              --output game/default.xex "$XOWUE2IOS_XEX_URL"
-          fi
+          python3 tools/download_drive_file.py \
+            --file-id "$XOWUE2IOS_XEX_DRIVE_FILE_ID" \
+            --output game/default.xex
           python3 tools/verify_xex.py game/default.xex
 
       - name: Build unsigned iOS 26 IPA
         shell: bash
-        run: ./scripts/build-ios.sh
+        run: |
+          set -euo pipefail
+          ./scripts/build-ios.sh 2>&1 | tee "$RUNNER_TEMP/xowue2ios-build.log"
 
       - name: Remove XEX from runner workspace
         if: always()
@@ -66,4 +83,13 @@ jobs:
           name: XOWUE2iOS-iOS26-${{ github.run_number }}
           path: out/ipa/XOWUE2iOS.ipa
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Preserve build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: XOWUE2iOS-build-log-${{ github.run_number }}
+          path: ${{ runner.temp }}/xowue2ios-build.log
+          if-no-files-found: warn
           retention-days: 7

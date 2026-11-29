@@ -12,13 +12,13 @@ O arquivo enviado para este projeto tem:
 - Media ID: 09ff5403
 - Execution version: 0x00000101
 
-A identidade também está em docs/XEX_INPUT.json. O validador tools/verify_xex.py compara esses campos e o hash antes do codegen.
+A identidade também está em docs/XEX_INPUT.json. O validador confirma o magic XEX2 e o SHA-256 exato antes do codegen, o que identifica sem ambiguidade o executável registrado.
 
 ## Dados necessários
 
 O XEX recebido é somente o executável principal. A recompilação pode produzir código nativo a partir dele, mas o jogo também abre assets e outros arquivos do disco. Não há informação suficiente no XEX isolado para afirmar que uma pasta específica, Title Update ou edição está completa.
 
-O dump precisa ser extraído localmente para game/, mantendo os caminhos originais. O executável deve ficar em game/default.xex. A branch não envia nem recebe esses dados via GitHub Actions.
+O dump completo precisa ser extraído localmente para game/, mantendo os caminhos originais. O executável usado no codegen é obtido pelo workflow a partir do Drive privado; demais dados de runtime não são enviados ao GitHub Actions.
 
 Após instalar a IPA, abra o app uma vez para criar a pasta e copie a árvore extraída para:
 
@@ -37,4 +37,4 @@ O codegen e a compilação não baixam jogo, Title Update nem conteúdo de outro
 
 ## GitHub Actions
 
-O workflow XOWUE2iOS iOS 26 é manual e só aceita execução na branch `XOWUE2iOS`, em runner `xcode-27`. Antes da primeira run, configure `XOWUE2IOS_XEX_URL` nos segredos do repositório para uma URL privada que entregue o XEX original; configure `XOWUE2IOS_XEX_BEARER_TOKEN` somente se o servidor exigir autenticação Bearer. O workflow valida o mesmo SHA-256, mantém o XEX no runner, e publica somente a IPA unsigned como artefato temporário.
+O workflow XOWUE2iOS iOS 26 dispara apenas por alterações de build na branch `XOWUE2iOS`, em runner `xcode-27`. Configure a variável de repositório `XOWUE2IOS_XEX_DRIVE_FILE_ID` com o ID do `default.xex`; o arquivo deve estar compartilhado com o service account do Actions, já presente no segredo `GOOGLE_SERVICE_ACCOUNT_JSON`. O workflow autentica no Drive, verifica nome, tamanho, magic e SHA-256, mantém o XEX somente no runner e publica a IPA unsigned como artefato temporário.

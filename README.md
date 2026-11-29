@@ -25,9 +25,9 @@ No iPhone, o caminho adotado é Arquivos > No Meu iPhone > XOWUE2iOS > game. O b
 
 ## Build iOS 26 no GitHub Actions
 
-O workflow `.github/workflows/xowue2ios-ios26.yml` é manual, roda somente na branch `XOWUE2iOS` em um runner `xcode-27` e gera uma IPA unsigned com deployment target iOS 26. Para manter o XEX fora do Git, configure o segredo de repositório `XOWUE2IOS_XEX_URL` com uma URL de download privada e temporária. Se a origem exigir bearer token, configure também `XOWUE2IOS_XEX_BEARER_TOKEN`.
+O workflow `.github/workflows/xowue2ios-ios26.yml` roda somente em alterações relevantes da branch `XOWUE2iOS`, em um runner `xcode-27`, e gera uma IPA unsigned com deployment target iOS 26. O XEX fica no Google Drive privado e é baixado pelo Actions usando o segredo já existente `GOOGLE_SERVICE_ACCOUNT_JSON`; configure a variável de repositório `XOWUE2IOS_XEX_DRIVE_FILE_ID` com o ID do arquivo. O XEX nunca entra no Git.
 
-Na página Actions, selecione o workflow **XOWUE2iOS iOS 26 Build** e execute-o com a branch `XOWUE2iOS`. A run valida o SHA-256/XEX, prepara o SDK fixado, gera o AOT, compila MoltenVK e o app, e publica apenas a IPA como artefato por sete dias. O codegen é reutilizado quando XEX, manifesto e SDK não mudam.
+O workflow valida o arquivo e seu SHA-256, prepara o SDK fixado, gera o AOT, compila MoltenVK e o app, e publica apenas a IPA como artefato por sete dias. Em caso de falha, preserva o log da compilação. Em um Mac persistente, o codegen local é reutilizado quando XEX, manifesto e SDK não mudam; os runners do Actions são descartáveis e refazem essa etapa em cada execução.
 
 Também é possível rodar `./scripts/build-ios.sh` em um Mac com Xcode 27, CMake 3.25+, Ninja, Git e Python 3.10+. A IPA fica em `out/ipa/XOWUE2iOS.ipa` e não inclui o XEX nem a pasta `game/`; copie os dados próprios para a pasta do app pelo app Arquivos depois de instalar.
 
@@ -35,4 +35,4 @@ Os caminhos foram preparados, mas ainda não houve compilação ou execução em
 
 ## Regras desta branch
 
-Somente arquivos pertinentes ao XOWUE2iOS. O XEX, dados extraídos, código recompilado, SDK externo, MoltenVK e saídas ficam fora do Git. O workflow próprio é manual, restrito a esta branch e não dispara com commits. Nenhuma outra branch foi alterada.
+Somente arquivos pertinentes ao XOWUE2iOS. O XEX, dados extraídos, código recompilado, SDK externo, MoltenVK e saídas ficam fora do Git. O único workflow desta implementação dispara somente por alterações relevantes nesta branch. Nenhuma outra branch foi alterada.
