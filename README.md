@@ -1,35 +1,39 @@
 # XOWUE2iOS — X-Men Origins: Wolverine
 
-Branch de trabalho: XOWUE2iOS. Esta árvore inicia um caminho de recompilação estática do
-executável Xbox 360 com ReXGlue, usando como referência técnica o port Android de Gears of War 2:
+Branch de uma nova implementação iOS por recompilação estática do executável Xbox 360.
 
-https://github.com/santiquiroz/gears-of-war-2-pc-port/tree/master/android
+## Rota técnica
 
-## Estado
+A base de execução usa ReXGlue, com o fork que já contém suporte a iOS/Vulkan/MoltenVK pinado em sdk.lock. O jogo é recompilado de PowerPC para ARM64; a apresentação gráfica usa o backend Xenos/Vulkan do runtime e MoltenVK para chegar ao Metal do iOS.
 
-O bootstrap do projeto está feito; ainda não há IPA nem execução do jogo nesta branch.
-O manifesto e a validação de entrada estão preparados para o default.xex enviado pelo João.
-O próximo bloqueio técnico é adicionar suporte iOS ao runtime ReXGlue. Na versão fixada pelo
-projeto de referência, o CMake do SDK declara suporte a Windows, Linux e macOS, mas não iOS.
+As referências têm papéis distintos:
 
-O projeto de Gears 2 serve como referência de recompilação e integração do runtime. Seus fontes,
-patches, endereços, tabelas e interface Android são específicos de Gears 2 e não foram copiados.
+- Gears of War 2 Android: pipeline AOT, runtime ReXGlue, código gerado fora do repositório e dados do jogo fornecidos pelo usuário.
+- Skate 3 iOS: prova direta da combinação UE3 + ReXGlue + Vulkan/MoltenVK em iOS e do empacotamento como app iOS.
+- Need for Speed: Most Wanted iOS: referência de trabalho iOS específico sobre ReXGlue; seu renderer Metal é próprio do jogo e não é transplantado.
+- Unleashed Recompiled iOS: referência de experiência iOS e separação dos arquivos do jogo; usa XenonRecomp/XenosRecomp, então não compartilha o pipeline AOT escolhido aqui.
 
-## Entrada do jogo
+Esta branch não copia código, patches de jogo, endereços, shaders ou arquivos de Gears, Skate, NFSMW ou Sonic. Só serão adicionados patches de plataforma genéricos depois de identificados e licenciados.
 
-Coloque uma cópia local do arquivo fornecido em game/default.xex. O arquivo e toda saída gerada
-estão ignorados pelo Git. A identidade conhecida do arquivo consta em docs/XEX_INPUT.json.
+## Arquivos do jogo
 
-Para validar o arquivo e gerar o C++ AOT no Windows:
+O arquivo default.xex fornecido foi identificado e tem sua impressão digital registrada em docs/XEX_INPUT.json. O XEX e o código gerado não são publicados neste repositório.
 
-    powershell -ExecutionPolicy Bypass -File scripts/codegen.ps1 -SdkRoot C:\caminho\para\rexglue-sdk
+O XEX sozinho não contém os dados completos do jogo. Para execução, a pasta privada game/ precisa preservar a estrutura extraída do disco do Wolverine e conter default.xex e os dados que o XEX abre em runtime. Requisitos de Title Update serão determinados a partir do conteúdo do dump, sem importar suposições de outros jogos.
 
-O SDK precisa ser o ReXGlue 0.10.0.9-dev, commit 923c1a5. Essa etapa executa somente o codegen;
-ela ainda não compila nem empacota um app iOS.
+No iPhone, o caminho adotado é Arquivos > No Meu iPhone > XOWUE2iOS > game. O bundle e o IPA não recebem os arquivos do jogo. Veja docs/ENTRADAS-E-EXECUCAO.md.
 
-## Escopo da branch
+## Preparar e compilar em um Mac
 
-Esta branch começa com os arquivos do projeto XOWUE2iOS e não traz os diretórios, workflows ou
-regras de build dos outros ports do KintTany. Nenhum default.xex, conteúdo do jogo ou saída
-recompilada é versionado.
+Requisitos: macOS com Xcode completo e SDK iOS, CMake, Ninja, Git e Python 3.
 
+1. Extraia sua cópia própria do jogo para game/, mantendo a árvore original.
+2. Rode ./scripts/build-ios.sh. O script prepara o SDK fixado, gera o AOT localmente, prepara MoltenVK, compila o app e empacota a IPA sem assinatura. O codegen é reutilizado quando o XEX, o manifesto e o SDK não mudam.
+
+A IPA é criada em out/ipa/XOWUE2iOS.ipa. Ela não inclui a pasta game/; copie os dados próprios para a pasta do app pelo app Arquivos depois de instalar.
+
+Os caminhos foram preparados, mas ainda não houve compilação ou execução em iOS nesta branch. O workspace desta etapa não tem Xcode. Por isso, este README não declara IPA funcional nem avanço confirmado até o menu do Wolverine.
+
+## Regras desta branch
+
+Somente arquivos pertinentes ao XOWUE2iOS. O XEX, dados extraídos, código recompilado, SDK externo, MoltenVK e saídas ficam fora do Git. Nenhum workflow foi adicionado ou disparado. Nenhuma outra branch foi alterada.

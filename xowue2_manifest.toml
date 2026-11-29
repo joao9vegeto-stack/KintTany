@@ -1,15 +1,9 @@
-# Manifesto inicial de codegen para o default.xex de X-Men Origins: Wolverine.
-# Hints de função devem ser adicionados somente quando a análise do XEX/runtime os confirmar.
 [project]
+sdk_version = "0.8.1.19"
 name = "xowue2ios"
-sdk_version = "0.10.0"
 game_root = "game"
 
 [entrypoint]
 file_path = "game/default.xex"
 out_directory_path = "generated/default"
 includes = []
-
-# O manifesto começa sem endereços copiados de Gears of War 2.
-# O código gerado é local e nunca deve ser commitado.
-

@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.25)
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    message(FATAL_ERROR "XOWUE2iOS must be configured with CMAKE_SYSTEM_NAME=iOS.")
+endif()
+
+project(XOWUE2iOS LANGUAGES C CXX OBJCXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OBJCXX_STANDARD 23)
+set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+
+set(REXSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/out/sdk-ios-src" CACHE PATH "Pinned ReXGlue SDK source")
+set(REXGLUE_USE_SDL ON CACHE BOOL "" FORCE)
+set(REXGLUE_USE_VULKAN ON CACHE BOOL "" FORCE)
+set(REXGLUE_USE_D3D12 OFF CACHE BOOL "" FORCE)
+set(REXGLUE_RUNTIME_STATIC ON CACHE BOOL "" FORCE)
+set(REXGLUE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "" FORCE)
+set(REXGLUE_ENABLE_PERF_COUNTERS OFF CACHE BOOL "" FORCE)
+set(REXGLUE_IOS_MOLTENVK_STATIC_LIB "" CACHE FILEPATH "Static iOS MoltenVK library")
+
+if(NOT EXISTS "${REXSDK_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "ReXGlue source tree missing. Run scripts/prepare-sdk-ios.sh first.")
+endif()
+if(NOT EXISTS "${REXGLUE_IOS_MOLTENVK_STATIC_LIB}")
+    message(FATAL_ERROR "Set REXGLUE_IOS_MOLTENVK_STATIC_LIB to the ios-arm64 libMoltenVK.a.")
+endif()
+
+add_subdirectory("${REXSDK_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/rexglue-sdk")
+
+set(XOWUE_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated/default")
+if(NOT EXISTS "${XOWUE_GENERATED_DIR}/sources.cmake")
+    message(FATAL_ERROR "Generated sources are missing. Run tools/codegen_macos.py first.")
+endif()
+include("${XOWUE_GENERATED_DIR}/sources.cmake")
+if(NOT GENERATED_SOURCES)
+    message(FATAL_ERROR "ReXGlue sources.cmake did not define GENERATED_SOURCES.")
+endif()
+
+add_executable(xowue2ios
+    src/main.cpp
+    src/wolverine_app.mm
+    ${GENERATED_SOURCES}
+)
+target_include_directories(xowue2ios PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${XOWUE_GENERATED_DIR}"
+    "${XOWUE_GENERATED_DIR}/.."
+)
+target_link_libraries(xowue2ios PRIVATE rex::runtime)
+rexglue_configure_target(xowue2ios)
+
+# Preserve registration-only translation units in the static runtime archive.
+target_link_options(xowue2ios PRIVATE "LINKER:-force_load,$<TARGET_FILE:rexruntime>")
+target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation")
+
+set(XOWUE_IOS_BUNDLE_ID "com.joaovegeto.xowue2ios" CACHE STRING "iOS bundle identifier")
+set_target_properties(xowue2ios PROPERTIES
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in"
+    MACOSX_BUNDLE_BUNDLE_NAME "XOWUE2iOS"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "${XOWUE_IOS_BUNDLE_ID}"
+    MACOSX_BUNDLE_EXECUTABLE_NAME "xowue2ios"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1.0"
+    MACOSX_BUNDLE_BUNDLE_VERSION "1"
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${XOWUE_IOS_BUNDLE_ID}"
+    XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+)

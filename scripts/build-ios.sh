@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SDK_DIR="$ROOT/out/sdk-ios-src"
+MVK_DIR="$ROOT/out/moltenvk-ios"
+MVK_TAG="v1.4.2"
+MVK_LIB="$MVK_DIR/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a"
+BUILD_DIR="$ROOT/out/ios-build"
+IPA_DIR="$ROOT/out/ipa"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "A compilação iOS precisa ser executada em macOS com Xcode." >&2
+  exit 1
+fi
+for tool in python3 cmake ninja git xcrun; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "Ferramenta ausente: $tool" >&2
+    exit 1
+  }
+done
+xcrun --sdk iphoneos --show-sdk-path >/dev/null
+python3 "$ROOT/tools/verify_xex.py" "$ROOT/game/default.xex"
+
+if [[ ! -d "$SDK_DIR/.git" ]]; then
+  "$ROOT/scripts/prepare-sdk-ios.sh"
+fi
+python3 "$ROOT/tools/codegen_macos.py"
+python3 "$ROOT/tools/patch_sdk_ios_paths.py" --sdk "$SDK_DIR"
+
+if [[ ! -f "$MVK_LIB" ]]; then
+  mkdir -p "$MVK_DIR"
+  if [[ ! -d "$MVK_DIR/MoltenVK/.git" ]]; then
+    git clone --depth 1 --branch "$MVK_TAG" \
+      https://github.com/KhronosGroup/MoltenVK.git "$MVK_DIR/MoltenVK"
+  fi
+  (cd "$MVK_DIR/MoltenVK" && ./fetchDependencies --ios && make ios)
+fi
+[[ -f "$MVK_LIB" ]] || {
+  echo "MoltenVK não produziu $MVK_LIB" >&2
+  exit 1
+}
+
+cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+  -DCMAKE_OSX_SYSROOT=iphoneos \
+  -DREXSDK_DIR="$SDK_DIR" \
+  -DREXGLUE_IOS_MOLTENVK_STATIC_LIB="$MVK_LIB" \
+  -DXOWUE_IOS_BUNDLE_ID=com.joaovegeto.xowue2ios
+cmake --build "$BUILD_DIR" --target xowue2ios --parallel
+
+APP="$BUILD_DIR/xowue2ios.app"
+[[ -d "$APP" ]] || {
+  echo "Bundle .app ausente após link: $APP" >&2
+  exit 1
+}
+mkdir -p "$IPA_DIR"
+python3 "$ROOT/tools/package_ipa.py" --app "$APP" --output "$IPA_DIR/XOWUE2iOS.ipa"
+echo "IPA unsigned criada: $IPA_DIR/XOWUE2iOS.ipa"

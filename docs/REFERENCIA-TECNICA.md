@@ -1,53 +1,25 @@
-# Referência técnica e adaptação para iOS
+# Decisão de arquitetura
 
-## O que foi aproveitado
+## O que cada referência prova
 
-O port de Gears of War 2 mostra um fluxo que pode ser aplicado a outro XEX:
+| Referência | Evidência útil para Wolverine | O que não transportar |
+| --- | --- | --- |
+| Gears of War 2 Android | ReXGlue recompila o XEX em C++, mantém os dados fora do app e integra runtime, SDL e Xenos/Vulkan. A etapa de recompilação gera fontes locais. | Atividade Java, SAF Android, caminhos Android, configuração, endereços, patches e UI de Gears. |
+| Skate 3 iOS | Port UE3 para iOS em ARM64 com ReXGlue, Vulkan e MoltenVK estático; o SDK tem alvo iOS e bundle nativo. | Pastas do jogo, title update, patches, shaders, controles e renderer de Skate 3. |
+| NFSMW iOS | Outro Xbox 360 ReXGlue no iOS, com patches específicos de plataforma e renderer Metal próprio. | Renderer, shaders, rotinas, configuração e patches exclusivos de NFSMW. |
+| Unleashed Recompiled iOS | Separação do executável e assets do jogo e padrões de instalação/controles iOS. | XenonRecomp/XenosRecomp e HLSL gerado: não são o runtime ReXGlue escolhido para este port. |
 
-1. O jogador fornece seu próprio default.xex.
-2. ReXGlue lê o XEX e gera código C++ nativo em uma pasta de build, fora do Git.
-3. Um runtime hospeda as APIs Xbox 360 e traduz os comandos gráficos Xenos.
-4. O host de cada plataforma cuida de controles, arquivos, áudio, tela e ciclo de vida.
-5. A integração é validada por etapas observáveis do jogo, e não apenas pelo sucesso do linker.
+## Implementação escolhida
 
-O manifesto em xowue2_manifest.toml e a etapa local de codegen seguem essa separação.
-Os hints de Gears 2 não são reutilizados: endereços e rotinas do Wolverine precisam ser
-identificados a partir deste XEX.
+1. ReXGlue SDK andrewnakas/rexglue-skate3, commit 68d11470a0500f6b15f7426d90999ee73aba7b6c, registrado em sdk.lock. Essa revisão declara versão 0.8.1.19 e inclui o caminho iOS no runtime.
+2. Recompilação AOT do default.xex para ARM64; fontes geradas em generated/default/, sempre locais.
+3. Runtime ReXGlue estático e backend Xenos/Vulkan.
+4. MoltenVK estático para iOS, com a biblioteca ios-arm64 ligada ao runtime, sem loader Vulkan dinâmico.
+5. Bundle iOS próprio. O app aponta o runtime para Documents/XOWUE2iOS/game; logs e dados de usuário ficam no sandbox do app.
+6. O único patch pós-codegen previsto até agora traduz as barreiras de memória PPC que o gerador deixa sem semântica suficiente para ARM64. O patch verifica cada fonte e falha antes de gravar se encontrar barreiras sem tratamento.
 
-## Diferenças que impedem uma cópia direta
+A revisão do SDK usada em Gears 2 não tem o alvo iOS demonstrado pelo projeto Skate 3. Mantemos uma única revisão do SDK em vez de misturar arquivos de runtime incompatíveis.
 
-- O app em android/ e os arquivos gow2_* integram Gears 2; não são uma camada genérica do SDK.
-- O patch Android do SDK trata Bionic, Android NDK, carregamento de bibliotecas e barreiras
-  ARM para aquele alvo. Ele não é um patch de iOS.
-- O CMake do ReXGlue no commit 923c1a5 define REX_PLATFORM_MAC para alvos Apple e declara
-  suporte a Windows, Linux e macOS. Isso não habilita iOS: UIKit, sandbox, entrypoint SDL,
-  bibliotecas embutidas e ciclo de vida de app precisam de tratamento próprio.
-- O renderer de referência usa Vulkan. No iPhone, isso exige validar a combinação do backend
-  Xenos com MoltenVK e a superfície Metal de iOS, além de verificar recursos e shaders usados
-  pelo Wolverine.
-- As correções de jogo do port Gears 2 não devem ser transportadas por endereço ou nome.
-  Primeiro é necessário observar o Wolverine recompilado e então adicionar apenas os hooks
-  sustentados por evidência do seu XEX.
+## Escopo adiado até evidência do Wolverine
 
-## Sequência de implementação
-
-1. Confirmar a entrada do XEX e gerar o AOT limpo com a versão de SDK fixada.
-2. Construir um alvo ReXGlue iOS arm64: CMake para iphoneos, SDL3/iOS, runtime e GPU Xenos,
-   sem assumir que o alvo macOS já funciona no iOS.
-3. Integrar o host iOS e a importação segura da pasta do jogo; manter jogo e saves fora do IPA.
-4. Resolver compatibilidade de imports, instruções, arquivos, áudio, vídeos, controles e render
-   com logs do Wolverine.
-5. Publicar uma IPA apenas após validar em dispositivo o vídeo inicial, a resposta ao botão A,
-   o menu principal e uma cena jogável.
-
-## Proveniência
-
-Referência do fluxo Android:
-https://github.com/santiquiroz/gears-of-war-2-pc-port/tree/master/android
-
-Documentação do fluxo Android:
-https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/docs/ANDROID.md
-
-SDK ReXGlue usado como referência:
-https://github.com/rexglue/rexglue-sdk/tree/923c1a5
-
+Nenhum endereço de função, patch de gameplay, Title Update, perfil de performance ou alteração de renderização foi inferido de outro jogo. Isso requer análise do XEX e observação do Wolverine no runtime. O primeiro marco é gerar, compilar, instalar, abrir o XEX com os dados completos, atravessar os vídeos, chegar ao menu e guardar logs reproduzíveis.

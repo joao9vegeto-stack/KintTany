@@ -1,18 +1,17 @@
-# Third-party notices
+# Avisos de terceiros
 
 ## ReXGlue SDK
 
-O codegen/runtime planejado usa o ReXGlue SDK na revisão 923c1a5. O SDK é distribuído sob
-BSD 3-Clause e declara componentes derivados do projeto Xenia. Ao empacotar uma futura IPA,
-preservar os avisos e licenças da revisão efetivamente compilada:
+O SDK usado para recompilação e runtime é o fork andrewnakas/rexglue-skate3, revisão registrada em sdk.lock. Os avisos da revisão compilada devem acompanhar qualquer distribuição do app.
 
-https://github.com/rexglue/rexglue-sdk/blob/923c1a5/LICENSE
+## MoltenVK
 
-## Referência Gears of War 2
+MoltenVK fornece Vulkan sobre Metal e é ligado estaticamente ao runtime iOS. O build usa a versão indicada em sdk.lock; preserve o aviso e a licença dessa versão na distribuição.
 
-O port Android de Gears of War 2 é publicado sob BSD 3-Clause. Esta branch usa a documentação
-como referência de arquitetura e processo; não redistribui código, dados ou arquivos do jogo
-Gears of War 2.
+## Patch genérico de barreiras PPC
 
-https://github.com/santiquiroz/gears-of-war-2-pc-port/blob/master/LICENSE
+tools/patch_ios_memory_barriers.py adapta o procedimento de pós-codegen descrito no port Gears of War 2 Android, sob BSD 3-Clause. Atribuição e licença estão no cabeçalho do arquivo e em third_party/licenses/BSD-3-Clause.txt.
 
+## Referências
+
+Os repositórios Unleashed Recompiled iOS, NFSMW iOS, Skate 3 iOS Setup e Gears of War 2 Android são referências técnicas. Este projeto não redistribui executáveis recompilados, assets, shaders ou conteúdo desses jogos.

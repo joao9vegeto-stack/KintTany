@@ -1,12 +1,14 @@
-# Proprietary game input and generated recompiler output stay local.
+# Private game files and generated recompiler sources
 /game/
 /generated/
 /out/
-/rexglue-sdk/
+/sdk-ios/
+/moltenvk-ios/
+*.iso
+*.xex
+*.xcp
 
-# Local Apple/IDE output.
-/iOS/build/
-/iOS/DerivedData/
+# Apple build output
+/ios-build/
 *.xcuserstate
 .DS_Store
-

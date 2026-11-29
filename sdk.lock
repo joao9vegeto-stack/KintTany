@@ -1,0 +1,5 @@
+# SDK iOS ReXGlue escolhido a partir do Skate 3 iOS.
+repository = "https://github.com/andrewnakas/rexglue-skate3.git"
+commit = "68d11470a0500f6b15f7426d90999ee73aba7b6c"
+version = "0.8.1.19"
+moltenvk_tag = "v1.4.2"
