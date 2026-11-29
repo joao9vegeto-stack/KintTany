@@ -25,7 +25,7 @@ Após instalar a IPA, abra o app uma vez para criar a pasta e copie a árvore ex
     No Meu iPhone/XOWUE2iOS/game/default.xex
     No Meu iPhone/XOWUE2iOS/game/<demais arquivos do dump>
 
-O compartilhamento de arquivos do bundle expõe Documents/XOWUE2iOS no app Arquivos. Saves e cache usam pastas privadas do sandbox. Os logs ficam em Documents/XOWUE2iOS/logs.
+O compartilhamento de arquivos do bundle expõe Documents/XOWUE2iOS no app Arquivos. Saves e cache usam pastas privadas do sandbox. O patch fixado do SDK redireciona os logs de sessão para Documents/XOWUE2iOS/logs, fora do bundle somente leitura; o usuário pode copiar esses arquivos diretamente do app Arquivos.
 
 ## Sequência local
 

@@ -13,7 +13,7 @@ As referências têm papéis distintos:
 - Need for Speed: Most Wanted iOS: referência de trabalho iOS específico sobre ReXGlue; seu renderer Metal é próprio do jogo e não é transplantado.
 - Unleashed Recompiled iOS: referência de experiência iOS e separação dos arquivos do jogo; usa XenonRecomp/XenosRecomp, então não compartilha o pipeline AOT escolhido aqui.
 
-Esta branch não copia código, patches de jogo, endereços, shaders ou arquivos de Gears, Skate, NFSMW ou Sonic. Só serão adicionados patches de plataforma genéricos depois de identificados e licenciados.
+Esta branch não copia código, patches de jogo, endereços, shaders ou arquivos de Gears, Skate, NFSMW ou Sonic. A semântica de barreiras Xenon/PPC já aprendida no XOWUE foi reaplicada apenas à saída AOT equivalente; nenhum desvio de execução específico do Wolverine foi transplantado sem prova no novo runtime.
 
 ## Arquivos do jogo
 
@@ -21,18 +21,18 @@ O arquivo default.xex fornecido foi identificado e tem sua impressão digital re
 
 O XEX sozinho não contém os dados completos do jogo. Para execução, a pasta privada game/ precisa preservar a estrutura extraída do disco do Wolverine e conter default.xex e os dados que o XEX abre em runtime. Requisitos de Title Update serão determinados a partir do conteúdo do dump, sem importar suposições de outros jogos.
 
-No iPhone, o caminho adotado é Arquivos > No Meu iPhone > XOWUE2iOS > game. O bundle e o IPA não recebem os arquivos do jogo. Veja docs/ENTRADAS-E-EXECUCAO.md.
+No iPhone, o caminho adotado é Arquivos > No Meu iPhone > XOWUE2iOS > game. O bundle e o IPA não recebem os arquivos do jogo. Os logs de sessão ficam acessíveis em Arquivos > No Meu iPhone > XOWUE2iOS > logs. Veja docs/ENTRADAS-E-EXECUCAO.md.
 
 ## Preparar e compilar em um Mac
 
-Requisitos: macOS com Xcode completo e SDK iOS, CMake, Ninja, Git e Python 3.
+Requisitos: macOS com Xcode completo e SDK iOS, CMake 3.25+, Ninja, Git e Python 3.10+.
 
 1. Extraia sua cópia própria do jogo para game/, mantendo a árvore original.
 2. Rode ./scripts/build-ios.sh. O script prepara o SDK fixado, gera o AOT localmente, prepara MoltenVK, compila o app e empacota a IPA sem assinatura. O codegen é reutilizado quando o XEX, o manifesto e o SDK não mudam.
 
 A IPA é criada em out/ipa/XOWUE2iOS.ipa. Ela não inclui a pasta game/; copie os dados próprios para a pasta do app pelo app Arquivos depois de instalar.
 
-Os caminhos foram preparados, mas ainda não houve compilação ou execução em iOS nesta branch. O workspace desta etapa não tem Xcode. Por isso, este README não declara IPA funcional nem avanço confirmado até o menu do Wolverine.
+Os caminhos foram preparados, mas ainda não houve compilação ou execução em iOS nesta branch. O workspace desta etapa não tem Xcode. Por isso, este README não declara IPA funcional nem avanço confirmado até o menu do Wolverine. A primeira instalação deve registrar se o worker Bink conclui, o thread PPC deixa a espera, os envios VdSwap/PM4 voltam, a imagem muda e o menu aceita controle; os sinais esperados e a comparação com o XOWUE anterior estão em docs/XOWUE-ANTERIOR.md.
 
 ## Regras desta branch
 

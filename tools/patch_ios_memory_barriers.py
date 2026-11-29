@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Translate ReXGlue PPC memory barriers to ARM64 after code generation.
-
-Adapted from the BSD-3-Clause barrier patch in the Gears of War 2 Android
-port. No game addresses, assets or game-specific changes are included.
-"""
+"""Translate ReXGlue PPC barrier and Xenon pause markers for ARM64 iOS AOT."""
 
 from __future__ import annotations
 
@@ -14,85 +10,148 @@ import os
 import re
 import sys
 
-MARKER = re.compile(
-    r"^(?P<indent>[ \t]*)//[ \t]*(?P<mn>sync|lwsync|eieio|isync|ptesync)"
-    r"(?:[ \t]+(?P<ops>[^\r\n]*))?(?P<nl>\r?\n|\Z)",
-    re.MULTILINE,
-)
+BARRIERS = ("sync", "lwsync", "eieio", "isync", "ptesync", "msync")
+SPIN_HINTS = ("db8cyc", "db10cyc", "db12cyc", "db14cyc", "db16cyc")
+
+BARRIER_MARKER = re.compile(
+    r"^(?P<indent>[ \t]*)//[ \t]*(?P<mn>sync|lwsync|eieio|isync|ptesync|msync)"
+    r"(?:[ \t]+(?P<ops>[^\r\n]*))?(?P<nl>\r?\n|\Z)", re.MULTILINE)
+SPIN_MARKER = re.compile(
+    r"^(?P<indent>[ \t]*)//[ \t]*(?P<mn>db8cyc|db10cyc|db12cyc|db14cyc|db16cyc)"
+    r"(?:[ \t]+[^\r\n]*)?(?P<nl>\r?\n|\Z)", re.MULTILINE)
+UNIMPLEMENTED_STUB = re.compile(
+    r"^[ \t]*// UNIMPLEMENTED: (?P<mn>sync|lwsync|eieio|isync|ptesync|msync|"
+    r"db8cyc|db10cyc|db12cyc|db14cyc|db16cyc)\r?\n"
+    r"[ \t]*REX_UNIMPLEMENTED\(0x[0-9A-Fa-f]+, \"(?P=mn)\"\);(?:\r?\n|\Z)",
+    re.MULTILINE)
+FENCE_AHEAD = re.compile(
+    r"^[ \t]*(?:std::atomic_thread_fence\(|"
+    r"__asm__ __volatile__\(\"dmb (?:ish|ishld)\" ::: \"memory\"\);|"
+    r"__asm__ __volatile__\(\"isb\" ::: \"memory\"\);)", re.MULTILINE)
+PAUSE_AHEAD = re.compile(
+    r"^[ \t]*std::atomic_signal_fence\(std::memory_order_seq_cst\);", re.MULTILINE)
 OUR_FENCE = re.compile(
-    r"^[ \t]*__asm__ __volatile__\(\"dmb (?:ish|ishld)\" ::: \"memory\"\);"
-    r"[ \t]*// XOWUE2IOS MEMBARRIER (?:sync|lwsync|eieio|isync|ptesync)(?:\r?\n|\Z)",
-    re.MULTILINE,
-)
-ANY_FENCE = re.compile(
-    r"^[ \t]*(?:__asm__ __volatile__\(\"dmb (?:ish|ishld)\" ::: \"memory\"\);|"
-    r"std::atomic_thread_fence\([^\n]*\);)",
-    re.MULTILINE,
-)
-ISYNC_STUB = re.compile(
-    r"^[ \t]*// UNIMPLEMENTED: isync\r?\n"
-    r"[ \t]*REX_UNIMPLEMENTED\(0x[0-9A-Fa-f]+, \"isync\"\);(?:\r?\n|\Z)",
-    re.MULTILINE,
-)
-LEFTOVER = re.compile(r"// UNIMPLEMENTED: (?:sync|lwsync|eieio|isync|ptesync)\b")
+    r"^[ \t]*(?:std::atomic_thread_fence\(std::memory_order_\w+\);|"
+    r"__asm__ __volatile__\(\"isb\" ::: \"memory\"\);)"
+    r"[ \t]*// XOWUE2IOS AOT BARRIER "
+    r"(?:sync|lwsync|eieio|isync|ptesync|msync)(?:\r?\n|\Z)", re.MULTILINE)
+OUR_SPIN = re.compile(
+    r"^[ \t]*std::atomic_signal_fence\(std::memory_order_seq_cst\);"
+    r"[ \t]*// XOWUE2IOS AOT SPINHINT "
+    r"(?:db8cyc|db10cyc|db12cyc|db14cyc|db16cyc)(?:\r?\n|\Z)", re.MULTILINE)
+REMAINING_UNIMPLEMENTED = re.compile(
+    r"REX_UNIMPLEMENTED\((?P<address>0x[0-9A-Fa-f]+),\s*\"(?P<mnemonic>[^\"]+)\"\)")
 
 
-def fence_line(mnemonic: str, newline: str) -> str:
-    instruction = "dmb ishld" if mnemonic == "isync" else "dmb ish"
-    return (
-        f'\t__asm__ __volatile__("{instruction}" ::: "memory");'
-        f"  // XOWUE2IOS MEMBARRIER {mnemonic}{newline}"
-    )
+def line_ending(marker: re.Match[str]) -> str:
+    newline = marker.group("nl")
+    if newline == "\r\n":
+        return "\r\n"
+    return "\n"
 
 
-def patch_source(source: str) -> tuple[str, collections.Counter[str]]:
-    counts: collections.Counter[str] = collections.Counter()
+def fence_order(mnemonic: str, operands: str) -> str:
+    if mnemonic == "lwsync" or (mnemonic == "sync" and operands.strip() == "1"):
+        return "acq_rel"
+    return "seq_cst"
+
+
+def make_fence(mnemonic: str, operands: str, newline: str, final_newline: bool) -> str:
+    suffix = newline if final_newline else ""
+    if mnemonic == "isync":
+        return (f'\t__asm__ __volatile__("isb" ::: "memory");'
+                f"  // XOWUE2IOS AOT BARRIER {mnemonic}{suffix}")
+    return (f"\tstd::atomic_thread_fence(std::memory_order_{fence_order(mnemonic, operands)});"
+            f"  // XOWUE2IOS AOT BARRIER {mnemonic}{suffix}")
+
+
+def make_pause(mnemonic: str, newline: str, final_newline: bool) -> str:
+    suffix = newline if final_newline else ""
+    return ("\tstd::atomic_signal_fence(std::memory_order_seq_cst);"
+            f"  // XOWUE2IOS AOT SPINHINT {mnemonic}{suffix}")
+
+
+def following_stub(source: str, mnemonic: str) -> re.Match[str] | None:
+    stub = UNIMPLEMENTED_STUB.match(source)
+    return stub if stub and stub.group("mn") == mnemonic else None
+
+
+def patch_markers(source: str, marker_re: re.Pattern[str], *, pause: bool):
+    counts: collections.Counter[tuple[str, str]] = collections.Counter()
     pieces: list[str] = []
     cursor = 0
 
-    for marker in MARKER.finditer(source):
-        pieces.append(source[cursor:marker.start()])
-        pieces.append(marker.group(0))
+    for marker in marker_re.finditer(source):
+        pieces.append(source[cursor:marker.end()])
+        mnemonic = marker.group("mn")
         cursor = marker.end()
-        suffix = source[cursor:]
+        tail = source[cursor:]
 
-        if ANY_FENCE.match(suffix):
-            counts[marker.group("mn")] += 1
+        already = PAUSE_AHEAD.match(tail) if pause else FENCE_AHEAD.match(tail)
+        if already:
+            counts[(mnemonic, "present")] += 1
             continue
 
-        mnemonic = marker.group("mn")
-        if mnemonic == "isync":
-            stub = ISYNC_STUB.match(suffix)
-            if stub:
-                newline = "\r\n" if stub.group(0).endswith("\r\n") else "\n"
-                pieces.append(fence_line(mnemonic, newline))
-                cursor += stub.end()
-                counts[mnemonic] += 1
-                continue
+        newline = line_ending(marker)
+        marker_has_newline = bool(marker.group("nl"))
+        stub = following_stub(tail, mnemonic)
+        if stub:
+            stub_text = stub.group(0)
+            final_newline = stub_text.endswith(("\n", "\r\n"))
+            ending = "\r\n" if "\r\n" in stub_text else "\n"
+            cursor += stub.end()
+            counts[(mnemonic, "replace")] += 1
+        else:
+            final_newline = marker_has_newline
+            ending = newline
+            counts[(mnemonic, "insert")] += 1
 
-        newline = marker.group("nl")
-        pieces.append(fence_line(mnemonic, newline or ""))
-        counts[mnemonic] += 1
+        # If the marker was the last line without a newline, separate the new
+        # instruction from the // comment. Preserve the source's line ending.
+        prefix = "" if marker_has_newline else newline
+        if pause:
+            replacement = make_pause(mnemonic, ending, final_newline)
+        else:
+            replacement = make_fence(mnemonic, marker.group("ops") or "", ending, final_newline)
+        pieces.append(prefix + replacement)
 
     pieces.append(source[cursor:])
     return "".join(pieces), counts
 
 
-def verify(source: str, patched: str) -> list[str]:
-    issues: list[str] = []
-    normalized = OUR_FENCE.sub("", patched)
-    normalized = ISYNC_STUB.sub("", normalized)
-    original = ISYNC_STUB.sub("", source)
-    if normalized.rstrip("\r\n") != original.rstrip("\r\n"):
-        issues.append("o patch alterou texto fora das barreiras reconhecidas")
+def strip_our_changes(source: str) -> str:
+    source = OUR_FENCE.sub("", source)
+    source = OUR_SPIN.sub("", source)
+    source = UNIMPLEMENTED_STUB.sub("", source)
+    return re.sub(r"(?m)^#include <atomic>\r?\n", "", source, count=1)
 
-    for marker in MARKER.finditer(patched):
-        if not ANY_FENCE.match(patched[marker.end():]):
+
+def patch_source(source: str):
+    barrier_source, barrier_counts = patch_markers(source, BARRIER_MARKER, pause=False)
+    patched, spin_counts = patch_markers(barrier_source, SPIN_MARKER, pause=True)
+    if "std::atomic_" in patched and "#include <atomic>" not in patched:
+        patched = "#include <atomic>\n" + patched
+
+    problems: list[str] = []
+    if strip_our_changes(source) != strip_our_changes(patched):
+        problems.append("o patch alterou texto fora das barreiras/hints")
+    for marker in BARRIER_MARKER.finditer(patched):
+        if not FENCE_AHEAD.match(patched[marker.end():]):
             line = patched.count("\n", 0, marker.start()) + 1
-            issues.append(f"barreira {marker.group('mn')} sem fence na linha {line}")
-    if LEFTOVER.search(patched):
-        issues.append("permanece uma chamada REX_UNIMPLEMENTED de barreira PPC")
-    return issues
+            problems.append(f"barreira {marker.group('mn')} sem fence na linha {line}")
+    for marker in SPIN_MARKER.finditer(patched):
+        if not PAUSE_AHEAD.match(patched[marker.end():]):
+            line = patched.count("\n", 0, marker.start()) + 1
+            problems.append(f"hint {marker.group('mn')} sem ISB na linha {line}")
+    remaining = list(REMAINING_UNIMPLEMENTED.finditer(patched))
+    if remaining:
+        examples = ", ".join(
+            f"{item.group('mnemonic')}@{item.group('address')}" for item in remaining[:8]
+        )
+        problems.append(
+            f"ReXGlue ainda deixou {len(remaining)} instruções sem implementação: {examples}"
+        )
+    return patched, barrier_counts, spin_counts, problems
 
 
 def expand(paths: list[str]) -> list[str]:
@@ -108,35 +167,35 @@ def main() -> int:
     args = parser.parse_args()
     files = expand(args.paths)
     if not files:
-        print("barrier patch: nenhuma fonte gerada encontrada", file=sys.stderr)
+        print("patch ARM64: nenhuma fonte AOT encontrada", file=sys.stderr)
         return 1
 
-    results = []
+    records = []
     for filename in files:
         with open(filename, "r", encoding="utf-8", newline="") as handle:
             original = handle.read()
-        patched, counts = patch_source(original)
-        results.append((filename, original, patched, counts, verify(original, patched)))
+        patched, barriers, spins, problems = patch_source(original)
+        records.append((filename, original, patched, barriers, spins, problems))
 
-    errors = [(name, issue) for name, _, _, _, issues in results for issue in issues]
+    errors = [(name, problem) for name, _, _, _, _, problems in records for problem in problems]
     if errors:
-        for name, issue in errors:
-            print(f"ERRO {name}: {issue}", file=sys.stderr)
+        for name, problem in errors:
+            print(f"ERRO {name}: {problem}", file=sys.stderr)
         return 2
 
-    total: collections.Counter[str] = collections.Counter()
+    barrier_count = sum(sum(counts.values()) for _, _, _, counts, _, _ in records)
+    spin_count = sum(sum(counts.values()) for _, _, _, _, counts, _ in records)
     changed = 0
-    for name, original, patched, counts, _ in results:
-        total.update(counts)
+    for filename, original, patched, _, _, _ in records:
         if patched == original:
             continue
-        temporary = name + ".membarrier.tmp"
+        temporary = filename + ".semantics.tmp"
         with open(temporary, "w", encoding="utf-8", newline="") as handle:
             handle.write(patched)
-        os.replace(temporary, name)
+        os.replace(temporary, filename)
         changed += 1
 
-    print(f"barreiras PPC: {sum(total.values())} sites verificados, {changed}/{len(files)} fontes atualizadas")
+    print(f"AOT ARM64: {barrier_count} barreiras, {spin_count} hints Xenon, {changed}/{len(files)} fontes alteradas")
     return 0
 
 

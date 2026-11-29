@@ -4,10 +4,11 @@
 
 | Referência | Evidência útil para Wolverine | O que não transportar |
 | --- | --- | --- |
-| Gears of War 2 Android | ReXGlue recompila o XEX em C++, mantém os dados fora do app e integra runtime, SDL e Xenos/Vulkan. A etapa de recompilação gera fontes locais. | Atividade Java, SAF Android, caminhos Android, configuração, endereços, patches e UI de Gears. |
-| Skate 3 iOS | Port UE3 para iOS em ARM64 com ReXGlue, Vulkan e MoltenVK estático; o SDK tem alvo iOS e bundle nativo. | Pastas do jogo, title update, patches, shaders, controles e renderer de Skate 3. |
-| NFSMW iOS | Outro Xbox 360 ReXGlue no iOS, com patches específicos de plataforma e renderer Metal próprio. | Renderer, shaders, rotinas, configuração e patches exclusivos de NFSMW. |
-| Unleashed Recompiled iOS | Separação do executável e assets do jogo e padrões de instalação/controles iOS. | XenonRecomp/XenosRecomp e HLSL gerado: não são o runtime ReXGlue escolhido para este port. |
+| [Gears of War 2 Android](https://github.com/santiquiroz/gears-of-war-2-pc-port/tree/master/android) | ReXGlue recompila o XEX em C++, mantém os dados fora do app e integra runtime, SDL e Xenos/Vulkan. A etapa de recompilação gera fontes locais. | Atividade Java, SAF Android, caminhos Android, configuração, endereços, patches e UI de Gears. |
+| [Skate 3 iOS](https://github.com/andrewnakas/skate3-ios-setup) | Port UE3 para iOS em ARM64 com ReXGlue, Vulkan e MoltenVK estático; o SDK tem alvo iOS e bundle nativo. | Pastas do jogo, title update, patches, shaders, controles e renderer de Skate 3. |
+| [NFSMW iOS](https://github.com/bep1s69/nfsmw-ios) | Outro Xbox 360 ReXGlue no iOS, com patches específicos de plataforma e renderer Metal próprio. | Renderer, shaders, rotinas, configuração e patches exclusivos de NFSMW. |
+| [Unleashed Recompiled iOS](https://github.com/DevZer0D4Y/UnleashedRecompilediOS) | Separação do executável e assets do jogo e padrões de instalação/controles iOS. | XenonRecomp/XenosRecomp e HLSL gerado: não são o runtime ReXGlue escolhido para este port. |
+| [XOWUE anterior](https://github.com/joao9vegeto-stack/KintTany/tree/XOWUE) | Mesmo XEX, hash já conhecido, histórico de boot e critérios para provar a passagem do último vídeo ao menu; ícone e marca do Wolverine. | Runtime Xenia customizado, backend Vulkan antigo, saída XenonRecomp e patches de link específicos daquela implementação. |
 
 ## Implementação escolhida
 
@@ -16,7 +17,9 @@
 3. Runtime ReXGlue estático e backend Xenos/Vulkan.
 4. MoltenVK estático para iOS, com a biblioteca ios-arm64 ligada ao runtime, sem loader Vulkan dinâmico.
 5. Bundle iOS próprio. O app aponta o runtime para Documents/XOWUE2iOS/game; logs e dados de usuário ficam no sandbox do app.
-6. O único patch pós-codegen previsto até agora traduz as barreiras de memória PPC que o gerador deixa sem semântica suficiente para ARM64. O patch verifica cada fonte e falha antes de gravar se encontrar barreiras sem tratamento.
+6. O patch pós-codegen traduz as barreiras PPC para ARM64, dá ao `isync` um ISB real e reduz os `db*cyc` a uma barreira de compilador, sem usar ISB como atraso. O patch falha se encontrar qualquer `REX_UNIMPLEMENTED` e valida todas as fontes antes de gravar. FPSCR e patches de fluxo do runtime antigo ficam fora até confirmação de que ReXGlue precisa deles.
+
+As observações de travamento e os pontos de instrumentação da execução anterior estão em [XOWUE-ANTERIOR.md](XOWUE-ANTERIOR.md). Os endereços antigos servem para localizar evidência no mesmo XEX; nenhuma escrita de memória ou desvio de fluxo foi transplantado.
 
 A revisão do SDK usada em Gears 2 não tem o alvo iOS demonstrado pelo projeto Skate 3. Mantemos uma única revisão do SDK em vez de misturar arquivos de runtime incompatíveis.
 

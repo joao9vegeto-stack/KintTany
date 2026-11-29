@@ -58,5 +58,5 @@ APP="$BUILD_DIR/xowue2ios.app"
   exit 1
 }
 mkdir -p "$IPA_DIR"
-python3 "$ROOT/tools/package_ipa.py" --app "$APP" --output "$IPA_DIR/XOWUE2iOS.ipa"
+python3 "$ROOT/tools/package_ipa.py" --app "$APP" --assets "$ROOT/ios/Assets.xcassets" --output "$IPA_DIR/XOWUE2iOS.ipa"
 echo "IPA unsigned criada: $IPA_DIR/XOWUE2iOS.ipa"

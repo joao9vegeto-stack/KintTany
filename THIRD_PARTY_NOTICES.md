@@ -8,9 +8,13 @@ O SDK usado para recompilação e runtime é o fork andrewnakas/rexglue-skate3, 
 
 MoltenVK fornece Vulkan sobre Metal e é ligado estaticamente ao runtime iOS. O build usa a versão indicada em sdk.lock; preserve o aviso e a licença dessa versão na distribuição.
 
-## Patch genérico de barreiras PPC
+## Referência Gears of War 2 Android
 
-tools/patch_ios_memory_barriers.py adapta o procedimento de pós-codegen descrito no port Gears of War 2 Android, sob BSD 3-Clause. Atribuição e licença estão no cabeçalho do arquivo e em third_party/licenses/BSD-3-Clause.txt.
+O port Android do Gears of War 2 foi consultado como referência de arquitetura e disponibiliza código sob BSD 3-Clause. Nenhum arquivo, patch específico do jogo ou fonte daquele port foi incorporado nesta branch. O texto da licença consultada permanece em third_party/licenses/BSD-3-Clause.txt para rastreabilidade.
+
+## Tradução de instruções PPC
+
+tools/patch_ios_memory_barriers.py é uma implementação desta branch. Ela traduz as barreiras e hints encontrados no AOT; não copia o código-fonte do projeto Gears.
 
 ## Referências
 
