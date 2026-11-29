@@ -25,7 +25,7 @@ O launcher abre antes de o jogo estar presente. Depois, copie a árvore extraíd
     No Meu iPhone/XOWUE2iOS/game/default.xex
     No Meu iPhone/XOWUE2iOS/game/<demais arquivos do dump>
 
-O compartilhamento de arquivos expõe o Documents do app no app Arquivos. O launcher verifica periodicamente se `default.xex` está em `game/` e habilita Iniciar quando o cabeçalho XEX2 está válido. O caminho é obtido pelo iOS e não depende do `HOME` que SideStore/LiveContainer podem virtualizar. Os logs de sessão ficam em `XOWUE2iOS.log` e `XOWUE2iOS-stderr.log` na raiz visível do app. Cache permanece no sandbox.
+O compartilhamento de arquivos expõe o Documents do app no app Arquivos. O launcher verifica periodicamente o XEX e o conteúdo da pasta; só habilita Iniciar quando encontra um `default.xex` XEX2 e ao menos um arquivo de dados além do executável. Ele mostra a raiz e a contagem/tamanho do conteúdo detectado. Também compara `game/` com uma pasta `game/` aninhada e pode levar um `default.xexp` junto se ele estiver ao lado do XEX. O caminho é obtido pelo iOS e não depende do `HOME` que SideStore/LiveContainer podem virtualizar. Os logs de sessão ficam em `XOWUE2iOS.log` e `XOWUE2iOS-stderr.log` na raiz visível do app. Cache permanece no sandbox.
 
 ## Sequência local
 
@@ -33,7 +33,7 @@ Na raiz do projeto, com `game/default.xex` já presente, uma única chamada prep
 
     ./scripts/build-ios.sh
 
-O codegen e a compilação não baixam jogo, Title Update nem conteúdo de outro projeto. O último log mostra swapchain criada e duas chamadas guest por ponteiro nulo no caminho de criação de shader, seguidas de tela preta. Esta revisão desliga o renderer nativo e a supressão de draws herdados do perfil Skate 3. A próxima execução precisa verificar se o objeto de shader passa a ser criado e se o Wolverine avança para o primeiro quadro e menu; o aviso `ShaderDumpxe:\CompareBackEnds` é mantido como diagnóstico opcional, não como causa comprovada.
+O codegen e a compilação não baixam jogo, Title Update nem conteúdo de outro projeto. O último log mostra a swapchain criada, o XEX montado em `game/game`, uma busca sem resultado por `default.xexp` e duas chamadas guest por ponteiro nulo; antes da suspensão do app, só foi contado um swap guest. A hipótese de falha de shader foi refutada pela desmontagem do XEX: os endereços dos probes eram instruções comuns de uma rotina de formatação, então os probes foram removidos. A ausência de `default.xexp` não prova, sozinha, que esse arquivo seja necessário. A próxima execução deve confirmar a raiz escolhida, os arquivos de dados vistos pelo runtime e se o guest volta a enviar quadros.
 
 ## GitHub Actions
 

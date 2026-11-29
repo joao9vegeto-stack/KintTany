@@ -23,6 +23,16 @@ for tool in python3 cmake ninja git xcrun; do
     exit 1
   }
 done
+command -v ccache >/dev/null 2>&1 || {
+  echo "ccache não foi instalado pelo workflow iOS." >&2
+  exit 1
+}
+export CCACHE_DIR="${CCACHE_DIR:-$HOME/Library/Caches/ccache}"
+export CCACHE_BASEDIR="$ROOT"
+export CCACHE_COMPILERCHECK=content
+ccache -M 4G
+ccache -o compression=true
+ccache --show-stats
 xcrun --sdk iphoneos --show-sdk-path >/dev/null
 python3 "$ROOT/tools/verify_xex.py" "$ROOT/game/default.xex"
 
@@ -58,8 +68,12 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DREXSDK_DIR="$SDK_DIR" \
   -DREXGLUE_IOS_MOLTENVK_STATIC_LIB="$MVK_LIB" \
   -DFETCHCONTENT_SOURCE_DIR_FREETYPE="$FREETYPE_SOURCE_DIR" \
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache \
   -DXOWUE_IOS_BUNDLE_ID=com.joaovegeto.xowue2ios
 cmake --build "$BUILD_DIR" --target xowue2ios --parallel "$BUILD_JOBS"
+ccache --show-stats
 
 APP="$BUILD_DIR/xowue2ios.app"
 [[ -d "$APP" ]] || {
@@ -69,3 +83,4 @@ APP="$BUILD_DIR/xowue2ios.app"
 mkdir -p "$IPA_DIR"
 python3 "$ROOT/tools/package_ipa.py" --app "$APP" --assets "$ROOT/ios/Assets.xcassets" --output "$IPA_DIR/XOWUE2iOS.ipa"
 echo "IPA unsigned criada: $IPA_DIR/XOWUE2iOS.ipa"
+

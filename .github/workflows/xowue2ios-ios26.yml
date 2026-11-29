@@ -76,11 +76,37 @@ jobs:
             --output game/default.xex
           python3 tools/verify_xex.py game/default.xex
 
+      - name: Install ccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ccache >/dev/null 2>&1; then
+            brew install ccache
+          fi
+          ccache --version
+
+      - name: Restore iOS C++ compiler cache
+        id: xowue2ios-ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: xowue2ios-cxx-${{ runner.os }}-${{ hashFiles('sdk.lock', 'xowue2_manifest.toml', 'game/default.xex') }}-${{ github.sha }}
+          restore-keys: |
+            xowue2ios-cxx-${{ runner.os }}-${{ hashFiles('sdk.lock', 'xowue2_manifest.toml', 'game/default.xex') }}-
+
       - name: Build unsigned iOS 26 IPA
         shell: bash
         run: |
           set -euo pipefail
           ./scripts/build-ios.sh 2>&1 | tee "$RUNNER_TEMP/xowue2ios-build.log"
+
+      - name: Save iOS C++ compiler cache
+        if: always() && steps.xowue2ios-ccache.outcome == 'success' && steps.xowue2ios-ccache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: xowue2ios-cxx-${{ runner.os }}-${{ hashFiles('sdk.lock', 'xowue2_manifest.toml', 'game/default.xex') }}-${{ github.sha }}
 
       - name: Remove XEX from runner workspace
         if: always()
@@ -114,3 +140,4 @@ jobs:
           path: ${{ runner.temp }}/xowue2ios-build.log
           if-no-files-found: warn
           retention-days: 7
+

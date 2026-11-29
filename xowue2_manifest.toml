@@ -13,16 +13,3 @@ includes = []
 0x82B98968 = {}
 0x82BBF518 = {}
 
-# The splash code ignores D3DXCompileShader's HRESULT. Capture it after both
-# runtime shader calls so startup failures are diagnosable from the fresh log.
-[[entrypoint.midasm_hook]]
-address = 0x8236D788
-name = "xowue2ios_splash_vertex_compile_probe"
-registers = ["r1", "r3"]
-after_instruction = true
-
-[[entrypoint.midasm_hook]]
-address = 0x8236D7F0
-name = "xowue2ios_splash_pixel_compile_probe"
-registers = ["r1", "r3"]
-after_instruction = true
