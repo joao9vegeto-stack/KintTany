@@ -6,9 +6,10 @@ SDK_DIR="$ROOT/out/sdk-ios-src"
 SDK_URL="https://github.com/andrewnakas/rexglue-skate3.git"
 SDK_COMMIT="68d11470a0500f6b15f7426d90999ee73aba7b6c"
 FFMPEG_PATH="thirdparty/FFmpeg"
-# The SDK's gitlink points to an FFmpeg commit that upstream removed from its
-# advertised refs. This reachable commit retains the Xenia XMA decoder and has
-# explicit Apple Silicon/macOS configuration for the iOS toolchain.
+FFMPEG_URL="https://github.com/wmarti/FFmpeg.git"
+FFMPEG_BRANCH="xenia-ffmpeg-canary-full"
+# The SDK gitlink points at a commit removed from the FFmpeg remote. Pin the
+# reachable branch tip that retains Xenia's XMA decoder and Apple Silicon config.
 FFMPEG_COMMIT="0604b464c7cb4ebc94940cf1f324a3b26b87717c"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -45,16 +46,24 @@ else
   git -C "$SDK_DIR" checkout --detach FETCH_HEAD
 fi
 
-# Keep every SDK dependency at the exact gitlink recorded by ReXGlue, except
-# FFmpeg: its old gitlink is no longer fetchable, so use its reachable branch
-# revision and verify that the dependency has not moved unexpectedly.
+# Keep the SDK's other dependencies at the exact gitlinks recorded by ReXGlue.
+# FFmpeg is cloned from its advertised branch directly because Git's submodule
+# --remote lookup cannot resolve that branch in this SDK checkout.
 while IFS=' ' read -r _ path; do
   [[ "$path" == "$FFMPEG_PATH" ]] && continue
   git -C "$SDK_DIR" submodule update --init --recursive -- "$path"
 done < <(git -C "$SDK_DIR" config -f .gitmodules --get-regexp '^submodule\..*\.path$')
 
-git -C "$SDK_DIR" submodule update --init --remote --depth 1 -- "$FFMPEG_PATH"
-ffmpeg_actual="$(git -C "$SDK_DIR/$FFMPEG_PATH" rev-parse HEAD)"
+FFMPEG_DIR="$SDK_DIR/$FFMPEG_PATH"
+if [[ -e "$FFMPEG_DIR/.git" ]]; then
+  git -C "$SDK_DIR" submodule deinit -f -- "$FFMPEG_PATH"
+elif [[ -d "$FFMPEG_DIR" ]]; then
+  rmdir "$FFMPEG_DIR"
+fi
+git -C "$SDK_DIR" submodule init -- "$FFMPEG_PATH"
+git clone --depth 1 --single-branch --branch "$FFMPEG_BRANCH" \
+  "$FFMPEG_URL" "$FFMPEG_DIR"
+ffmpeg_actual="$(git -C "$FFMPEG_DIR" rev-parse HEAD)"
 if [[ "$ffmpeg_actual" != "$FFMPEG_COMMIT" ]]; then
   echo "FFmpeg mudou: encontrado $ffmpeg_actual; esperado $FFMPEG_COMMIT." >&2
   exit 1
