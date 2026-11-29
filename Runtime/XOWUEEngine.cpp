@@ -10300,12 +10300,11 @@ void xowue_NtReadFile(PPCContext &context, uint8_t *base) {
                         readBad = file->stream.bad();
                         readFailed = file->stream.fail();
                     }
-                    // Preserve the guest-visible NT EOF result for a zero-byte
-                    // read; the stream worker uses it to distinguish terminal data.
+                    // Match XeniOS on Apple: POSIX pread succeeds with zero
+                    // bytes at or beyond EOF. Keep readEof for diagnostics; EOF
+                    // alone is not a failed guest I/O operation.
                     readStatus = (readBad || (readFailed && !readEof))
-                        ? kNtStatusUnsuccessful
-                        : ((length != 0u && bytesRead == 0u && readEof)
-                               ? kNtStatusEndOfFile : kNtStatusSuccess);
+                        ? kNtStatusUnsuccessful : kNtStatusSuccess;
                     file->stream.clear();
                     if (!hasExplicitOffset) {
                         file->stream.seekg(static_cast<std::streamoff>(offset + bytesRead), std::ios::beg);

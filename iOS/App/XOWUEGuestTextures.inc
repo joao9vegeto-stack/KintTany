@@ -1,16 +1,16 @@
 // Genuine Xenos 2D texture fetch descriptors; unsupported encodings reject.
 typedef struct { VkImage image; VkDeviceMemory memory; VkImageView view;
-                 XDBuffer staging; } XDTexture;
+                 VkSampler sampler; XDBuffer staging; } XDTexture;
 typedef struct {
    VkDescriptorSetLayout layout;
    VkDescriptorPool pool;
-   VkSampler sampler;
    VkDescriptorSet sets[XOWUE_GPU_MAX_DRAWS];
    XDTexture slots[XOWUE_GPU_MAX_DRAWS][32];
 } XDTextureState;
 static XDTextureState g_xt={0};
 
 static void XDDestroyTextureSlot(KKVulkanState *state, XDTexture *tx) {
+   if (tx->sampler) XD(DestroySampler)(state->device,tx->sampler,NULL);
    if (tx->view) XD(DestroyImageView)(state->device,tx->view,NULL);
    if (tx->image) XD(DestroyImage)(state->device,tx->image,NULL);
    if (tx->memory) state->FreeMemory(state->device,tx->memory,NULL);
@@ -29,13 +29,12 @@ static void XDRecycleFrameTextures(KKVulkanState *state) {
 }
 static void XDDestroyTextureBackend(KKVulkanState *state) {
    XDRecycleFrameTextures(state);
-   if (g_xt.sampler) XD(DestroySampler)(state->device,g_xt.sampler,NULL);
    if (g_xt.pool) XD(DestroyDescriptorPool)(state->device,g_xt.pool,NULL);
    if (g_xt.layout) XD(DestroyDescriptorSetLayout)(state->device,g_xt.layout,NULL);
    memset(&g_xt,0,sizeof(g_xt));
 }
 static bool XDInitTextureBackend(KKVulkanState *state) {
-   if (g_xt.layout) return g_xt.pool && g_xt.sampler;
+   if (g_xt.layout) return g_xt.pool != VK_NULL_HANDLE;
    VkDescriptorSetLayoutBinding binds[32]={0};
    for (uint32_t i=0;i<32;++i) {
       binds[i]=(VkDescriptorSetLayoutBinding){.binding=i,
@@ -50,13 +49,7 @@ static bool XDInitTextureBackend(KKVulkanState *state) {
    VkDescriptorPoolCreateInfo pool={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
       .maxSets=XOWUE_GPU_MAX_DRAWS,.poolSizeCount=1,.pPoolSizes=&size};
    if (XD(CreateDescriptorPool)(state->device,&pool,NULL,&g_xt.pool)!=VK_SUCCESS) return false;
-   VkSamplerCreateInfo sampler={.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-      .magFilter=VK_FILTER_LINEAR,.minFilter=VK_FILTER_LINEAR,
-      .mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST,
-      .addressModeU=VK_SAMPLER_ADDRESS_MODE_REPEAT,
-      .addressModeV=VK_SAMPLER_ADDRESS_MODE_REPEAT,
-      .addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT,.maxLod=1.0f};
-   return XD(CreateSampler)(state->device,&sampler,NULL,&g_xt.sampler)==VK_SUCCESS;
+   return true;
 }
 static bool XDCreate2DTexture(KKVulkanState *state, XDTexture *tx,
                                const uint32_t fetch[6], VkCommandBuffer cmd) {
@@ -128,6 +121,44 @@ static bool XDCreate2DTexture(KKVulkanState *state, XDTexture *tx,
       0,0,NULL,0,NULL,1,&barrier);
    return true;
 }
+static VkFilter XDTranslateFetchFilter(uint32_t filter) {
+   return filter==0u ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+}
+static VkSamplerAddressMode XDTranslateFetchClamp(uint32_t clamp) {
+   switch (clamp) {
+      case 0u: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+      case 1u: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+      case 6u: case 7u: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+      // Xenos mirror-clamp and halfway modes have no exact Vulkan equivalent.
+      case 2u: case 3u: case 4u: case 5u:
+      default: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+   }
+}
+static bool XDCreateFetchSampler(KKVulkanState *state, XDTexture *texture,
+                                 const uint32_t fetch[6]) {
+   const uint32_t mag=(fetch[3]>>19u)&3u;
+   const uint32_t min=(fetch[3]>>21u)&3u;
+   const uint32_t mip=(fetch[3]>>23u)&3u;
+   const uint32_t clampU=(fetch[0]>>10u)&7u;
+   const uint32_t clampV=(fetch[0]>>13u)&7u;
+   const uint32_t clampW=(fetch[0]>>16u)&7u;
+   const VkBorderColor border=(fetch[5]&3u)==1u
+      ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
+      : VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+   VkSamplerCreateInfo sampler={.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+      .magFilter=XDTranslateFetchFilter(mag),.minFilter=XDTranslateFetchFilter(min),
+      .mipmapMode=mip==1u ? VK_SAMPLER_MIPMAP_MODE_LINEAR
+                          : VK_SAMPLER_MIPMAP_MODE_NEAREST,
+      .addressModeU=XDTranslateFetchClamp(clampU),
+      .addressModeV=XDTranslateFetchClamp(clampV),
+      .addressModeW=XDTranslateFetchClamp(clampW),
+      .mipLodBias=0.0f,.anisotropyEnable=VK_FALSE,.maxAnisotropy=1.0f,
+      .compareEnable=VK_FALSE,.compareOp=VK_COMPARE_OP_ALWAYS,
+      // The current XOWUE upload contains only the base level.
+      .minLod=0.0f,.maxLod=0.0f,.borderColor=border,
+      .unnormalizedCoordinates=VK_FALSE};
+   return XD(CreateSampler)(state->device,&sampler,NULL,&texture->sampler)==VK_SUCCESS;
+}
 static bool XDPrepare2DTextures(KKVulkanState *state, const XOWUEGuestDraw *draw,
                                 VkCommandBuffer cmd, uint32_t drawSlot) {
    if (!draw->texture_2d_mask) return true;
@@ -140,8 +171,9 @@ static bool XDPrepare2DTextures(KKVulkanState *state, const XOWUEGuestDraw *draw
       if (!(draw->texture_2d_mask&(1u<<slot))) continue;
       const uint32_t *fetch=draw->constants+2048u+slot*6u;
       XDTexture *texture=&g_xt.slots[drawSlot][slot];
-      if (!XDCreate2DTexture(state,texture,fetch,cmd)) return false;
-      VkDescriptorImageInfo image={.sampler=g_xt.sampler,.imageView=texture->view,
+      if (!XDCreate2DTexture(state,texture,fetch,cmd) ||
+          !XDCreateFetchSampler(state,texture,fetch)) return false;
+      VkDescriptorImageInfo image={.sampler=texture->sampler,.imageView=texture->view,
          .imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
       VkWriteDescriptorSet write={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
          .dstSet=g_xt.sets[drawSlot],.dstBinding=slot,.descriptorCount=1,
