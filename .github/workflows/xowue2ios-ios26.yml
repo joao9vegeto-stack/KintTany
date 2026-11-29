@@ -93,6 +93,7 @@ jobs:
           key: xowue2ios-cxx-${{ runner.os }}-${{ hashFiles('sdk.lock', 'xowue2_manifest.toml', 'game/default.xex') }}-${{ github.sha }}
           restore-keys: |
             xowue2ios-cxx-${{ runner.os }}-${{ hashFiles('sdk.lock', 'xowue2_manifest.toml', 'game/default.xex') }}-
+            xowue2ios-cxx-${{ runner.os }}-
 
       - name: Build unsigned iOS 26 IPA
         shell: bash

@@ -3,6 +3,9 @@
 #include "xowue2ios_init.h"
 
 #include <Foundation/Foundation.h>
+#include <UIKit/UIKit.h>
+#include <SDL3/SDL.h>
+#include <dispatch/dispatch.h>
 #include <imgui.h>
 #include <rex/cvar.h>
 #include <rex/input/touch_input_driver.h>
@@ -12,6 +15,7 @@
 
 #include <array>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cfloat>
 #include <chrono>
@@ -21,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -30,8 +35,99 @@
 // their exported storage accessors.
 REXCVAR_DECLARE(bool, touch_controls);
 REXCVAR_DECLARE(double, touch_opacity);
+REXCVAR_DECLARE(bool, vulkan_direct_resolve_fast32);
+REXCVAR_DECLARE(int32_t, vulkan_gpu_timestamp_trace_frames);
 
 namespace {
+
+__attribute__((constructor)) static void ConfigureSupportedOrientations() {
+  // SDL reads this hint during initialization to publish the orientations the
+  // application supports to UIKit. UIKit's scene geometry API below performs
+  // the actual launcher-to-game rotation.
+  SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
+}
+
+bool IsSceneOrientation(UIWindowScene* scene,
+                        UIInterfaceOrientationMask requested) {
+  if (!scene) return false;
+  switch (scene.interfaceOrientation) {
+    case UIInterfaceOrientationPortrait:
+      return (requested & UIInterfaceOrientationMaskPortrait) != 0;
+    case UIInterfaceOrientationLandscapeLeft:
+      return (requested & UIInterfaceOrientationMaskLandscapeLeft) != 0;
+    case UIInterfaceOrientationLandscapeRight:
+      return (requested & UIInterfaceOrientationMaskLandscapeRight) != 0;
+    case UIInterfaceOrientationPortraitUpsideDown:
+      return (requested & UIInterfaceOrientationMaskPortraitUpsideDown) != 0;
+    default:
+      return false;
+  }
+}
+
+void WaitForSceneOrientation(UIWindowScene* scene,
+                             UIInterfaceOrientationMask requested,
+                             int attempts_left,
+                             std::function<void(bool)> completion) {
+  if (IsSceneOrientation(scene, requested)) {
+    completion(true);
+    return;
+  }
+  if (attempts_left <= 0) {
+    completion(false);
+    return;
+  }
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
+      dispatch_get_main_queue(), ^{
+        WaitForSceneOrientation(scene, requested, attempts_left - 1,
+                                completion);
+      });
+}
+
+void RequestSceneOrientation(UIInterfaceOrientationMask requested,
+                             std::function<void(bool)> completion) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UIWindowScene* window_scene = nil;
+    for (UIScene* candidate in UIApplication.sharedApplication.connectedScenes) {
+      if (![candidate isKindOfClass:[UIWindowScene class]]) continue;
+      UIWindowScene* scene = (UIWindowScene*)candidate;
+      const auto state = scene.activationState;
+      if (state == UISceneActivationStateForegroundActive ||
+          state == UISceneActivationStateForegroundInactive) {
+        window_scene = scene;
+        break;
+      }
+    }
+    if (!window_scene) {
+      if (completion) completion(false);
+      return;
+    }
+
+    auto completed = std::make_shared<std::atomic_bool>(false);
+    auto callback =
+        std::make_shared<std::function<void(bool)>>(completion);
+    auto finish = [completed, callback](bool rotated) {
+      if (!completed->exchange(true) && *callback) {
+        (*callback)(rotated);
+      }
+    };
+
+    UIWindowSceneGeometryPreferencesIOS* preferences =
+        [[UIWindowSceneGeometryPreferencesIOS alloc]
+            initWithInterfaceOrientations:requested];
+    [window_scene
+        requestGeometryUpdateWithPreferences:preferences
+                                errorHandler:^(NSError* error) {
+                                  REXLOG_WARN(
+                                      "Wolverine orientation request rejected: {}",
+                                      error.localizedDescription.UTF8String
+                                          ? error.localizedDescription.UTF8String
+                                          : "unknown error");
+                                }];
+    WaitForSceneOrientation(window_scene, requested, 50, finish);
+  });
+}
+
 
 std::filesystem::path DocumentsDirectory() {
   @autoreleasepool {
@@ -480,8 +576,8 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     if (opacity <= 0.0f) return;
 
     // Keep the SDK's full touch hit areas; reduce only the visible artwork.
-    const float visual_scale = io.DisplaySize.x > io.DisplaySize.y ? 0.72f : 0.78f;
-    const float line = std::max(1.0f, shorter * 0.0017f);
+    const float visual_scale = io.DisplaySize.x > io.DisplaySize.y ? 0.60f : 0.68f;
+    const float line = std::max(0.9f, shorter * 0.00145f);
     const ImU32 ivory = HudColor(0.89f, 0.91f, 0.90f,
                                   std::clamp(0.76f * opacity, 0.0f, 0.94f));
     const ImU32 steel = HudColor(0.48f, 0.53f, 0.57f,
@@ -822,73 +918,135 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
       button_min = ImVec2(card_max.x - 28.0f * scale - button_size.x,
                           card_max.y - button_size.y - 25.0f * scale);
     } else {
-      const float pad = 23.0f * scale;
-      DrawClawMark(draw, ImVec2(card_max.x - 105.0f * scale,
-                                card_min.y + 28.0f * scale),
-                   82.0f * scale, HudColor(0.72f, 0.43f, 0.19f, 0.17f),
-                   4.0f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 48.0f * scale), muted,
-                "MARVEL  ·  X-MEN ORIGINS  ·  2009");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 39.0f * scale,
-                ImVec2(card_min.x + pad - 1.0f * scale,
-                       card_min.y + 78.0f * scale), white, "WOLVERINE");
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 12.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 132.0f * scale),
-                gold, "PORT NATIVO iOS  ·  RECOMPILAÇÃO AOT ARM64");
+      const float pad = std::clamp(card_width * 0.065f, 22.0f, 28.0f) * scale;
+      const float hero_y = card_min.y + 34.0f * scale;
 
-      const float info_y = card_min.y + 177.0f * scale;
-      const float info_h = std::min(190.0f * scale, card_height * 0.31f);
-      const ImVec2 info_min(card_min.x + pad, info_y);
-      const ImVec2 info_max(card_max.x - pad, info_y + info_h);
-      draw->AddRectFilled(info_min, info_max, inset, 10.0f * scale);
-      draw->AddRect(info_min, info_max, border, 10.0f * scale, 0,
+      // The launcher is intentionally composed for a tall phone screen.
+      // Restrained claw artwork, game-specific typography, and one clear
+      // readiness/action flow replace the stretched landscape dashboard.
+      DrawClawMark(draw,
+                   ImVec2(card_max.x - 78.0f * scale,
+                          hero_y + 36.0f * scale),
+                   88.0f * scale, HudColor(0.83f, 0.31f, 0.13f, 0.13f),
+                   4.4f * scale);
+      draw->AddRectFilled(ImVec2(card_min.x + pad, hero_y),
+                          ImVec2(card_min.x + pad + 24.0f * scale,
+                                 hero_y + 2.0f * scale),
+                          gold);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.5f * scale,
+                ImVec2(card_min.x + pad, hero_y + 16.0f * scale), muted,
+                "MARVEL  /  2009");
+      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 38.0f * scale,
+                ImVec2(card_min.x + pad - 1.0f * scale,
+                       hero_y + 40.0f * scale), white, "WOLVERINE");
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
+                ImVec2(card_min.x + pad, hero_y + 89.0f * scale), gold,
+                "X-MEN ORIGINS");
+      DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
+                ImVec2(card_min.x + pad, hero_y + 116.0f * scale), muted,
+                "PORT NATIVO PARA iOS  ·  RECOMPILAÇÃO AOT ARM64");
+
+      // Readiness is the first actionable detail; it mirrors the same
+      // automatic scan that gates the Start button.
+      const float status_y = hero_y + 159.0f * scale;
+      const ImVec2 status_min(card_min.x + pad, status_y);
+      const ImVec2 status_max(card_max.x - pad,
+                              status_y + 65.0f * scale);
+      draw->AddRectFilled(status_min, status_max, inset, 9.0f * scale);
+      draw->AddRect(status_min, status_max, border, 9.0f * scale, 0,
                     0.8f * scale);
-      draw->AddCircleFilled(ImVec2(info_min.x + 17.0f * scale,
-                                   info_y + 20.0f * scale),
-                            4.0f * scale, status, 20);
+      draw->AddRectFilled(ImVec2(status_min.x, status_min.y + 12.0f * scale),
+                          ImVec2(status_min.x + 3.0f * scale,
+                                 status_max.y - 12.0f * scale),
+                          status, 1.5f * scale);
       const char* headline = !entrypoint_present_ ? "ARQUIVOS NÃO ENCONTRADOS"
                               : !entrypoint_valid_ ? "DEFAULT.XEX INVÁLIDO"
-                              : !payload_ready_ ? "DADOS DO JOGO INCOMPLETOS"
-                                                : "ARQUIVOS DO JOGO VALIDADOS";
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
-                ImVec2(info_min.x + 30.0f * scale,
-                       info_y + 11.0f * scale), status, headline);
-      const std::string payload_label =
-          std::to_string(location_.payload.files) + " arquivos  ·  " +
-          HumanSize(location_.payload.bytes);
-      DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(info_min.x + 15.0f * scale,
-                       info_y + 43.0f * scale), white, payload_label.c_str());
-      const std::string root_label = RelativeGamePath();
-      DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(info_min.x + 15.0f * scale,
-                       info_y + 70.0f * scale), muted, root_label.c_str());
-      const std::string xexp_label = HasXexp()
-          ? "default.xexp encontrado"
-          : "default.xexp é opcional";
-      DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(info_min.x + 15.0f * scale,
-                       info_y + 99.0f * scale), muted, xexp_label.c_str());
+                              : !payload_ready_ ? "DADOS INCOMPLETOS"
+                                                : "JOGO PRONTO PARA INICIAR";
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.5f * scale,
+                ImVec2(status_min.x + 17.0f * scale,
+                       status_min.y + 12.0f * scale), status, headline);
+      const std::string executable_detail = entrypoint_valid_
+          ? "default.xex  ·  XEX2 validado"
+          : "Aguardando o executável na pasta do jogo";
+      DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
+                ImVec2(status_min.x + 17.0f * scale,
+                       status_min.y + 37.0f * scale), muted,
+                executable_detail.c_str());
 
-      const float port_y = info_y + info_h + 13.0f * scale;
-      const ImVec2 port_min(card_min.x + pad, port_y);
-      const ImVec2 port_max(card_max.x - pad, port_y + 70.0f * scale);
-      draw->AddRectFilled(port_min, port_max, panel, 8.0f * scale);
-      draw->AddRect(port_min, port_max, border, 8.0f * scale, 0,
+      const float path_y = status_max.y + 16.0f * scale;
+      const ImVec2 path_min(card_min.x + pad, path_y);
+      const ImVec2 path_max(card_max.x - pad,
+                            path_y + 77.0f * scale);
+      draw->AddRectFilled(path_min, path_max, panel, 9.0f * scale);
+      draw->AddRect(path_min, path_max, border, 9.0f * scale, 0,
                     0.8f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.5f * scale,
+                ImVec2(path_min.x + 14.0f * scale,
+                       path_min.y + 11.0f * scale), muted, "PASTA DO JOGO");
+      const std::string root_label = RelativeGamePath();
+      draw->PushClipRect(ImVec2(path_min.x + 12.0f * scale,
+                                path_min.y + 33.0f * scale),
+                         ImVec2(path_max.x - 10.0f * scale,
+                                path_max.y - 5.0f * scale), true);
+      DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
+                ImVec2(path_min.x + 14.0f * scale,
+                       path_min.y + 39.0f * scale), white,
+                root_label.c_str());
+      draw->PopClipRect();
+
+      const float metric_y = path_max.y + 14.0f * scale;
+      const float metric_gap = 8.0f * scale;
+      const float metric_width =
+          (card_width - 2.0f * pad - 2.0f * metric_gap) / 3.0f;
+      const float metric_height = 78.0f * scale;
+      const std::string file_count = std::to_string(location_.payload.files);
+      const std::string total_size = HumanSize(location_.payload.bytes);
+      const std::string update_state = HasXexp() ? "ATUALIZADO" : "BASE";
+      const auto draw_metric = [&](int index, const char* title,
+                                   const std::string& value) {
+        const float x = card_min.x + pad +
+                        float(index) * (metric_width + metric_gap);
+        const ImVec2 lo(x, metric_y);
+        const ImVec2 hi(x + metric_width, metric_y + metric_height);
+        draw->AddRectFilled(lo, hi, inset, 8.0f * scale);
+        draw->AddRect(lo, hi, border, 8.0f * scale, 0, 0.8f * scale);
+        DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 8.5f * scale,
+                  ImVec2(x + 10.0f * scale, metric_y + 12.0f * scale),
+                  muted, title);
+        DrawLabel(draw, imgui_drawer()->ui_font_bold(), 17.0f * scale,
+                  ImVec2(x + 10.0f * scale, metric_y + 38.0f * scale),
+                  white, value.c_str());
+      };
+      draw_metric(0, "ARQUIVOS", file_count);
+      draw_metric(1, "TAMANHO", total_size);
+      draw_metric(2, "UPDATE", update_state);
+
+      const float port_y = metric_y + metric_height + 14.0f * scale;
+      const ImVec2 port_min(card_min.x + pad, port_y);
+      const ImVec2 port_max(card_max.x - pad,
+                            port_y + 78.0f * scale);
+      draw->AddRectFilled(port_min, port_max, inset, 9.0f * scale);
+      draw->AddRect(port_min, port_max, border, 9.0f * scale, 0,
+                    0.8f * scale);
+      draw->AddCircleFilled(ImVec2(port_min.x + 17.0f * scale,
+                                   port_min.y + 23.0f * scale),
+                            3.0f * scale, gold, 16);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
+                ImVec2(port_min.x + 29.0f * scale,
+                       port_min.y + 15.0f * scale), gold,
+                "CÓDIGO NATIVO ARM64");
+      DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
                 ImVec2(port_min.x + 14.0f * scale,
-                       port_min.y + 11.0f * scale), gold,
-                "RECOMPILAÇÃO AOT  ·  ARM64");
-      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
-                ImVec2(port_min.x + 14.0f * scale,
-                       port_min.y + 39.0f * scale), white,
-                "PORT NATIVO PARA iOS 26");
+                       port_min.y + 43.0f * scale), muted,
+                "XEX2 recompilado para iPhone  ·  iOS 26");
 
       button_size = ImVec2(card_width - 2.0f * pad, 58.0f * scale);
       button_min = ImVec2(card_min.x + pad,
-                          card_max.y - button_size.y - 23.0f * scale);
+                          card_max.y - button_size.y - 22.0f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.0f * scale,
+                ImVec2(card_min.x + pad, button_min.y - 20.0f * scale),
+                muted, "X-MEN ORIGINS  ·  iOS 26");
     }
 
     ImGui::SetCursorScreenPos(button_min);
@@ -1079,6 +1237,12 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // when a previous preferences file disabled touchscreen controls.
   REXCVAR_SET(touch_controls, true);
 
+  // The device log showed the first eligible color resolve falling back only
+  // because this prototype fast path was disabled. Enable it for matching
+  // single-sample 32-bit resolves and trace the first eight GPU frames.
+  REXCVAR_SET(vulkan_direct_resolve_fast32, true);
+  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 8);
+
   // The iOS SDK fork supplied a Skate 3 log path in its default argument list.
   // Override it before ReXGlue initializes logging so every session writes a
   // Wolverine-named log in the app's Files-visible Documents folder.
@@ -1090,12 +1254,25 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
     std::function<void(rex::PathConfig)> resume) {
   // Always show the launcher. This keeps the app useful before the user stages
   // the game and prevents ReXGlue from quitting on a missing game_data_root.
+  RequestSceneOrientation(UIInterfaceOrientationMaskPortrait,
+                          [](bool rotated) {
+                            REXLOG_INFO(
+                                "Wolverine launcher portrait orientation confirmed={}",
+                                rotated);
+                          });
   auto start_game = [this, resume = std::move(resume)](rex::PathConfig paths) mutable {
     REXCVAR_SET(touch_controls, true);
-    new WolverineTouchHudDialog(imgui_drawer());
-    if (resume) {
-      resume(std::move(paths));
-    }
+    RequestSceneOrientation(
+        UIInterfaceOrientationMaskLandscape,
+        [this, resume = std::move(resume), paths = std::move(paths)](
+            bool rotated) mutable {
+          REXLOG_INFO(
+              "Wolverine game landscape orientation confirmed={}", rotated);
+          new WolverineTouchHudDialog(imgui_drawer());
+          if (resume) {
+            resume(std::move(paths));
+          }
+        });
   };
   new WolverineLauncherDialog(imgui_drawer(), defaults, std::move(start_game));
   return std::nullopt;
