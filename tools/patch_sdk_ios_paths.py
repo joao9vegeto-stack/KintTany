@@ -115,6 +115,21 @@ NEW_IOS_STDERR = '''    const char* home_dir = std::getenv("HOME");
     const std::filesystem::path stderr_path = documents / "XOWUE2iOS-stderr.log";
 '''
 
+OLD_TOUCH_ACTIVE = '''bool TouchControlsActive() {
+  return REXCVAR_GET(touch_controls) && !g_physical_controller.load(std::memory_order_relaxed);
+}'''
+NEW_TOUCH_ACTIVE = '''bool TouchControlsActive() {
+  // On iOS, combine touchscreen controls with a connected gamepad. InputSystem
+  // merges the independent driver states, so plugging in a controller must not
+  // hide the only visible touchscreen HUD or disable touch input.
+  return REXCVAR_GET(touch_controls);
+}'''
+
+OLD_TOUCH_CONTROLLER_LOG = '''    REXLOG_WARN("touch: physical controller {}; on-screen controls {}",
+                connected ? "connected" : "disconnected", connected ? "hidden" : "shown");'''
+NEW_TOUCH_CONTROLLER_LOG = '''    REXLOG_WARN("touch: physical controller {}; on-screen controls remain enabled",
+                connected ? "connected" : "disconnected");'''
+
 
 def replace_once(source: str, old: str, new: str, label: str) -> str:
     if new in source:
@@ -191,7 +206,20 @@ def main() -> int:
     )
     arguments_source.write_text(arguments_text, encoding="utf-8", newline="")
 
-    print("Wolverine iOS paths, logging, and generic Vulkan defaults applied")
+    # The input system merges the physical and touch driver state. The pinned
+    # SDK hides its overlay whenever a controller connects; Wolverine keeps
+    # touch controls available on iPhone so the host HUD and touch input stay
+    # usable with a USB-C or Bluetooth controller attached.
+    touch_source = sdk / "src/input/touch/touch_input_driver.cpp"
+    touch_text = touch_source.read_text(encoding="utf-8")
+    touch_text = replace_once(touch_text, OLD_TOUCH_ACTIVE, NEW_TOUCH_ACTIVE,
+                              "iOS touch/gamepad coexistence")
+    touch_text = replace_once(touch_text, OLD_TOUCH_CONTROLLER_LOG,
+                              NEW_TOUCH_CONTROLLER_LOG,
+                              "touch/gamepad diagnostic wording")
+    touch_source.write_text(touch_text, encoding="utf-8", newline="")
+
+    print("Wolverine iOS paths, fresh logs, touch HUD, and Vulkan defaults applied")
     return 0
 
 

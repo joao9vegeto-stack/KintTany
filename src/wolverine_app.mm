@@ -5,7 +5,9 @@
 #include <Foundation/Foundation.h>
 #include <imgui.h>
 #include <rex/cvar.h>
+#include <rex/input/touch_input_driver.h>
 #include <rex/logging.h>
+#include <rex/ppc.h>
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/imgui_drawer.h>
 
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -179,6 +182,130 @@ std::filesystem::path ResolveGameRoot(const std::filesystem::path& documents) {
   return documents / "game";
 }
 
+ImU32 HudColor(float r, float g, float b, float a) {
+  return ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, a));
+}
+
+class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
+ public:
+  explicit WolverineTouchHudDialog(rex::ui::ImGuiDrawer* drawer)
+      : ImGuiDialog(drawer) {}
+
+  bool WantsContinuousRepaint() const override { return true; }
+
+ protected:
+  void OnDraw(ImGuiIO& io) override {
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f ||
+        !REXCVAR_QUERY<bool>("touch_controls")) {
+      return;
+    }
+
+    size_t count = 0;
+    const auto* controls = rex::input::touch::TouchLayout(&count);
+    const auto state = rex::input::touch::GetTouchVisualState();
+    const float shorter_side = std::min(io.DisplaySize.x, io.DisplaySize.y);
+    const float opacity = std::clamp(
+        float(REXCVAR_QUERY<double>("touch_opacity")), 0.0f, 2.0f);
+    if (opacity <= 0.0f) {
+      return;
+    }
+
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    const ImU32 white = HudColor(1.0f, 0.96f, 0.86f, 0.95f);
+    const ImU32 gold = HudColor(1.0f, 0.68f, 0.18f, 0.88f);
+    const ImU32 idle_fill = HudColor(0.035f, 0.043f, 0.055f,
+                                     std::clamp(0.26f * opacity, 0.0f, 0.65f));
+    const ImU32 pressed_fill = HudColor(1.0f, 0.58f, 0.10f,
+                                        std::clamp(0.80f * opacity, 0.0f, 1.0f));
+    const ImU32 muted = HudColor(0.82f, 0.86f, 0.93f,
+                                 std::clamp(0.78f * opacity, 0.0f, 1.0f));
+    const float line = std::max(2.0f, shorter_side * 0.0022f);
+
+    for (size_t i = 0; i < count; ++i) {
+      const auto& control = controls[i];
+      const float radius = control.radius * shorter_side;
+      const ImVec2 center(control.centre_x * io.DisplaySize.x,
+                          control.centre_y * io.DisplaySize.y);
+      const bool pressed = state.active &&
+          state.pressed[size_t(control.id)];
+      const ImU32 fill = pressed ? pressed_fill : idle_fill;
+      const ImU32 outline = pressed ? white : gold;
+
+      if (control.is_stick) {
+        draw->AddCircleFilled(center, radius, fill, 40);
+        draw->AddCircle(center, radius, outline, 40, line);
+        const float x = control.id == rex::input::touch::TouchControlId::kLeftStick
+                            ? state.left_x : state.right_x;
+        const float y = control.id == rex::input::touch::TouchControlId::kLeftStick
+                            ? state.left_y : state.right_y;
+        const ImVec2 thumb(center.x + x * radius * 0.65f,
+                           center.y - y * radius * 0.65f);
+        const float thumb_radius = radius * 0.38f;
+        draw->AddCircleFilled(thumb, thumb_radius,
+                              HudColor(0.97f, 0.70f, 0.31f,
+                                       std::clamp(0.34f * opacity, 0.0f, 0.75f)), 32);
+        draw->AddCircle(thumb, thumb_radius, outline, 32, line);
+        continue;
+      }
+
+      draw->AddCircleFilled(center, radius, fill, 32);
+      draw->AddCircle(center, radius, outline, 32, line);
+
+      const char* label = control.label ? control.label : "";
+      if (control.glyph == rex::input::touch::TouchGlyph::kUp ||
+          control.glyph == rex::input::touch::TouchGlyph::kDown ||
+          control.glyph == rex::input::touch::TouchGlyph::kLeft ||
+          control.glyph == rex::input::touch::TouchGlyph::kRight) {
+        const float half = radius * 0.36f;
+        ImVec2 a(center.x, center.y - half);
+        ImVec2 b(center.x - half, center.y + half);
+        ImVec2 c(center.x + half, center.y + half);
+        if (control.glyph == rex::input::touch::TouchGlyph::kDown) {
+          a.y = center.y + half; b.y = center.y - half; c.y = center.y - half;
+        } else if (control.glyph == rex::input::touch::TouchGlyph::kLeft) {
+          a = ImVec2(center.x - half, center.y);
+          b = ImVec2(center.x + half, center.y - half);
+          c = ImVec2(center.x + half, center.y + half);
+        } else if (control.glyph == rex::input::touch::TouchGlyph::kRight) {
+          a = ImVec2(center.x + half, center.y);
+          b = ImVec2(center.x - half, center.y - half);
+          c = ImVec2(center.x - half, center.y + half);
+        }
+        draw->AddTriangleFilled(a, b, c, white);
+      } else if (control.glyph == rex::input::touch::TouchGlyph::kBack) {
+        draw->AddLine(ImVec2(center.x + radius * 0.25f, center.y - radius * 0.35f),
+                      ImVec2(center.x - radius * 0.22f, center.y), white, line * 1.8f);
+        draw->AddLine(ImVec2(center.x - radius * 0.22f, center.y),
+                      ImVec2(center.x + radius * 0.25f, center.y + radius * 0.35f), white, line * 1.8f);
+      } else if (control.glyph == rex::input::touch::TouchGlyph::kStart) {
+        draw->AddLine(ImVec2(center.x - radius * 0.35f, center.y - radius * 0.12f),
+                      ImVec2(center.x + radius * 0.35f, center.y - radius * 0.12f), white, line * 1.8f);
+        draw->AddLine(ImVec2(center.x - radius * 0.35f, center.y + radius * 0.12f),
+                      ImVec2(center.x + radius * 0.35f, center.y + radius * 0.12f), white, line * 1.8f);
+      } else {
+        const float text_size = std::clamp(radius * 0.60f, 16.0f, 34.0f);
+        const ImVec2 size = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
+            text_size, FLT_MAX, 0.0f, label);
+        draw->AddText(imgui_drawer()->ui_font_bold(), text_size,
+                      ImVec2(center.x - size.x * 0.5f,
+                             center.y - size.y * 0.5f),
+                      white, label);
+      }
+    }
+
+    const char* badge = state.active ? "CONTROLES TOUCH ATIVOS"
+                                     : "TOUCH ATIVADO NAS CONFIGURACOES";
+    const ImVec2 badge_size = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
+        16.0f, FLT_MAX, 0.0f, badge);
+    const ImVec2 badge_pos(18.0f, 18.0f);
+    draw->AddRectFilled(ImVec2(badge_pos.x - 10.0f, badge_pos.y - 6.0f),
+                        ImVec2(badge_pos.x + badge_size.x + 10.0f,
+                               badge_pos.y + badge_size.y + 6.0f),
+                        HudColor(0.035f, 0.043f, 0.055f, 0.76f), 10.0f);
+    draw->AddText(imgui_drawer()->ui_font_semibold(), 16.0f, badge_pos, muted, badge);
+  }
+};
+
 class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
  public:
   WolverineLauncherDialog(rex::ui::ImGuiDrawer* drawer,
@@ -248,7 +375,8 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
       ImGui::TextColored(ready, "JOGO DETECTADO");
       ImGui::PopFont();
       ImGui::TextWrapped("default.xex encontrado e com cabeçalho XEX2 válido.");
-      ImGui::TextDisabled("Pasta selecionada automaticamente: game/");
+      ImGui::TextDisabled("Pasta selecionada automaticamente:");
+      ImGui::TextWrapped("%s", game_root_.string().c_str());
     } else if (entrypoint_present_) {
       ImGui::PushFont(imgui_drawer()->ui_font_semibold(), 22.0f);
       ImGui::TextColored(missing, "ARQUIVO INVÁLIDO");
@@ -357,6 +485,22 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
 
 }  // namespace
 
+// The XEX's movie splash path compiles its two shaders at runtime but ignores
+// D3DXCompileShader's HRESULT before it dereferences the output blob. Record
+// the HRESULT immediately after the call so a failed build does not collapse
+// into an opaque guest call through address zero.
+void xowue2ios_splash_vertex_compile_probe(PPCRegister& stack_pointer,
+                                          PPCRegister& result) {
+  REXLOG_INFO("Wolverine splash vertex shader compile HRESULT=0x{:08X} (guest sp=0x{:08X})",
+              result.u32, stack_pointer.u32);
+}
+
+void xowue2ios_splash_pixel_compile_probe(PPCRegister& stack_pointer,
+                                          PPCRegister& result) {
+  REXLOG_INFO("Wolverine splash pixel shader compile HRESULT=0x{:08X} (guest sp=0x{:08X})",
+              result.u32, stack_pointer.u32);
+}
+
 extern "C" const char* xowue2ios_documents_directory() {
   return DocumentsDirectoryCString();
 }
@@ -386,9 +530,24 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   error.clear();
   std::filesystem::create_directories(cache_root, error);
 
+  // Start each run with a fresh log. The rotating sink used by ReXGlue opens
+  // an explicit log_file path in append mode, so it would otherwise retain
+  // every earlier launch in the same file.
+  {
+    std::ofstream fresh_log(documents / "XOWUE2iOS.log",
+                            std::ios::out | std::ios::trunc);
+    if (!fresh_log) {
+      std::fprintf(stderr, "XOWUE2iOS: could not truncate the previous log\n");
+    }
+  }
+
   paths.game_data_root = game_root;
   paths.user_data_root = user_root;
   paths.cache_root = cache_root;
+
+  // The touch overlay is part of the iOS play surface. Keep it available even
+  // when a previous preferences file disabled touchscreen controls.
+  REXCVAR_SET(touch_controls, true);
 
   // The iOS SDK fork supplied a Skate 3 log path in its default argument list.
   // Override it before ReXGlue initializes logging so every session writes a
@@ -401,6 +560,12 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
     std::function<void(rex::PathConfig)> resume) {
   // Always show the launcher. This keeps the app useful before the user stages
   // the game and prevents ReXGlue from quitting on a missing game_data_root.
-  new WolverineLauncherDialog(imgui_drawer(), defaults, std::move(resume));
+  auto start_game = [this, resume = std::move(resume)](rex::PathConfig paths) mutable {
+    new WolverineTouchHudDialog(imgui_drawer());
+    if (resume) {
+      resume(std::move(paths));
+    }
+  };
+  new WolverineLauncherDialog(imgui_drawer(), defaults, std::move(start_game));
   return std::nullopt;
 }
