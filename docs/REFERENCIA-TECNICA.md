@@ -16,7 +16,7 @@
 2. Recompilação AOT do default.xex para ARM64; fontes geradas em generated/default/, sempre locais.
 3. Runtime ReXGlue estático e backend Xenos/Vulkan.
 4. MoltenVK estático para iOS, com a biblioteca ios-arm64 ligada ao runtime, sem loader Vulkan dinâmico.
-5. Bundle iOS próprio. O app aponta o runtime para Documents/XOWUE2iOS/game; logs e dados de usuário ficam no sandbox do app.
+5. Bundle iOS próprio. O launcher permanece visível sem o jogo e libera a inicialização quando encontra um `default.xex` XEX2 em Documents/game. O caminho vem de Foundation para contornar `HOME` virtualizado; logs `XOWUE2iOS.log` e `XOWUE2iOS-stderr.log` ficam visíveis em Documents; cache permanece no sandbox.
 6. O patch pós-codegen traduz as barreiras PPC para ARM64, dá ao `isync` um ISB real e reduz os `db*cyc` a uma barreira de compilador, sem usar ISB como atraso. O patch falha se encontrar qualquer `REX_UNIMPLEMENTED` e valida todas as fontes antes de gravar. FPSCR e patches de fluxo do runtime antigo ficam fora até confirmação de que ReXGlue precisa deles.
 
 As observações de travamento e os pontos de instrumentação da execução anterior estão em [XOWUE-ANTERIOR.md](XOWUE-ANTERIOR.md). Os endereços antigos servem para localizar evidência no mesmo XEX; nenhuma escrita de memória ou desvio de fluxo foi transplantado.
@@ -25,4 +25,4 @@ A revisão do SDK usada em Gears 2 não tem o alvo iOS demonstrado pelo projeto 
 
 ## Escopo adiado até evidência do Wolverine
 
-Nenhum endereço de função, patch de gameplay, Title Update, perfil de performance ou alteração de renderização foi inferido de outro jogo. Isso requer análise do XEX e observação do Wolverine no runtime. O primeiro marco é gerar, compilar, instalar, abrir o XEX com os dados completos, atravessar os vídeos, chegar ao menu e guardar logs reproduzíveis.
+O log mais recente confirma que o XEX é encontrado e a swapchain Vulkan é criada, mas o quadro permanece preto e surgem chamadas guest em endereço nulo dentro do caminho de criação de shader. A abertura de `ShaderDumpxe:\CompareBackEnds` é registrada pelo SDK como um diagnóstico opcional, portanto não é tratada como causa confirmada. A inicialização iOS desta revisão desliga explicitamente `skate3_native_render_scene`, `native_render_suppress_emulated_draws` e `native_render_suppress_mode`, pois Wolverine não tem o renderer nativo específico de Skate 3 e precisa manter os draws do Xenos. A próxima execução precisa mostrar no log se o objeto de shader deixa de ser nulo; ainda não há confirmação de imagem ou menu.

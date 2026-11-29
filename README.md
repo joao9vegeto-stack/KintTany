@@ -21,7 +21,7 @@ O arquivo default.xex fornecido foi identificado e tem sua impressão digital re
 
 O XEX sozinho não contém os dados completos do jogo. Para execução, a pasta privada game/ precisa preservar a estrutura extraída do disco do Wolverine e conter default.xex e os dados que o XEX abre em runtime. Requisitos de Title Update serão determinados a partir do conteúdo do dump, sem importar suposições de outros jogos.
 
-No iPhone, o caminho adotado é Arquivos > No Meu iPhone > XOWUE2iOS > game. O bundle e o IPA não recebem os arquivos do jogo. Os logs de sessão ficam acessíveis em Arquivos > No Meu iPhone > XOWUE2iOS > logs. Veja docs/ENTRADAS-E-EXECUCAO.md.
+O launcher abre mesmo antes de o jogo ser copiado e procura `default.xex` em `Documents/game`. No iPhone, copie a árvore extraída para Arquivos > No Meu iPhone > XOWUE2iOS > game. O bundle e o IPA não recebem os arquivos do jogo. O log da sessão e o stderr ficam visíveis em `XOWUE2iOS.log` e `XOWUE2iOS-stderr.log`. O caminho de Documents é obtido pelo iOS, sem depender do `HOME` virtualizado por SideStore/LiveContainer. Veja docs/ENTRADAS-E-EXECUCAO.md.
 
 ## Build iOS 26 no GitHub Actions
 
@@ -31,7 +31,7 @@ O workflow valida o arquivo e seu SHA-256, prepara o SDK fixado, gera o AOT, com
 
 Também é possível rodar `./scripts/build-ios.sh` em um Mac com Xcode 27, CMake 3.25+, Ninja, Git e Python 3.10+. A IPA fica em `out/ipa/XOWUE2iOS.ipa` e não inclui o XEX nem a pasta `game/`; copie os dados próprios para a pasta do app pelo app Arquivos depois de instalar.
 
-Os caminhos foram preparados, mas ainda não houve compilação ou execução em iOS nesta branch. O workspace desta etapa não tem Xcode. Por isso, este README não declara IPA funcional nem avanço confirmado até o menu do Wolverine. A primeira instalação deve registrar se o worker Bink conclui, o thread PPC deixa a espera, os envios VdSwap/PM4 voltam, a imagem muda e o menu aceita controle; os sinais esperados e a comparação com o XOWUE anterior estão em docs/XOWUE-ANTERIOR.md.
+O último teste abriu o bundle, encontrou o XEX e criou a swapchain, mas permaneceu preto. O log registra duas chamadas guest por ponteiro nulo no caminho de criação de shader. A mensagem `ShaderDumpxe:\CompareBackEnds` aparece logo antes, mas o SDK a classifica como diagnóstico opcional; não há evidência suficiente para tratá-la como causa. Esta revisão mantém o launcher disponível sem o jogo, usa o caminho Documents resolvido por Foundation, grava logs com nomes do projeto e desliga explicitamente o renderer nativo e a supressão de draws de Skate 3 para preservar o Xenos emulado. A chamada guest nula ainda precisa ser reavaliada depois dessa correção, e o aparelho precisa confirmar que a imagem deixa de ficar preta e avança até o menu.
 
 ## Regras desta branch
 

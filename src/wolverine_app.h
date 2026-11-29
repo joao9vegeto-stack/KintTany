@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <rex/rex_app.h>
 
 class WolverineApp final : public rex::ReXApp {
@@ -12,4 +14,7 @@ class WolverineApp final : public rex::ReXApp {
 
  protected:
   void OnConfigurePaths(rex::PathConfig& paths) override;
+  std::optional<rex::PathConfig> OnFinalizePaths(
+      const rex::PathConfig& defaults,
+      std::function<void(rex::PathConfig)> resume) override;
 };

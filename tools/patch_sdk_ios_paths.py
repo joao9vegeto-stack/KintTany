@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply Wolverine's writable data and log paths to the pinned ReXGlue SDK."""
+"""Apply Wolverine's iOS paths and generic Vulkan defaults to pinned ReXGlue."""
 
 from __future__ import annotations
 
@@ -8,14 +8,18 @@ import subprocess
 from pathlib import Path
 
 SDK_COMMIT = "68d11470a0500f6b15f7426d90999ee73aba7b6c"
-OLD = """std::filesystem::path GetAppRootFolder() {
+IOS_DOCUMENTS_DECLARATION = 'extern "C" const char* xowue2ios_documents_directory();\n'
+
+OLD_APP_ROOT = """std::filesystem::path GetAppRootFolder() {
   auto folder = GetExecutableFolder();
 """
-NEW = """std::filesystem::path GetAppRootFolder() {
+NEW_APP_ROOT = """std::filesystem::path GetAppRootFolder() {
 #if defined(__APPLE__) && TARGET_OS_IPHONE
-  // iOS app bundles are read-only. Keep config and logs in Files-visible Documents.
-  if (const char* home = ::getenv("HOME"); home && *home) {
-    const auto root = std::filesystem::path(home) / "Documents" / "XOWUE2iOS";
+  // iOS app bundles are read-only. Resolve Files-visible Documents through
+  // Foundation; HOME can be virtualized by app sideloaders.
+  if (const char* documents = ::xowue2ios_documents_directory();
+      documents && *documents) {
+    const auto root = std::filesystem::path(documents);
     std::error_code error;
     std::filesystem::create_directories(root, error);
     if (!error) {
@@ -25,6 +29,7 @@ NEW = """std::filesystem::path GetAppRootFolder() {
 #endif
   auto folder = GetExecutableFolder();
 """
+
 OLD_LOG = """  if (log_file_cvar.empty()) {
     log_config.app_name = std::string(GetName());
     log_config.log_dir = (exe_dir / "logs").string();
@@ -33,10 +38,10 @@ OLD_LOG = """  if (log_file_cvar.empty()) {
 NEW_LOG = """  if (log_file_cvar.empty()) {
     log_config.app_name = std::string(GetName());
 #if REX_PLATFORM_IOS
-    // The executable bundle is read-only. Keep session logs in Files-visible Documents.
-    if (const char* home = ::getenv("HOME"); home && *home) {
-      log_config.log_dir = (std::filesystem::path(home) / "Documents" /
-                            "XOWUE2iOS" / "logs").string();
+    // The executable bundle is read-only; keep logs in Files-visible Documents.
+    if (const char* documents = ::xowue2ios_documents_directory();
+        documents && *documents) {
+      log_config.log_dir = (std::filesystem::path(documents) / "logs").string();
     } else {
       log_config.log_dir = (user_data_root_ / "logs").string();
     }
@@ -45,6 +50,92 @@ NEW_LOG = """  if (log_file_cvar.empty()) {
 #endif
   }
 """
+
+IOS_ARGUMENTS_START = "struct StoreBudgets {"
+IOS_ARGUMENTS_END = "#endif  // REX_PLATFORM_IOS"
+IOS_ARGUMENTS = r'''extern "C" const char* xowue2ios_documents_directory();
+
+std::vector<std::string> BuildIOSArguments() {
+  const char* home = std::getenv("HOME");
+  const char* app_documents = xowue2ios_documents_directory();
+  const std::filesystem::path documents =
+      app_documents && *app_documents
+          ? std::filesystem::path(app_documents)
+          : (std::filesystem::path(home && *home ? home : ".") / "Documents");
+  std::vector<std::string> args = {
+      "--log_flush_interval=1",
+      "--log_flush_level=warn",
+      "--log_level=info",
+      // MoltenVK on iOS does not expose geometry shaders or non-solid fill.
+      // ReXGlue's generic Vulkan backend has fallback paths for both.
+      "--vulkan_require_geometry_shader=false",
+      "--vulkan_require_fill_mode_non_solid=false",
+      "--vulkan_require_vertex_pipeline_stores_and_atomics=false",
+      "--vulkan_log_debug_messages=false",
+      // Keep the iOS MoltenVK present path used by the pinned runtime.
+      "--vulkan_mvk_present_with_command_buffer=true",
+      // This SDK fork's stock iOS profile enables Skate 3's native scene
+      // renderer and suppresses portions of the emulated Xenos draws. Wolverine
+      // has no Skate 3 scene renderer, so leave every draw on the guest path.
+      "--skate3_native_render_scene=false",
+      "--native_render_suppress_emulated_draws=false",
+      "--native_render_suppress_mode=0",
+      "--texture_cache_memory_limit_soft=256",
+      "--texture_cache_memory_limit_hard=320",
+      "--texture_cache_memory_limit_soft_lifetime=30",
+      "--texture_cache_memory_limit_render_to_texture=24",
+      "--resolution_scale=1",
+      "--draw_resolution_scale_x=1",
+      "--draw_resolution_scale_y=1",
+      "--vsync=true",
+      "--vulkan_allow_present_mode_immediate=false",
+      "--vulkan_allow_present_mode_mailbox=false",
+      "--audio_device_channels=2",
+      "--audio_device_sample_frames=512",
+  };
+
+  // The Wolverine app supplies game_data_root, user_data_root, cache_root,
+  // and log_file through its ReXApp path hook. Do not inject Skate 3's
+  // renderer, scene suppressor, pacing, or content-pack settings here.
+  return ApplyArgumentFileOverrides(std::move(args), documents / "user" / "ios_args.txt",
+                                    "ios_args");
+}
+'''
+
+OLD_IOS_STDERR = '''    const char* home_dir = std::getenv("HOME");
+    const std::filesystem::path stderr_path =
+        std::filesystem::path(home_dir ? home_dir : ".") / "Documents" / "stderr.log";
+'''
+NEW_IOS_STDERR = '''    const char* home_dir = std::getenv("HOME");
+    const char* app_documents = xowue2ios_documents_directory();
+    const std::filesystem::path documents =
+        app_documents && *app_documents
+            ? std::filesystem::path(app_documents)
+            : (std::filesystem::path(home_dir ? home_dir : ".") / "Documents");
+    const std::filesystem::path stderr_path = documents / "XOWUE2iOS-stderr.log";
+'''
+
+
+def replace_once(source: str, old: str, new: str, label: str) -> str:
+    if new in source:
+        return source
+    count = source.count(old)
+    if count != 1:
+        raise RuntimeError(f"{label} anchor differs; expected once, found {count}")
+    return source.replace(old, new, 1)
+
+
+def replace_ios_arguments(source: str) -> str:
+    if IOS_ARGUMENTS in source:
+        return source
+    start = source.find(IOS_ARGUMENTS_START)
+    if start < 0:
+        raise RuntimeError("iOS argument block start differs; refusing to patch unknown SDK")
+    end = source.find(IOS_ARGUMENTS_END, start)
+    if end < 0:
+        raise RuntimeError("iOS argument block end differs; refusing to patch unknown SDK")
+    source = source[:start] + IOS_ARGUMENTS + source[end:]
+    return source
 
 
 def main() -> int:
@@ -58,30 +149,49 @@ def main() -> int:
     if commit != SDK_COMMIT:
         parser.error(f"SDK revision must be {SDK_COMMIT}; got {commit}")
 
-    source = sdk / "src/core/filesystem_posix.cpp"
-    text = source.read_text(encoding="utf-8")
-    if NEW not in text:
-        if text.count(OLD) != 1:
-            parser.error("filesystem_posix.cpp anchor differs; refusing to patch an unknown revision")
-        source.write_text(text.replace(OLD, NEW, 1), encoding="utf-8", newline="")
+    filesystem_source = sdk / "src/core/filesystem_posix.cpp"
+    filesystem_text = filesystem_source.read_text(encoding="utf-8")
+    if IOS_DOCUMENTS_DECLARATION not in filesystem_text:
+        namespace_anchor = "namespace rex {\n"
+        if filesystem_text.count(namespace_anchor) != 1:
+            parser.error("filesystem_posix.cpp namespace anchor differs; refusing to patch unknown SDK")
+        filesystem_text = filesystem_text.replace(
+            namespace_anchor, IOS_DOCUMENTS_DECLARATION + "\n" + namespace_anchor, 1
+        )
+    filesystem_source.write_text(
+        replace_once(filesystem_text, OLD_APP_ROOT, NEW_APP_ROOT, "filesystem_posix.cpp"),
+        encoding="utf-8",
+        newline="",
+    )
 
     app_source = sdk / "src/ui/rex_app.cpp"
     app_text = app_source.read_text(encoding="utf-8")
-    if NEW_LOG not in app_text:
-        if app_text.count(OLD_LOG) != 1:
-            parser.error("rex_app.cpp log anchor differs; refusing to patch an unknown revision")
-        if "#include <cstdlib>" not in app_text:
-            include_anchor = "#include <rex/rex_app.h>\n"
-            if include_anchor not in app_text:
-                parser.error("rex_app.cpp include anchor differs; refusing to patch an unknown revision")
-            app_text = app_text.replace(
-                include_anchor,
-                "#include <rex/rex_app.h>\n\n#include <cstdlib>\n",
-                1,
-            )
-        app_source.write_text(app_text.replace(OLD_LOG, NEW_LOG, 1), encoding="utf-8", newline="")
+    if IOS_DOCUMENTS_DECLARATION not in app_text:
+        namespace_anchor = "namespace rex {\n"
+        if app_text.count(namespace_anchor) != 1:
+            parser.error("rex_app.cpp namespace anchor differs; refusing to patch unknown SDK")
+        app_text = app_text.replace(
+            namespace_anchor, IOS_DOCUMENTS_DECLARATION + "\n" + namespace_anchor, 1
+        )
+    if "#include <cstdlib>" not in app_text:
+        include_anchor = "#include <rex/rex_app.h>\n"
+        if include_anchor not in app_text:
+            parser.error("rex_app.cpp include anchor differs; refusing to patch unknown SDK")
+        app_text = app_text.replace(
+            include_anchor, "#include <rex/rex_app.h>\n\n#include <cstdlib>\n", 1
+        )
+    app_text = replace_once(app_text, OLD_LOG, NEW_LOG, "rex_app.cpp")
+    app_source.write_text(app_text, encoding="utf-8", newline="")
 
-    print("iOS app path and Files-visible log patches applied")
+    arguments_source = sdk / "src/ui/windowed_app_main_sdl.cpp"
+    arguments_text = arguments_source.read_text(encoding="utf-8")
+    arguments_text = replace_ios_arguments(arguments_text)
+    arguments_text = replace_once(
+        arguments_text, OLD_IOS_STDERR, NEW_IOS_STDERR, "iOS stderr path"
+    )
+    arguments_source.write_text(arguments_text, encoding="utf-8", newline="")
+
+    print("Wolverine iOS paths, logging, and generic Vulkan defaults applied")
     return 0
 
 
