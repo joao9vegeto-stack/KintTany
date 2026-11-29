@@ -8,6 +8,7 @@ MVK_TAG="v1.4.2"
 # MoltenVK's iOS packaging target writes the static XCFramework under Package/Release.
 MVK_LIB="$MVK_DIR/MoltenVK/Package/Release/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a"
 BUILD_DIR="$ROOT/out/ios-build"
+FREETYPE_SOURCE_DIR="$ROOT/out/rexglue-host/_deps/freetype-src"
 IPA_DIR="$ROOT/out/ipa"
 IOS_DEPLOYMENT_TARGET="${XOWUE2IOS_IOS_DEPLOYMENT_TARGET:-26.0}"
 BUILD_JOBS="${XOWUE2IOS_BUILD_JOBS:-2}"
@@ -29,6 +30,10 @@ if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
 fi
 python3 "$ROOT/tools/codegen_macos.py"
+if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then
+  echo "FreeType source ausente no cache macOS: $FREETYPE_SOURCE_DIR" >&2
+  exit 1
+fi
 python3 "$ROOT/tools/patch_sdk_ios_paths.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
@@ -52,6 +57,7 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_OSX_SYSROOT=iphoneos \
   -DREXSDK_DIR="$SDK_DIR" \
   -DREXGLUE_IOS_MOLTENVK_STATIC_LIB="$MVK_LIB" \
+  -DFETCHCONTENT_SOURCE_DIR_FREETYPE="$FREETYPE_SOURCE_DIR" \
   -DXOWUE_IOS_BUNDLE_ID=com.joaovegeto.xowue2ios
 cmake --build "$BUILD_DIR" --target xowue2ios --parallel "$BUILD_JOBS"
 
