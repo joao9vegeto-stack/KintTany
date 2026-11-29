@@ -85,6 +85,7 @@ def main() -> int:
     run([cmake, "--build", str(build_dir), "--target", "rexglue", "--parallel", "2"])
 
     candidates = [
+        sdk / "out/macos-arm64/rexglue",
         build_dir / "src/rexglue/rexglue",
         build_dir / "src/rexglue/rexglue.exe",
     ]
