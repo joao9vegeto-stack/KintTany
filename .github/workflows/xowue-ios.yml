@@ -538,6 +538,17 @@ jobs:
             exit 1
           fi
 
+      - name: Return exhausted UE3 stream reads instead of polling forever
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/patch_xowue_stream_eof.py
+          python3 tools/patch_xowue_stream_eof.py \
+            --ppc-dir "$GITHUB_WORKSPACE/generated/ppc" \
+            --report "$GITHUB_WORKSPACE/artifacts/xowue-stream-terminal-eof.json"
+          test -s "$GITHUB_WORKSPACE/artifacts/xowue-stream-terminal-eof.json"
+          grep -R -Fq 'if (xowue_stream_terminal_eof(ctx, base))' \
+            "$GITHUB_WORKSPACE/generated/ppc"/ppc_recomp.*.cpp
+
       - name: Verify B147/B148/B149 log-only instrumentation and all XOWUE tests
         run: |
           set -euo pipefail

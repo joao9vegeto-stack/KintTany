@@ -664,6 +664,10 @@ bool shouldPersistRuntimeTrace(const std::string &event, size_t sequence) {
         event.find("B149_") != std::string::npos ||
         event.find("B152_") != std::string::npos ||
         event.find("XENOS_GPU_GUEST_RESOLVE_REJECT") != std::string::npos) return true;
+    if (event.find("XOWUE_STREAM_TERMINAL_EOF_RETURN") != std::string::npos) {
+        static std::atomic<uint32_t> count{0u};
+        return count.fetch_add(1u, std::memory_order_relaxed) < 16u;
+    }
     if (event.find("XOWUE_INPUT_POLLED") != std::string::npos) {
         static std::atomic<uint32_t> count{0u};
         return count.fetch_add(1u, std::memory_order_relaxed) < 128u;
@@ -4752,6 +4756,61 @@ void xowue_trace_stream_eof_poll(PPCContext &ctx, uint8_t *base) {
         destination, requested, ctx.r1.u32, static_cast<uint32_t>(ctx.lr),
         returnChain);
     recordRuntimeTrace(event);
+}
+
+bool xowue_stream_terminal_eof(PPCContext &ctx, uint8_t *base) {
+    static std::atomic<uint32_t> s_terminalEofReturnLogs{0u};
+
+    const uint32_t object = ctx.r3.u32;
+    const uint32_t destination = ctx.r4.u32;
+    const uint32_t requested = ctx.r5.u32;
+    if (base == nullptr || object == 0u || requested == 0u) return false;
+
+    const uint64_t cursorField64 = static_cast<uint64_t>(object) + 136u;
+    const uint64_t tableField64 = static_cast<uint64_t>(object) + 172u;
+    if (cursorField64 > UINT32_MAX || tableField64 > UINT32_MAX ||
+        !validGuestRange(static_cast<uint32_t>(cursorField64), 4u) ||
+        !validGuestRange(static_cast<uint32_t>(tableField64), 4u)) return false;
+
+    const uint32_t cursor = loadGuestBe32(base, static_cast<uint32_t>(cursorField64));
+    const uint32_t table = loadGuestBe32(base, static_cast<uint32_t>(tableField64));
+    if (table == 0u || !validGuestRange(table, 8u)) return false;
+
+    const uint32_t entries = loadGuestBe32(base, table);
+    const uint32_t count = loadGuestBe32(base, table + 4u);
+    if (entries == 0u || count == 0u || count > 65536u) return false;
+
+    const uint64_t lastEntryAddress64 = static_cast<uint64_t>(entries) +
+        (static_cast<uint64_t>(count) - 1u) * 16u;
+    if (lastEntryAddress64 > UINT32_MAX ||
+        !validGuestRange(static_cast<uint32_t>(lastEntryAddress64), 16u)) return false;
+
+    const uint32_t lastEntryAddress = static_cast<uint32_t>(lastEntryAddress64);
+    const uint32_t lastWindowStart = loadGuestBe32(base, lastEntryAddress);
+    const uint32_t lastWindowLength = loadGuestBe32(base, lastEntryAddress + 4u);
+    const uint64_t lastWindowEnd64 =
+        static_cast<uint64_t>(lastWindowStart) + lastWindowLength;
+
+    // The object size at +0x80 is the compressed file size, while +0x88 is
+    // the decompressed cursor. Only the final chunk-table range is the EOF
+    // boundary for this guest stream.
+    if (lastWindowLength == 0u || lastWindowEnd64 > UINT32_MAX ||
+        static_cast<uint64_t>(cursor) != lastWindowEnd64) return false;
+
+    const uint32_t sample =
+        s_terminalEofReturnLogs.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    if (sample <= 16u) {
+        char event[320];
+        std::snprintf(event, sizeof(event),
+            "XOWUE_STREAM_TERMINAL_EOF_RETURN sample=%u thread=%u object=0x%08X "
+            "cursor=0x%08X last_window_end=0x%08X chunks=%u destination=0x%08X "
+            "requested=%u lr=0x%08X",
+            sample, static_cast<uint32_t>(g_currentGuestThreadId), object,
+            cursor, static_cast<uint32_t>(lastWindowEnd64), count, destination,
+            requested, static_cast<uint32_t>(ctx.lr));
+        recordRuntimeTrace(event);
+    }
+    return true;
 }
 
 void xowue_trace_chunk_idx_oob(PPCContext &ctx, uint8_t *base) {
