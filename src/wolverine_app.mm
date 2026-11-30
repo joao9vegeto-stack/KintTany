@@ -8,10 +8,12 @@
 #include <dispatch/dispatch.h>
 #include <imgui.h>
 #include <rex/cvar.h>
+#include <rex/graphics/flags.h>
 #include <rex/input/touch_input_driver.h>
 #include <rex/logging.h>
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/imgui_drawer.h>
+#include <rex/ui/overlay/simple_settings_overlay.h>
 
 #include <array>
 #include <algorithm>
@@ -37,6 +39,17 @@ REXCVAR_DECLARE(bool, touch_controls);
 REXCVAR_DECLARE(double, touch_opacity);
 REXCVAR_DECLARE(bool, vulkan_direct_resolve_fast32);
 REXCVAR_DECLARE(int32_t, vulkan_gpu_timestamp_trace_frames);
+REXCVAR_DECLARE(int32_t, resolution_scale);
+REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
+REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
+REXCVAR_DECLARE(bool, vulkan_reuse_unchanged_draw_bindings);
+REXCVAR_DECLARE(bool, vulkan_reuse_transient_texture_descriptors);
+REXCVAR_DECLARE(bool, vulkan_skip_inert_no_pixel_draws);
+
+REXCVAR_DEFINE_DOUBLE(xowue2ios_guest_fps_cap, 60.0, "XOWUE2iOS",
+                      "Maximum guest frame production rate; 0 disables the cap")
+    .range(0.0, 120.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 namespace {
 
@@ -553,30 +566,91 @@ std::string HumanSize(std::uintmax_t bytes) {
   return buffer;
 }
 
+struct WolverineViewport {
+  float x0 = 0.0f;
+  float y0 = 0.0f;
+  float x1 = 1.0f;
+  float y1 = 1.0f;
+};
+
+WolverineViewport GameViewport(ImVec2 size) {
+  constexpr float kGameAspect = 16.0f / 9.0f;
+  if (size.x <= 0.0f || size.y <= 0.0f) return {};
+  const float aspect = size.x / size.y;
+  if (aspect > kGameAspect) {
+    const float width_fraction = kGameAspect / aspect;
+    const float side = (1.0f - width_fraction) * 0.5f;
+    return {side, 0.0f, 1.0f - side, 1.0f};
+  }
+  const float height_fraction = aspect / kGameAspect;
+  const float top = (1.0f - height_fraction) * 0.5f;
+  return {0.0f, top, 1.0f, 1.0f - top};
+}
+
+void FitTouchLayoutToGameViewport(ImVec2 screen) {
+  if (screen.x <= 0.0f || screen.y <= 0.0f) return;
+  const WolverineViewport viewport = GameViewport(screen);
+  const float viewport_width = (viewport.x1 - viewport.x0) * screen.x;
+  const float viewport_height = (viewport.y1 - viewport.y0) * screen.y;
+  const float radius_scale =
+      std::min(viewport_width, viewport_height) / std::min(screen.x, screen.y);
+
+  size_t count = 0;
+  const auto* controls = rex::input::touch::TouchLayout(&count);
+  if (!controls || count == 0) return;
+  const std::vector<rex::input::touch::TouchControl> original(controls,
+                                                               controls + count);
+  // Keep shoulders and face buttons anchored to the device edges, like XeniOS.
+  // Shrink their art and hit areas to match the 16:9 game viewport on an
+  // extra-wide phone, while still allowing the controls to sit in its side bars.
+  for (const auto& control : original) {
+    rex::input::touch::SetTouchControlPlacement(
+        control.id, control.centre_x, control.centre_y,
+        control.radius * radius_scale);
+  }
+  rex::input::touch::SaveTouchLayout();
+}
+
 class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
  public:
-  explicit WolverineTouchHudDialog(rex::ui::ImGuiDrawer* drawer)
-      : ImGuiDialog(drawer) {}
+  WolverineTouchHudDialog(rex::ui::ImGuiDrawer* drawer,
+                          bool fit_default_layout,
+                          std::function<bool()> settings_visible)
+      : ImGuiDialog(drawer),
+        fit_default_layout_(fit_default_layout),
+        settings_visible_(std::move(settings_visible)) {}
 
   bool WantsContinuousRepaint() const override { return true; }
 
  protected:
   void OnDraw(ImGuiIO& io) override {
     if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f ||
+        (settings_visible_ && settings_visible_()) ||
         !REXCVAR_GET(touch_controls)) {
       return;
+    }
+    if (fit_default_layout_) {
+      FitTouchLayoutToGameViewport(io.DisplaySize);
+      fit_default_layout_ = false;
     }
     size_t count = 0;
     const auto* controls = rex::input::touch::TouchLayout(&count);
     if (!controls || count == 0) return;
-
-    const auto state = rex::input::touch::GetTouchVisualState();
     const float shorter = std::min(io.DisplaySize.x, io.DisplaySize.y);
     const float opacity = std::clamp(float(REXCVAR_GET(touch_opacity)), 0.0f, 1.5f);
     if (opacity <= 0.0f) return;
+    const auto state = rex::input::touch::GetTouchVisualState();
 
-    // Keep the SDK's full touch hit areas; reduce only the visible artwork.
-    const float visual_scale = io.DisplaySize.x > io.DisplaySize.y ? 0.60f : 0.68f;
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("##wolverine_touch_hud", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+    // Draw at the same size and position used by the touch hit tests.
     const float line = std::max(0.9f, shorter * 0.00145f);
     const ImU32 ivory = HudColor(0.89f, 0.91f, 0.90f,
                                   std::clamp(0.76f * opacity, 0.0f, 0.94f));
@@ -592,14 +666,15 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     for (size_t i = 0; i < count; ++i) {
       const auto& control = controls[i];
-      const float radius = control.radius * shorter * visual_scale;
+      const float radius = control.radius * shorter;
       const ImVec2 center(control.centre_x * io.DisplaySize.x,
                           control.centre_y * io.DisplaySize.y);
       const size_t id = size_t(control.id);
       const bool pressed = state.active && id < state.pressed.size() &&
                            state.pressed[id];
-      const ImU32 outline = pressed ? ivory : steel;
-      const ImU32 icon = pressed ? gold : ivory;
+      const bool selected = state.editing && state.held == control.id;
+      const ImU32 outline = (pressed || selected) ? ivory : steel;
+      const ImU32 icon = (pressed || selected) ? gold : ivory;
       const ImU32 fill = pressed ? pressed_fill : idle;
       const char* label = control.label ? control.label : "";
 
@@ -715,7 +790,80 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
                       ivory, label);
       }
     }
+
+    if (state.editing) {
+      const WolverineViewport viewport = GameViewport(io.DisplaySize);
+      const float viewport_width = (viewport.x1 - viewport.x0) * io.DisplaySize.x;
+      const float panel_w = std::min(viewport_width * 0.56f,
+                                     std::max(250.0f, shorter * 0.82f));
+      const float panel_h = std::clamp(shorter * 0.105f, 48.0f, 76.0f);
+      const float panel_x = (io.DisplaySize.x - panel_w) * 0.5f;
+      const float panel_y = shorter * 0.16f;
+      const float gap = std::max(6.0f, panel_h * 0.08f);
+      const float button_w = (panel_w - gap * 4.0f) / 3.0f;
+      const ImVec2 panel_min(panel_x, panel_y);
+      const ImVec2 panel_max(panel_x + panel_w, panel_y + panel_h);
+      draw->AddRectFilled(panel_min, panel_max,
+                          HudColor(0.035f, 0.043f, 0.048f, 0.94f), panel_h * 0.22f);
+      draw->AddRect(panel_min, panel_max, gold, panel_h * 0.22f, 0, line * 1.25f);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(),
+                std::clamp(panel_h * 0.20f, 10.0f, 14.0f),
+                ImVec2(panel_min.x + gap, panel_min.y + panel_h * 0.10f),
+                muted, "AJUSTAR HUD TÁTIL");
+
+      const float action_y = panel_min.y + panel_h * 0.43f;
+      const float action_h = panel_h * 0.45f;
+      const char* action_labels[3] = {"−", "CONCLUÍDO", "+"};
+      for (int action = 0; action < 3; ++action) {
+        const float x = panel_min.x + gap + float(action) * (button_w + gap);
+        const ImVec2 lo(x, action_y);
+        const ImVec2 hi(x + button_w, action_y + action_h);
+        ImGui::SetCursorScreenPos(lo);
+        ImGui::InvisibleButton(action == 0 ? "##hud_smaller"
+                                : action == 1 ? "##hud_done" : "##hud_bigger",
+                               ImVec2(button_w, action_h));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool active = ImGui::IsItemActive();
+        const bool clicked = ImGui::IsItemClicked();
+        draw->AddRectFilled(lo, hi,
+                            active ? HudColor(0.44f, 0.18f, 0.10f, 0.96f)
+                                   : hovered ? HudColor(0.20f, 0.11f, 0.08f, 0.96f)
+                                             : HudColor(0.075f, 0.085f, 0.090f, 0.96f),
+                            action_h * 0.24f);
+        draw->AddRect(lo, hi, action == 1 ? gold : steel,
+                      action_h * 0.24f, 0, line);
+        const float font = action == 1 ? std::clamp(action_h * 0.40f, 11.0f, 16.0f)
+                                       : std::clamp(action_h * 0.58f, 14.0f, 22.0f);
+        const ImVec2 text = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
+            font, FLT_MAX, button_w - 4.0f, action_labels[action]);
+        draw->AddText(imgui_drawer()->ui_font_semibold(), font,
+                      ImVec2(x + (button_w - text.x) * 0.5f,
+                             action_y + (action_h - text.y) * 0.5f),
+                      ivory, action_labels[action]);
+        if (clicked) {
+          if (action == 0) {
+            rex::input::touch::NudgeTouchControlSize(0.90f);
+          } else if (action == 1) {
+            rex::input::touch::SetTouchLayoutEditing(false);
+            rex::input::touch::SaveTouchLayout();
+            rex::input::touch::SetTouchLayoutReservedRect(0.0f, 0.0f, 0.0f, 0.0f);
+          } else {
+            rex::input::touch::NudgeTouchControlSize(1.10f);
+          }
+        }
+      }
+      rex::input::touch::SetTouchLayoutReservedRect(
+          panel_min.x / io.DisplaySize.x, panel_min.y / io.DisplaySize.y,
+          panel_max.x / io.DisplaySize.x, panel_max.y / io.DisplaySize.y);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
   }
+
+ private:
+  bool fit_default_layout_ = false;
+  std::function<bool()> settings_visible_;
 };
 
 class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
@@ -777,8 +925,10 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                                    0.039f + float(i) * 0.0011f,
                                    0.044f + float(i) * 0.0010f, 1.0f));
     }
-    draw->AddRectFilled(card_min, card_max, card, 18.0f * scale);
-    draw->AddRect(card_min, card_max, border, 18.0f * scale, 0, 1.0f * scale);
+    if (landscape) {
+      draw->AddRectFilled(card_min, card_max, card, 18.0f * scale);
+      draw->AddRect(card_min, card_max, border, 18.0f * scale, 0, 1.0f * scale);
+    }
 
     bool launch_clicked = false;
     ImVec2 button_min;
@@ -918,46 +1068,50 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
       button_min = ImVec2(card_max.x - 28.0f * scale - button_size.x,
                           card_max.y - button_size.y - 25.0f * scale);
     } else {
-      const float pad = std::clamp(card_width * 0.065f, 22.0f, 28.0f) * scale;
-      const float hero_y = card_min.y + 34.0f * scale;
+      // Portrait 9:16 launcher: one clear hero, live file status, compact
+      // metadata, then a single action. Positions are proportional to the card
+      // so the layout stays composed across iPhone safe-area sizes.
+      const float pad = std::clamp(card_width * 0.062f, 20.0f, 30.0f) * scale;
+      const float content_w = card_width - 2.0f * pad;
+      const float hero_y = card_min.y + card_height * 0.065f;
+      const float title_size =
+          std::clamp(content_w * 0.118f, 38.0f, 64.0f) * scale;
+      const float claw_size =
+          std::min(card_width * 0.48f, card_height * 0.22f) * scale;
 
-      // The launcher is intentionally composed for a tall phone screen.
-      // Restrained claw artwork, game-specific typography, and one clear
-      // readiness/action flow replace the stretched landscape dashboard.
+      // Red claw slashes give the screen a Wolverine identity without competing
+      // with the actual title and file-readiness information.
       DrawClawMark(draw,
-                   ImVec2(card_max.x - 78.0f * scale,
-                          hero_y + 36.0f * scale),
-                   88.0f * scale, HudColor(0.83f, 0.31f, 0.13f, 0.13f),
-                   4.4f * scale);
-      draw->AddRectFilled(ImVec2(card_min.x + pad, hero_y),
-                          ImVec2(card_min.x + pad + 24.0f * scale,
-                                 hero_y + 2.0f * scale),
-                          gold);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.5f * scale,
-                ImVec2(card_min.x + pad, hero_y + 16.0f * scale), muted,
-                "MARVEL  /  2009");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 38.0f * scale,
+                   ImVec2(card_max.x - pad - claw_size * 0.70f,
+                          hero_y + 15.0f * scale),
+                   claw_size, HudColor(0.82f, 0.18f, 0.10f, 0.11f),
+                   8.0f * scale);
+      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
+                ImVec2(card_min.x + pad, hero_y), muted,
+                "MARVEL  ·  2009");
+      DrawLabel(draw, imgui_drawer()->ui_font_bold(), title_size,
                 ImVec2(card_min.x + pad - 1.0f * scale,
-                       hero_y + 40.0f * scale), white, "WOLVERINE");
+                       hero_y + 27.0f * scale), white, "WOLVERINE");
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-                ImVec2(card_min.x + pad, hero_y + 89.0f * scale), gold,
-                "X-MEN ORIGINS");
+                ImVec2(card_min.x + pad,
+                       hero_y + 32.0f * scale + title_size),
+                gold, "X-MEN ORIGINS");
       DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
-                ImVec2(card_min.x + pad, hero_y + 116.0f * scale), muted,
-                "PORT NATIVO PARA iOS  ·  RECOMPILAÇÃO AOT ARM64");
+                ImVec2(card_min.x + pad,
+                       hero_y + 55.0f * scale + title_size),
+                muted, "PORT NATIVO PARA iOS  ·  RECOMPILAÇÃO AOT ARM64");
 
-      // Readiness is the first actionable detail; it mirrors the same
-      // automatic scan that gates the Start button.
-      const float status_y = hero_y + 159.0f * scale;
+      const float status_y = card_min.y + card_height * 0.315f;
+      const float status_h =
+          std::clamp(card_height * 0.083f, 62.0f, 86.0f) * scale;
       const ImVec2 status_min(card_min.x + pad, status_y);
-      const ImVec2 status_max(card_max.x - pad,
-                              status_y + 65.0f * scale);
-      draw->AddRectFilled(status_min, status_max, inset, 9.0f * scale);
-      draw->AddRect(status_min, status_max, border, 9.0f * scale, 0,
+      const ImVec2 status_max(card_max.x - pad, status_y + status_h);
+      draw->AddRectFilled(status_min, status_max, inset, 10.0f * scale);
+      draw->AddRect(status_min, status_max, border, 10.0f * scale, 0,
                     0.8f * scale);
-      draw->AddRectFilled(ImVec2(status_min.x, status_min.y + 12.0f * scale),
+      draw->AddRectFilled(ImVec2(status_min.x, status_min.y + 13.0f * scale),
                           ImVec2(status_min.x + 3.0f * scale,
-                                 status_max.y - 12.0f * scale),
+                                 status_max.y - 13.0f * scale),
                           status, 1.5f * scale);
       const char* headline = !entrypoint_present_ ? "ARQUIVOS NÃO ENCONTRADOS"
                               : !entrypoint_valid_ ? "DEFAULT.XEX INVÁLIDO"
@@ -965,90 +1119,97 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                                                 : "JOGO PRONTO PARA INICIAR";
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.5f * scale,
                 ImVec2(status_min.x + 17.0f * scale,
-                       status_min.y + 12.0f * scale), status, headline);
+                       status_min.y + status_h * 0.19f),
+                status, headline);
       const std::string executable_detail = entrypoint_valid_
           ? "default.xex  ·  XEX2 validado"
           : "Aguardando o executável na pasta do jogo";
       DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
                 ImVec2(status_min.x + 17.0f * scale,
-                       status_min.y + 37.0f * scale), muted,
-                executable_detail.c_str());
+                       status_min.y + status_h * 0.57f),
+                muted, executable_detail.c_str());
 
-      const float path_y = status_max.y + 16.0f * scale;
+      const float path_y = card_min.y + card_height * 0.425f;
+      const float path_h =
+          std::clamp(card_height * 0.091f, 68.0f, 94.0f) * scale;
       const ImVec2 path_min(card_min.x + pad, path_y);
-      const ImVec2 path_max(card_max.x - pad,
-                            path_y + 77.0f * scale);
-      draw->AddRectFilled(path_min, path_max, panel, 9.0f * scale);
-      draw->AddRect(path_min, path_max, border, 9.0f * scale, 0,
+      const ImVec2 path_max(card_max.x - pad, path_y + path_h);
+      draw->AddRectFilled(path_min, path_max, panel, 10.0f * scale);
+      draw->AddRect(path_min, path_max, border, 10.0f * scale, 0,
                     0.8f * scale);
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.5f * scale,
                 ImVec2(path_min.x + 14.0f * scale,
-                       path_min.y + 11.0f * scale), muted, "PASTA DO JOGO");
+                       path_min.y + 10.0f * scale),
+                muted, "PASTA DO JOGO");
       const std::string root_label = RelativeGamePath();
       draw->PushClipRect(ImVec2(path_min.x + 12.0f * scale,
-                                path_min.y + 33.0f * scale),
+                                path_min.y + path_h * 0.47f),
                          ImVec2(path_max.x - 10.0f * scale,
                                 path_max.y - 5.0f * scale), true);
       DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
                 ImVec2(path_min.x + 14.0f * scale,
-                       path_min.y + 39.0f * scale), white,
-                root_label.c_str());
+                       path_min.y + path_h * 0.54f),
+                white, root_label.c_str());
       draw->PopClipRect();
 
-      const float metric_y = path_max.y + 14.0f * scale;
+      const float metric_y = card_min.y + card_height * 0.535f;
       const float metric_gap = 8.0f * scale;
-      const float metric_width =
-          (card_width - 2.0f * pad - 2.0f * metric_gap) / 3.0f;
-      const float metric_height = 78.0f * scale;
+      const float metric_width = (content_w - 2.0f * metric_gap) / 3.0f;
+      const float metric_h =
+          std::clamp(card_height * 0.09f, 74.0f, 90.0f) * scale;
       const std::string file_count = std::to_string(location_.payload.files);
       const std::string total_size = HumanSize(location_.payload.bytes);
-      const std::string update_state = HasXexp() ? "ATUALIZADO" : "BASE";
+      const std::string update_state = HasXexp() ? "UPDATE" : "BASE";
       const auto draw_metric = [&](int index, const char* title,
                                    const std::string& value) {
-        const float x = card_min.x + pad +
-                        float(index) * (metric_width + metric_gap);
+        const float x = card_min.x + pad + float(index) * (metric_width + metric_gap);
         const ImVec2 lo(x, metric_y);
-        const ImVec2 hi(x + metric_width, metric_y + metric_height);
-        draw->AddRectFilled(lo, hi, inset, 8.0f * scale);
-        draw->AddRect(lo, hi, border, 8.0f * scale, 0, 0.8f * scale);
+        const ImVec2 hi(x + metric_width, metric_y + metric_h);
+        draw->AddRectFilled(lo, hi, inset, 9.0f * scale);
+        draw->AddRect(lo, hi, border, 9.0f * scale, 0, 0.8f * scale);
         DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 8.5f * scale,
-                  ImVec2(x + 10.0f * scale, metric_y + 12.0f * scale),
+                  ImVec2(x + 10.0f * scale, metric_y + 13.0f * scale),
                   muted, title);
-        DrawLabel(draw, imgui_drawer()->ui_font_bold(), 17.0f * scale,
-                  ImVec2(x + 10.0f * scale, metric_y + 38.0f * scale),
+        DrawLabel(draw, imgui_drawer()->ui_font_bold(), 16.0f * scale,
+                  ImVec2(x + 10.0f * scale, metric_y + metric_h * 0.52f),
                   white, value.c_str());
       };
       draw_metric(0, "ARQUIVOS", file_count);
       draw_metric(1, "TAMANHO", total_size);
       draw_metric(2, "UPDATE", update_state);
 
-      const float port_y = metric_y + metric_height + 14.0f * scale;
+      const float port_y = card_min.y + card_height * 0.645f;
+      const float port_h =
+          std::clamp(card_height * 0.125f, 92.0f, 124.0f) * scale;
       const ImVec2 port_min(card_min.x + pad, port_y);
-      const ImVec2 port_max(card_max.x - pad,
-                            port_y + 78.0f * scale);
-      draw->AddRectFilled(port_min, port_max, inset, 9.0f * scale);
-      draw->AddRect(port_min, port_max, border, 9.0f * scale, 0,
+      const ImVec2 port_max(card_max.x - pad, port_y + port_h);
+      draw->AddRectFilled(port_min, port_max, inset, 11.0f * scale);
+      draw->AddRect(port_min, port_max, border, 11.0f * scale, 0,
                     0.8f * scale);
-      draw->AddCircleFilled(ImVec2(port_min.x + 17.0f * scale,
-                                   port_min.y + 23.0f * scale),
-                            3.0f * scale, gold, 16);
+      draw->AddRectFilled(ImVec2(port_min.x, port_min.y + 13.0f * scale),
+                          ImVec2(port_min.x + 3.0f * scale,
+                                 port_max.y - 13.0f * scale),
+                          gold, 1.5f * scale);
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
-                ImVec2(port_min.x + 29.0f * scale,
-                       port_min.y + 15.0f * scale), gold,
-                "CÓDIGO NATIVO ARM64");
+                ImVec2(port_min.x + 17.0f * scale,
+                       port_min.y + 15.0f * scale),
+                gold, "RECOMPILAÇÃO NATIVA");
+      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 16.5f * scale,
+                ImVec2(port_min.x + 17.0f * scale,
+                       port_min.y + 40.0f * scale),
+                white, "XEX2  →  CÓDIGO ARM64");
       DrawLabel(draw, imgui_drawer()->ui_font(), 10.5f * scale,
-                ImVec2(port_min.x + 14.0f * scale,
-                       port_min.y + 43.0f * scale), muted,
-                "XEX2 recompilado para iPhone  ·  iOS 26");
+                ImVec2(port_min.x + 17.0f * scale,
+                       port_min.y + 68.0f * scale),
+                muted, "iOS 26  ·  execução nativa no iPhone");
 
-      button_size = ImVec2(card_width - 2.0f * pad, 58.0f * scale);
+      button_size = ImVec2(content_w, 58.0f * scale);
       button_min = ImVec2(card_min.x + pad,
-                          card_max.y - button_size.y - 22.0f * scale);
+                          card_max.y - button_size.y - 21.0f * scale);
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.0f * scale,
                 ImVec2(card_min.x + pad, button_min.y - 20.0f * scale),
-                muted, "X-MEN ORIGINS  ·  iOS 26");
+                muted, "WOLVERINE  ·  iOS 26");
     }
-
     ImGui::SetCursorScreenPos(button_min);
     ImGui::InvisibleButton("##wolverine_launch_button", button_size);
     launch_clicked = ImGui::IsItemClicked() && data_ready;
@@ -1233,15 +1394,31 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   paths.user_data_root = user_root;
   paths.cache_root = cache_root;
 
-  // The touch overlay is part of the iOS play surface. Keep it available even
-  // when a previous preferences file disabled touchscreen controls.
-  REXCVAR_SET(touch_controls, true);
+  const auto touch_layout_path = user_root / "wolverine_touch_layout_v2.txt";
+  error.clear();
+  touch_layout_needs_viewport_fit_ =
+      !std::filesystem::is_regular_file(touch_layout_path, error) || error;
+  rex::input::touch::SetTouchLayoutPath(touch_layout_path.string().c_str());
 
-  // The device log showed the first eligible color resolve falling back only
-  // because this prototype fast path was disabled. Enable it for matching
-  // single-sample 32-bit resolves and trace the first eight GPU frames.
-  REXCVAR_SET(vulkan_direct_resolve_fast32, true);
-  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 8);
+  // Choose native 720p on a fresh install. Once the app config exists, the
+  // resolution selected in Settings is loaded before this hook and is kept.
+  error.clear();
+  if (!std::filesystem::exists(paths.config_path, error) || error) {
+    REXCVAR_SET(resolution_scale, 1);
+    REXCVAR_SET(draw_resolution_scale_x, 1);
+    REXCVAR_SET(draw_resolution_scale_y, 1);
+  }
+
+  // This prototype direct-resolve path visibly corrupts Wolverine's first
+  // frames on this device; use the canonical EDRAM resolve instead. Diagnostic
+  // timestamp tracing is disabled outside an audit run.
+  REXCVAR_SET(vulkan_direct_resolve_fast32, false);
+  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 0);
+
+  // The gameplay trace is dominated by per-draw CPU binding work. These two
+  // guarded caches validate unchanged state before reusing it.
+  REXCVAR_SET(vulkan_reuse_unchanged_draw_bindings, true);
+  REXCVAR_SET(vulkan_reuse_transient_texture_descriptors, true);
 
   // The iOS SDK fork supplied a Skate 3 log path in its default argument list.
   // Override it before ReXGlue initializes logging so every session writes a
@@ -1261,14 +1438,49 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                                 rotated);
                           });
   auto start_game = [this, resume = std::move(resume)](rex::PathConfig paths) mutable {
-    REXCVAR_SET(touch_controls, true);
     RequestSceneOrientation(
         UIInterfaceOrientationMaskLandscape,
         [this, resume = std::move(resume), paths = std::move(paths)](
             bool rotated) mutable {
           REXLOG_INFO(
               "Wolverine game landscape orientation confirmed={}", rotated);
-          new WolverineTouchHudDialog(imgui_drawer());
+          auto* hud = new WolverineTouchHudDialog(
+              imgui_drawer(), touch_layout_needs_viewport_fit_,
+              [this] { return settings_visible_; });
+          (void)hud;
+          settings_dialog_ = new rex::ui::SimpleSettingsDialog(
+              imgui_drawer(), paths.config_path,
+              [] { return rex::ui::SimpleProfileState{}; },
+              [](int, std::string, bool) {},
+              [this] { settings_visible_ = false; },
+              [this] {
+                REXLOG_INFO("Wolverine: encerrando a sessão do jogo");
+                app_context().QuitFromUIThread();
+              },
+              [this] {
+                REXLOG_INFO("Wolverine: encerrando o app para aplicar ajustes");
+                app_context().QuitFromUIThread();
+              });
+          settings_dialog_->SetTouchLayoutCallbacks(
+              [](bool editing) {
+                rex::input::touch::SetTouchLayoutEditing(editing);
+              },
+              [] {
+                rex::input::touch::ResetTouchLayout();
+                FitTouchLayoutToGameViewport(ImGui::GetIO().DisplaySize);
+              });
+          rex::input::touch::SetMenuButtonCallback([this] {
+            app_context().CallInUIThreadDeferred([this] {
+              if (rex::input::touch::TouchLayoutEditing()) {
+                rex::input::touch::SetTouchLayoutEditing(false);
+                rex::input::touch::SaveTouchLayout();
+              }
+              if (settings_dialog_) {
+                settings_dialog_->Toggle();
+                settings_visible_ = settings_dialog_->visible();
+              }
+            });
+          });
           if (resume) {
             resume(std::move(paths));
           }
@@ -1276,4 +1488,12 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   };
   new WolverineLauncherDialog(imgui_drawer(), defaults, std::move(start_game));
   return std::nullopt;
+}
+
+void WolverineApp::OnShutdown() {
+  rex::input::touch::SetMenuButtonCallback({});
+  rex::input::touch::SetTouchLayoutEditing(false);
+  rex::input::touch::SetTouchLayoutReservedRect(0.0f, 0.0f, 0.0f, 0.0f);
+  settings_dialog_ = nullptr;
+  settings_visible_ = false;
 }

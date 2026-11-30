@@ -48,6 +48,7 @@ if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then
 fi
 python3 "$ROOT/tools/patch_sdk_ios_paths.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_sdk_execution_fixes.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_sdk.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"
