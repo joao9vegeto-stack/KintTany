@@ -187,13 +187,69 @@ def patch_ios_guest_protection(sdk: Path) -> None:
         source_path.write_text(source, encoding="utf-8", newline="")
 
 
+def patch_spirv_tfetch_exponent(sdk: Path) -> None:
+    # ReXGlue SDK #456: texture exp_adjust is in fetch constant word 3,
+    # bits 13-18, NOT word 4 (LOD bias/gradient). The pinned Vulkan SPIR-V
+    # translator incorrectly used word 4, producing dark/green/wrongly lit
+    # UE3 textures on MoltenVK. Implement the reviewed Xenia Canary fix.
+    p = sdk / "src/graphics/pipeline/shader/spirv_translator_fetch.cpp"
+    original = p.read_text(encoding="utf-8")
+    load_word3 = """        // XOWUE2iOS: load the actual texture exponent adjustment from word 3.
+        id_vector_temp_.clear();
+        id_vector_temp_.push_back(const_int_0_);
+        id_vector_temp_.push_back(
+            builder_->makeIntConstant(int((fetch_constant_word_0_index + 3) >> 2)));
+        id_vector_temp_.push_back(
+            builder_->makeIntConstant(int((fetch_constant_word_0_index + 3) & 3)));
+        spv::Id fetch_constant_word_3_signed = builder_->createUnaryOp(
+            spv::OpBitcast, type_int_,
+            builder_->createLoad(
+                builder_->createAccessChain(spv::StorageClassUniform,
+                                            uniform_fetch_constants_,
+                                            id_vector_temp_),
+                spv::NoPrecision));
+
+"""
+    source = replace_once(
+        original,
+        """        spv::Id fetch_constant_word_4_signed =
+            builder_->createUnaryOp(spv::OpBitcast, type_int_, fetch_constant_word_4);
+
+""",
+        """        spv::Id fetch_constant_word_4_signed =
+            builder_->createUnaryOp(spv::OpBitcast, type_int_, fetch_constant_word_4);
+
+""" + load_word3,
+        "Vulkan tfetch exponent word-3 load",
+    )
+    source = replace_once(
+        source,
+        """        // Apply the exponent bias from the bits 13:18 of the fetch constant
+        // word 4.
+        spv::Id result_exponent_bias = builder_->createBinBuiltinCall(
+            type_float_, ext_inst_glsl_std_450_, GLSLstd450Ldexp, const_float_1_,
+            builder_->createTriOp(spv::OpBitFieldSExtract, type_int_, fetch_constant_word_4_signed,
+                                  builder_->makeUintConstant(13), builder_->makeUintConstant(6)));""",
+        """        // Apply the exponent bias from bits 13:18 of word 3, as defined
+        // by xe_gpu_texture_fetch_t. Word 4 carries LOD bias, not exp_adjust.
+        spv::Id result_exponent_bias = builder_->createBinBuiltinCall(
+            type_float_, ext_inst_glsl_std_450_, GLSLstd450Ldexp, const_float_1_,
+            builder_->createTriOp(spv::OpBitFieldSExtract, type_int_, fetch_constant_word_3_signed,
+                                  builder_->makeUintConstant(13), builder_->makeUintConstant(6)));""",
+        "Vulkan tfetch exponent word-3 source",
+    )
+    if source != original:
+        p.write_text(source, encoding="utf-8", newline="")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
     patch_sdk(args.sdk.resolve())
     patch_ios_guest_protection(args.sdk.resolve())
-    print("Ported Vulkan transfer fix + iOS 4KB guest-page protections")
+    patch_spirv_tfetch_exponent(args.sdk.resolve())
+    print("Ported Vulkan transfer fix + iOS 4KB protections + correct SPIR-V tfetch exponent")
     return 0
 
 
