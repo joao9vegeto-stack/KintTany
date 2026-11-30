@@ -469,6 +469,17 @@ bool UseGuestFrameCap() {
                 "Sample(true);",
             ),
             (
+                "  out_state->gamepad.buttons = buttons;",
+                """  out_state->gamepad.buttons = buttons;
+  // Report the first standalone touch button that actually reaches guest
+  // XInput, not just the visual on-screen HUD. This is independent of USB.
+  static std::atomic<bool> s_touch_input_logged{false};
+  if (buttons && !s_touch_input_logged.exchange(true)) {
+    REXLOG_INFO("touch: first guest XInput buttons={:04X}", buttons);
+  }""",
+                "touch: first guest XInput buttons",
+            ),
+            (
                 "    for (Finger& f : g_fingers) {\n"
                 "      f = {};\n"
                 "    }\n"

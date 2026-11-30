@@ -2228,10 +2228,13 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
 
   REXCVAR_SET(touch_controls, true);
 
-  // Restore the renderer path from the last run that advanced through 7,119
-  // swaps. Keep the first eight frame summaries for a direct regression check.
-  // The separately confirmed vector-pack alias bug is patched in codegen.
-  REXCVAR_SET(vulkan_direct_resolve_fast32, true);
+  // Build 34 showed full-screen rainbow texture corruption on Apple A19 Pro.
+  // The pinned SDK defaults this experimental direct 32bpp resolve to OFF.
+  // Preserve host/FBO rendering, but restore the conservative EDRAM dump +
+  // copy-resolve pathway until direct host resolves are verified bit-exact.
+  // This changes GPU texture synchronization, NOT native ARM64 AOT execution.
+  REXCVAR_SET(direct_host_resolve, false);
+  REXCVAR_SET(vulkan_direct_resolve_fast32, false);
   REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 8);
   REXCVAR_SET(vulkan_reuse_unchanged_draw_bindings, false);
   REXCVAR_SET(vulkan_reuse_transient_texture_descriptors, false);
@@ -2286,7 +2289,8 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                 });
               });
               REXLOG_INFO(
-                  "Wolverine renderer profile: direct_resolve_fast32={} gpu_trace_frames={} draw_binding_cache={} transient_descriptor_cache={} fps_cap={} resolution_scale={} draw_scale_x={} draw_scale_y={}",
+                  "Wolverine renderer profile: direct_host_resolve={} direct_resolve_fast32={} gpu_trace_frames={} draw_binding_cache={} transient_descriptor_cache={} fps_cap={} resolution_scale={} draw_scale_x={} draw_scale_y={}",
+                  REXCVAR_GET(direct_host_resolve),
                   REXCVAR_GET(vulkan_direct_resolve_fast32),
                   REXCVAR_GET(vulkan_gpu_timestamp_trace_frames),
                   REXCVAR_GET(vulkan_reuse_unchanged_draw_bindings),
