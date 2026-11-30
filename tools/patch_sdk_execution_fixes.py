@@ -137,12 +137,63 @@ def patch_sdk(sdk: Path) -> None:
     header_path.write_text(header, encoding="utf-8", newline="")
 
 
+def patch_ios_guest_protection(sdk: Path) -> None:
+    # Xbox 360 has 4 KB physical pages, but recent iPhones have 16 KB
+    # host pages. An individual guest page protection cannot be represented
+    # by mprotect. The old SDK treated that as a fatal protection failure and
+    # left guest metadata stale, causing thousands of repeated write faults.
+    # Preserve the guest-page permissions in the heap table and let the
+    # existing host-page write-fault recovery handle any actual host fault.
+    source_path = sdk / "src/system/xmemory.cpp"
+    original = source_path.read_text(encoding="utf-8")
+    source = replace_once(
+        original,
+        """  } else {
+    REXSYS_WARN("BaseHeap::Protect: ignoring request as not 4k page aligned");
+    return false;
+  }
+
+  // Perform table change.""",
+        """  } else {
+#if REX_PLATFORM_IOS
+    if (page_size_ == 4096 && rex::memory::page_size() > page_size_) {
+      // iOS host pages cannot express separate guest 4 KB protections.
+      // No host mprotect for this subpage request: record guest metadata
+      // below, without widening protections over adjacent guest pages.
+      if (old_protect) {
+        *old_protect = page_table_[start_page_number].current_protect;
+      }
+      static thread_local bool informed = false;
+      if (!informed) {
+        informed = true;
+        REXSYS_INFO("BaseHeap::Protect: using guest-only subpage permissions "
+                    "on iOS (host page={} guest page={})",
+                    rex::memory::page_size(), page_size_);
+      }
+    } else {
+      REXSYS_WARN("BaseHeap::Protect: host page alignment mismatch");
+      return false;
+    }
+#else
+    REXSYS_WARN("BaseHeap::Protect: ignoring request as not 4k page aligned");
+    return false;
+#endif
+  }
+
+  // Perform table change.""",
+        "iOS 4 KB guest-page protection",
+    )
+    if source != original:
+        source_path.write_text(source, encoding="utf-8", newline="")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
     patch_sdk(args.sdk.resolve())
-    print("Ported ReXGlue 902c0a4 Vulkan transfer-pass fix to pinned iOS SDK")
+    patch_ios_guest_protection(args.sdk.resolve())
+    print("Ported Vulkan transfer fix + iOS 4KB guest-page protections")
     return 0
 
 

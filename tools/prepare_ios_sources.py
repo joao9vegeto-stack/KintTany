@@ -38,6 +38,14 @@ def main() -> int:
     )
     if result.returncode:
         return result.returncode
+    tiling = subprocess.run(
+        [sys.executable, str(ROOT / "tools/patch_wolverine_tiling.py"),
+         *[str(path) for path in sources]],
+        cwd=ROOT,
+        check=False,
+    )
+    if tiling.returncode:
+        return tiling.returncode
     print(f"fontes AOT preparadas: {len(sources)} arquivos; geração local preservada")
     return 0
 

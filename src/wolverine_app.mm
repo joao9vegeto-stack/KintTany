@@ -1969,7 +1969,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // This changes GPU texture synchronization, NOT native ARM64 AOT execution.
   REXCVAR_SET(direct_host_resolve, false);
   REXCVAR_SET(vulkan_direct_resolve_fast32, false);
-  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 4);
+  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 0);
   REXCVAR_SET(vulkan_reuse_unchanged_draw_bindings, false);
   REXCVAR_SET(vulkan_reuse_transient_texture_descriptors, false);
 
