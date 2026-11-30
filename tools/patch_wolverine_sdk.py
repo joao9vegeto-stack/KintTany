@@ -341,6 +341,167 @@ bool UseGuestFrameCap() {
             ),
         ],
     )
+
+    edit(
+        sdk,
+        "src/input/touch/touch_input_driver.cpp",
+        [
+            (
+                "  float down_x = 0.0f, down_y = 0.0f;\n};",
+                "  float down_x = 0.0f, down_y = 0.0f;\n"
+                "  // Touch coordinates are normalized to their SDL window.\n"
+                "  float aspect = 0.0f;\n};",
+                "float aspect = 0.0f;",
+            ),
+            (
+                "Finger g_fingers[kMaxFingers];\n",
+                "Finger g_fingers[kMaxFingers];\n"
+                "// A quick finger tap can begin and end between guest input polls.\n"
+                "// Keep each discrete button pressed until the next guest sample.\n"
+                "std::array<bool, size_t(TouchControlId::kCount)> g_tap_latches{};\n",
+                "g_tap_latches{};",
+            ),
+            (
+                """float WindowAspect() {
+  // The layout only needs a ratio, and every iOS window here is the display.
+  int w = 0, h = 0;
+  if (const SDL_DisplayID display = SDL_GetPrimaryDisplay()) {
+    if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display)) {
+      w = mode->w;
+      h = mode->h;
+    }
+  }
+  return (w > 0 && h > 0) ? float(w) / float(h) : 16.0f / 9.0f;
+}""",
+                """float WindowAspect(uint32_t window_id = 0) {
+  // The physical display can remain portrait after UIKit rotates the game
+  // window. SDL finger coordinates are normalized to the event's window, so
+  // use that window's current size for hit tests and stick deflection.
+  SDL_Window* window = window_id != 0 ? SDL_GetWindowFromID(window_id) : nullptr;
+  if (window == nullptr) {
+    window = SDL_GetKeyboardFocus();
+  }
+  int w = 0, h = 0;
+  if (window != nullptr && SDL_GetWindowSize(window, &w, &h) && w > 0 && h > 0) {
+    return float(w) / float(h);
+  }
+
+  // Fallback for setup and teardown, when SDL has not published a focused
+  // window yet. This is not used for normal gameplay touch events.
+  if (const SDL_DisplayID display = SDL_GetPrimaryDisplay()) {
+    if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display)) {
+      w = mode->w;
+      h = mode->h;
+    }
+  }
+  return (w > 0 && h > 0) ? float(w) / float(h) : 16.0f / 9.0f;
+}""",
+                "float WindowAspect(uint32_t window_id",
+            ),
+            (
+                "bool HandleFingerEvent(const SDL_Event& e) {\n"
+                "  const float aspect = WindowAspect();",
+                "bool HandleFingerEvent(const SDL_Event& e) {\n"
+                "  const float aspect = WindowAspect(e.tfinger.windowID);",
+                "WindowAspect(e.tfinger.windowID)",
+            ),
+            (
+                "          f.x = e.tfinger.x;\n"
+                "          f.y = e.tfinger.y;\n"
+                "          f.control = ControlAt(f.x, f.y, aspect);",
+                "          f.x = e.tfinger.x;\n"
+                "          f.y = e.tfinger.y;\n"
+                "          f.aspect = aspect;\n"
+                "          f.control = ControlAt(f.x, f.y, aspect);",
+                "          f.aspect = aspect;",
+            ),
+            (
+                """            fire_menu = e.type == SDL_EVENT_FINGER_UP && f.control >= 0 &&
+                        IsMenuControl(f.control) &&
+                        ControlAt(f.x, f.y, aspect) == f.control;
+            f = {};""",
+                """            fire_menu = e.type == SDL_EVENT_FINGER_UP && f.control >= 0 &&
+                        IsMenuControl(f.control) &&
+                        ControlAt(f.x, f.y, f.aspect) == f.control;
+            if (e.type == SDL_EVENT_FINGER_UP && f.control >= 0 &&
+                !IsMenuControl(f.control)) {
+              size_t count = 0;
+              const TouchControl* layout = TouchLayout(&count);
+              if (size_t(f.control) < count && !layout[f.control].is_stick) {
+                g_tap_latches[size_t(layout[f.control].id)] = true;
+              }
+            }
+            f = {};""",
+                "g_tap_latches[size_t(layout[f.control].id)] = true;",
+            ),
+            (
+                "TouchVisualState Sample() {",
+                "TouchVisualState Sample(bool consume_tap_latches = false) {",
+                "Sample(bool consume_tap_latches = false)",
+            ),
+            (
+                "  const float aspect = WindowAspect();\n"
+                "  size_t layout_count = 0;\n"
+                "  const TouchControl* layout = TouchLayout(&layout_count);\n"
+                "  std::lock_guard<std::mutex> lock(g_mutex);\n"
+                "  for (const Finger& f : g_fingers) {",
+                "  size_t layout_count = 0;\n"
+                "  const TouchControl* layout = TouchLayout(&layout_count);\n"
+                "  std::lock_guard<std::mutex> lock(g_mutex);\n"
+                "  for (size_t i = 0; i < g_tap_latches.size(); ++i) {\n"
+                "    if (g_tap_latches[i]) {\n"
+                "      out.pressed[i] = true;\n"
+                "      if (consume_tap_latches) g_tap_latches[i] = false;\n"
+                "    }\n"
+                "  }\n"
+                "  for (const Finger& f : g_fingers) {",
+                "if (consume_tap_latches) g_tap_latches[i] = false;",
+            ),
+            (
+                "    float dx = (f.x - c.centre_x) * aspect / travel;",
+                "    const float aspect = f.aspect > 0.0f ? f.aspect : WindowAspect();\n"
+                "    float dx = (f.x - c.centre_x) * aspect / travel;",
+                "f.aspect > 0.0f ? f.aspect : WindowAspect()",
+            ),
+            (
+                "  const TouchVisualState s = Sample();",
+                "  const TouchVisualState s = Sample(true);",
+                "Sample(true);",
+            ),
+            (
+                "    for (Finger& f : g_fingers) {\n"
+                "      f = {};\n"
+                "    }\n"
+                "  }\n"
+                "  g_held_control.store(uint32_t(TouchControlId::kCount));",
+                "    for (Finger& f : g_fingers) {\n"
+                "      f = {};\n"
+                "    }\n"
+                "    g_tap_latches.fill(false);\n"
+                "  }\n"
+                "  g_held_control.store(uint32_t(TouchControlId::kCount));",
+                "g_tap_latches.fill(false);",
+            ),
+            (
+                "    std::lock_guard<std::mutex> lock(g_mutex);\n"
+                "    for (Finger& f : g_fingers) {\n"
+                "      f = {};\n"
+                "    }\n"
+                "  }\n"
+                "}\n\n"
+                "TouchInputDriver::TouchInputDriver",
+                "    std::lock_guard<std::mutex> lock(g_mutex);\n"
+                "    for (Finger& f : g_fingers) {\n"
+                "      f = {};\n"
+                "    }\n"
+                "    g_tap_latches.fill(false);\n"
+                "  }\n"
+                "}\n\n"
+                "TouchInputDriver::TouchInputDriver",
+                "g_tap_latches.fill(false);",
+            ),
+        ],
+    )
     return 0
 
 
