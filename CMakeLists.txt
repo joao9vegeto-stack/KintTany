@@ -59,6 +59,12 @@ rexglue_configure_target(xowue2ios)
 target_link_options(xowue2ios PRIVATE "LINKER:-force_load,$<TARGET_FILE:rexruntime>")
 target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation")
 
+if(DEFINED ENV{GITHUB_RUN_NUMBER} AND "$ENV{GITHUB_RUN_NUMBER}" MATCHES "^[0-9]+$")
+    set(XOWUE2IOS_BUILD_NUMBER "$ENV{GITHUB_RUN_NUMBER}")
+else()
+    set(XOWUE2IOS_BUILD_NUMBER "1")
+endif()
+
 set(XOWUE_IOS_BUNDLE_ID "com.joaovegeto.xowue2ios" CACHE STRING "iOS bundle identifier")
 set_target_properties(xowue2ios PROPERTIES
     MACOSX_BUNDLE TRUE
@@ -67,7 +73,7 @@ set_target_properties(xowue2ios PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "${XOWUE_IOS_BUNDLE_ID}"
     MACOSX_BUNDLE_EXECUTABLE_NAME "xowue2ios"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1.0"
-    MACOSX_BUNDLE_BUNDLE_VERSION "1"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${XOWUE2IOS_BUILD_NUMBER}"
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${XOWUE_IOS_BUNDLE_ID}"
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
 )
