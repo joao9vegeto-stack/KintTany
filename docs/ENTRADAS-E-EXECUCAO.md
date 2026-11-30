@@ -33,7 +33,7 @@ Na raiz do projeto, com `game/default.xex` já presente, uma única chamada prep
 
     ./scripts/build-ios.sh
 
-O codegen e a compilação não baixam jogo, Title Update nem conteúdo de outro projeto. O último log mostra a swapchain criada, o XEX montado em `game/game`, uma busca sem resultado por `default.xexp` e duas chamadas guest por ponteiro nulo; antes da suspensão do app, só foi contado um swap guest. A hipótese de falha de shader foi refutada pela desmontagem do XEX: os endereços dos probes eram instruções comuns de uma rotina de formatação, então os probes foram removidos. A ausência de `default.xexp` não prova, sozinha, que esse arquivo seja necessário. A próxima execução deve confirmar a raiz escolhida, os arquivos de dados vistos pelo runtime e se o guest volta a enviar quadros.
+O codegen e a compilação não baixam jogo, Title Update nem conteúdo de outro projeto. O log mais recente confirma que o XEX carrega e que o guest submete apenas um quadro antes de parar. Nesse quadro, o Vulkan registrou `draws=1`, `color=0`, `depth_stencil=1` e um resolve; logo depois, há dois `bctrl` reais para endereço zero em `0x8236D79C` e `0x8236D7BC`, com ponteiros de objeto nulos. Isso ainda não identifica a causa desses ponteiros, e a ausência de `default.xexp` não prova, sozinha, que o arquivo seja necessário. O patch agora aplicado porta a correção upstream de ReXGlue para iniciar um passe de desenho depois de um passe Vulkan de transferência, exatamente o caminho de resolve seguido por draw observado no quadro.
 
 ## GitHub Actions
 
