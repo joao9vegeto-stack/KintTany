@@ -214,7 +214,7 @@ std::optional<std::string> Sha256File(const std::filesystem::path& path) {
 
   CC_SHA256_CTX context;
   if (CC_SHA256_Init(&context) != 1) return std::nullopt;
-  std::array<unsigned char, 1024 * 1024> buffer{};
+  std::vector<unsigned char> buffer(1024 * 1024);
   while (stream) {
     stream.read(reinterpret_cast<char*>(buffer.data()),
                 static_cast<std::streamsize>(buffer.size()));
