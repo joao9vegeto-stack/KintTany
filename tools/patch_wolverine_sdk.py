@@ -358,7 +358,7 @@ bool UseGuestFrameCap() {
                 "Finger g_fingers[kMaxFingers];\n"
                 "// A quick finger tap can begin and end between guest input polls.\n"
                 "// Keep each discrete button pressed until the next guest sample.\n"
-                "std::array<bool, size_t(TouchControlId::kCount)> g_tap_latches{};\n",
+                "std::array<uint8_t, size_t(TouchControlId::kCount)> g_tap_latches{};\n",
                 "g_tap_latches{};",
             ),
             (
@@ -428,7 +428,7 @@ bool UseGuestFrameCap() {
               size_t count = 0;
               const TouchControl* layout = TouchLayout(&count);
               if (size_t(f.control) < count && !layout[f.control].is_stick) {
-                g_tap_latches[size_t(layout[f.control].id)] = true;
+                g_tap_latches[size_t(layout[f.control].id)] = 2;
               }
             }
             f = {};""",
@@ -451,7 +451,7 @@ bool UseGuestFrameCap() {
                 "  for (size_t i = 0; i < g_tap_latches.size(); ++i) {\n"
                 "    if (g_tap_latches[i]) {\n"
                 "      out.pressed[i] = true;\n"
-                "      if (consume_tap_latches) g_tap_latches[i] = false;\n"
+                "      if (consume_tap_latches) --g_tap_latches[i];\n"
                 "    }\n"
                 "  }\n"
                 "  for (const Finger& f : g_fingers) {",
