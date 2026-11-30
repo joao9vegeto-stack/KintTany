@@ -50,7 +50,7 @@ jobs:
             out/sdk-ios-src
             out/rexglue-host
             out/moltenvk-ios/MoltenVK
-          key: xowue2ios-macos-arm64-${{ hashFiles('sdk.lock', 'scripts/prepare-sdk-ios.sh', 'tools/patch_sdk_ios_paths.py', 'tools/codegen_macos.py') }}
+          key: xowue2ios-macos-arm64-${{ hashFiles('sdk.lock', 'scripts/prepare-sdk-ios.sh', 'tools/patch_sdk_ios_paths.py', 'tools/patch_xowue2ios_codegen.py', 'tools/codegen_macos.py') }}
 
       - name: Install private Drive client dependencies
         shell: bash
@@ -123,7 +123,7 @@ jobs:
             out/sdk-ios-src
             out/rexglue-host
             out/moltenvk-ios/MoltenVK
-          key: xowue2ios-macos-arm64-${{ hashFiles('sdk.lock', 'scripts/prepare-sdk-ios.sh', 'tools/patch_sdk_ios_paths.py', 'tools/codegen_macos.py') }}
+          key: xowue2ios-macos-arm64-${{ hashFiles('sdk.lock', 'scripts/prepare-sdk-ios.sh', 'tools/patch_sdk_ios_paths.py', 'tools/patch_xowue2ios_codegen.py', 'tools/codegen_macos.py') }}
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v6

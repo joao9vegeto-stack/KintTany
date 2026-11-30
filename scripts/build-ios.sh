@@ -34,12 +34,14 @@ ccache -M 4G
 ccache -o compression=true
 ccache --show-stats
 xcrun --sdk iphoneos --show-sdk-path >/dev/null
-python3 "$ROOT/tools/verify_xex.py" "$ROOT/game/default.xex"
+XOWUE2IOS_EXPECTED_XEX_SHA256="$(python3 "$ROOT/tools/verify_xex.py" --print-sha256 "$ROOT/game/default.xex")"
+export XOWUE2IOS_EXPECTED_XEX_SHA256
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
 fi
+python3 "$ROOT/tools/patch_xowue2ios_codegen.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/codegen_macos.py"
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py" --generated "$ROOT/generated/default"
 if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then
@@ -72,6 +74,7 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DREXSDK_DIR="$SDK_DIR" \
   -DREXGLUE_IOS_MOLTENVK_STATIC_LIB="$MVK_LIB" \
   -DFETCHCONTENT_SOURCE_DIR_FREETYPE="$FREETYPE_SOURCE_DIR" \
+  -DXOWUE2IOS_EXPECTED_XEX_SHA256="$XOWUE2IOS_EXPECTED_XEX_SHA256" \
   -DCMAKE_C_COMPILER_LAUNCHER=ccache \
   -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
   -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache \

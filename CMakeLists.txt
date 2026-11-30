@@ -22,6 +22,12 @@ set(REXGLUE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(REXGLUE_ENABLE_TRACY OFF CACHE BOOL "" FORCE)
 set(REXGLUE_ENABLE_PERF_COUNTERS OFF CACHE BOOL "" FORCE)
 set(REXGLUE_IOS_MOLTENVK_STATIC_LIB "" CACHE FILEPATH "Static iOS MoltenVK library")
+set(XOWUE2IOS_EXPECTED_XEX_SHA256 "" CACHE STRING "SHA-256 of the XEX compiled into this IPA")
+string(LENGTH "${XOWUE2IOS_EXPECTED_XEX_SHA256}" XOWUE2IOS_EXPECTED_XEX_SHA256_LENGTH)
+if(NOT XOWUE2IOS_EXPECTED_XEX_SHA256_LENGTH EQUAL 64 OR
+   NOT "${XOWUE2IOS_EXPECTED_XEX_SHA256}" MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "The IPA must be built with a verified 64-character XEX SHA-256.")
+endif()
 
 if(NOT EXISTS "${REXSDK_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "ReXGlue source tree missing. Run scripts/prepare-sdk-ios.sh first.")
@@ -58,6 +64,9 @@ rexglue_configure_target(xowue2ios)
 # Preserve registration-only translation units in the static runtime archive.
 target_link_options(xowue2ios PRIVATE "LINKER:-force_load,$<TARGET_FILE:rexruntime>")
 target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation")
+target_compile_definitions(xowue2ios PRIVATE
+    XOWUE2IOS_EXPECTED_XEX_SHA256="${XOWUE2IOS_EXPECTED_XEX_SHA256}"
+)
 
 if(DEFINED ENV{GITHUB_RUN_NUMBER} AND "$ENV{GITHUB_RUN_NUMBER}" MATCHES "^[0-9]+$")
     set(XOWUE2IOS_BUILD_NUMBER "$ENV{GITHUB_RUN_NUMBER}")

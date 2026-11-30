@@ -19,10 +19,14 @@ def fail(message: str) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        return fail("usage: verify_xex.py PATH")
+    args = sys.argv[1:]
+    print_digest = bool(args and args[0] == "--print-sha256")
+    if print_digest:
+        args = args[1:]
+    if len(args) != 1:
+        return fail("usage: verify_xex.py [--print-sha256] PATH")
 
-    path = Path(sys.argv[1])
+    path = Path(args[0])
     if not path.is_file():
         return fail(f"file not found: {path}")
 
@@ -39,7 +43,11 @@ def main() -> int:
     if digest != expected:
         return fail(f"SHA-256 mismatch: got {digest}; expected {expected}")
 
-    print(f"Validated XEX2: {size} bytes; SHA-256 {digest}")
+    if print_digest:
+        print(digest)
+        print(f"Validated XEX2: {size} bytes; SHA-256 {digest}", file=sys.stderr)
+    else:
+        print(f"Validated XEX2: {size} bytes; SHA-256 {digest}")
     return 0
 
 

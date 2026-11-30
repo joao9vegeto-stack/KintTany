@@ -57,6 +57,7 @@ def main() -> int:
         "sdk_commit": SDK_COMMIT,
         "xex_sha256": digest(xex),
         "manifest_sha256": digest(manifest),
+        "codegen_patch_sha256": digest(ROOT / "tools/patch_xowue2ios_codegen.py"),
     }
     sources = ROOT / "generated/default/sources.cmake"
     init_header = ROOT / "generated/default/xowue2ios_init.h"
