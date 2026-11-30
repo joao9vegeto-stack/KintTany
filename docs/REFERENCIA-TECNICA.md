@@ -9,6 +9,7 @@
 | [NFSMW iOS](https://github.com/bep1s69/nfsmw-ios) | Outro Xbox 360 ReXGlue no iOS, com patches específicos de plataforma e renderer Metal próprio. | Renderer, shaders, rotinas, configuração e patches exclusivos de NFSMW. |
 | [Unleashed Recompiled iOS](https://github.com/DevZer0D4Y/UnleashedRecompilediOS) | Separação do executável e assets do jogo e padrões de instalação/controles iOS. | XenonRecomp/XenosRecomp e HLSL gerado: não são o runtime ReXGlue escolhido para este port. |
 | [XOWUE anterior](https://github.com/joao9vegeto-stack/KintTany/tree/XOWUE) | Mesmo XEX, hash já conhecido, histórico de boot e critérios para provar a passagem do último vídeo ao menu; ícone e marca do Wolverine. | Runtime Xenia customizado, backend Vulkan antigo, saída XenonRecomp e patches de link específicos daquela implementação. |
+| [XMOW-nx (mesmo jogo)](https://github.com/ramonDias07/XMOW-nx) | Mapa ReXGlue específico do Wolverine, com 387 entradas manuais e `setjmp`/`longjmp`; documenta lacunas descobertas por chamadas indiretas, tabelas e código de cauda. | O próprio projeto avisa que continua em desenvolvimento; usa outro SHA-XEX, gerador/fork e Deko3D. Não prova compatibilidade com este XEX nem com iOS. |
 
 ## Implementação escolhida
 
@@ -23,6 +24,16 @@ As observações de travamento e os pontos de instrumentação da execução ant
 
 A revisão do SDK usada em Gears 2 não tem o alvo iOS demonstrado pelo projeto Skate 3. Mantemos uma única revisão do SDK em vez de misturar arquivos de runtime incompatíveis.
 
-## Escopo adiado até evidência do Wolverine
+## Diagnóstico do log e correção em andamento
 
-O log mais recente confirma XEX carregado, swapchain Vulkan criada, montagem em `.../game/game`, busca sem resultado por `default.xexp`, duas chamadas guest através do endereço nulo e apenas um swap antes de o app ser suspenso. Não prova que `default.xexp` ausente seja a causa. A hipótese anterior de que essas chamadas eram parte da criação de shader foi retirada: `0x8236D788` e `0x8236D7F0` são instruções comuns, não chamadas de shader; os hooks que as observavam foram removidos. O launcher compara a pasta externa e a pasta aninhada, mostra o volume de dados detectado e pode expor um XEXP irmão na raiz escolhida. Ainda não há confirmação de primeiro quadro, menu ou gameplay; isso depende do próximo log de execução.
+O log mais recente confirma:
+
+- O XEX correto carrega e a tabela guest usa o intervalo de código `0x822A0000-0x83273BC4`.
+- O primeiro resumo registra apenas um frame/swap, com `color=0`; logo depois, dois `bctrl` recebem alvo zero nos retornos `0x8236D7A0` e `0x8236D7C0`.
+- O processo é suspenso pelo iOS após isso. Não há evidência de avanço ao menu. Esse resultado não aponta orientação, launcher ou demora de shader como causa.
+
+A correção agora usa o mapa de funções do projeto específico `ramonDias07/XMOW-nx`: 387 funções manuais, mais os endereços UE3 `setjmp=0x82E98B20` e `longjmp=0x82E98800`. Os dois endereços manuais já presentes nesta branch aparecem também no mapa de referência. O ReXGlue fixado nesta branch aceita inclusões/configurações de funções e esses handlers no manifesto.
+
+Há uma limitação que não vou mascarar: o projeto de referência fixa outro SHA-256 de XEX (`2f987f7b…`), enquanto esta branch fixa `b5afa6ff…`. O intervalo de código observado coincide, mas isso não prova que cada byte nem cada limite de função coincida. Por isso `tools/validate_xowue2_codegen_config.py` confere quantidade, alinhamento, intervalo e presença de todos os símbolos no AOT; o build não pode passar com o mapa ignorado. A próxima execução no iPhone precisa confirmar que somem os `bctrl` em zero, há múltiplos swaps e aparecem writes coloridos. Até essa evidência, não há declaração de que o jogo esteja corrigido.
+
+A referência também documenta que o próprio Wolverine exigiu várias rodadas de busca de funções ausentes e de correções de fluxo; ela avisa que o port Switch continua em desenvolvimento. Isso serve como evidência de engenharia específica do jogo, não como prova de que o mapa já funciona no XEX desta branch nem de que os patches de Switch devam ser copiados. O passe `patch_local_regs` fica fora deste ajuste: a linha do tempo da referência associa uma primeira tela preta a esse passe, então adicioná-lo sem auditoria seria repetir uma mudança especulativa. O patch Vulkan já existente continua apenas como correção independente do caminho de transferências; o log atual prova que ele não destrava a CPU.

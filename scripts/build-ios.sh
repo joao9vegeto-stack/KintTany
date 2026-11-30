@@ -35,11 +35,13 @@ ccache -o compression=true
 ccache --show-stats
 xcrun --sdk iphoneos --show-sdk-path >/dev/null
 python3 "$ROOT/tools/verify_xex.py" "$ROOT/game/default.xex"
+python3 "$ROOT/tools/validate_xowue2_codegen_config.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
 fi
 python3 "$ROOT/tools/codegen_macos.py"
+python3 "$ROOT/tools/validate_xowue2_codegen_config.py" --generated "$ROOT/generated/default"
 if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then
   echo "FreeType source ausente no cache macOS: $FREETYPE_SOURCE_DIR" >&2
   exit 1
