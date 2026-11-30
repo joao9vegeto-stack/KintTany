@@ -98,6 +98,31 @@ void PaceXowue2iOSGuestFrame() {
         ],
     )
 
+    # Adjacent-draw bindings, transient descriptor reuse and inert-draw
+    # elimination use explicit shader/texture/depth/stencil/occlusion guards.
+    # All can be disabled in Wolverine Settings without another build.
+    edit(
+        sdk,
+        "src/graphics/vulkan/command_processor.cpp",
+        [
+            (
+                'REXCVAR_DEFINE_BOOL(vulkan_reuse_transient_texture_descriptors, false, "GPU/Vulkan",',
+                'REXCVAR_DEFINE_BOOL(vulkan_reuse_transient_texture_descriptors, true, "GPU/Vulkan",',
+                'REXCVAR_DEFINE_BOOL(vulkan_reuse_transient_texture_descriptors, true,',
+            ),
+            (
+                'REXCVAR_DEFINE_BOOL(vulkan_reuse_unchanged_draw_bindings, false, "GPU/Vulkan",',
+                'REXCVAR_DEFINE_BOOL(vulkan_reuse_unchanged_draw_bindings, true, "GPU/Vulkan",',
+                'REXCVAR_DEFINE_BOOL(vulkan_reuse_unchanged_draw_bindings, true,',
+            ),
+            (
+                'REXCVAR_DEFINE_BOOL(vulkan_skip_inert_no_pixel_draws, false, "GPU/Vulkan",',
+                'REXCVAR_DEFINE_BOOL(vulkan_skip_inert_no_pixel_draws, true, "GPU/Vulkan",',
+                'REXCVAR_DEFINE_BOOL(vulkan_skip_inert_no_pixel_draws, true,',
+            ),
+        ],
+    )
+
     edit(
         sdk,
         "src/ui/overlay/simple_settings_overlay.cpp",

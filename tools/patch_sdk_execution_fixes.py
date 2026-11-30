@@ -183,6 +183,40 @@ def patch_ios_guest_protection(sdk: Path) -> None:
   // Perform table change.""",
         "iOS 4 KB guest-page protection",
     )
+    # Preserve the recovery path; only bound per-page diagnostic formatting.
+    # Build 39 recovered 1178 distinct guest pages in a healthy play session.
+    source = replace_once(
+        source,
+        """      if (rex::memory::Protect(reinterpret_cast<void*>(page_base), host_page_size,
+                               rex::memory::PageAccess::kReadWrite, nullptr)) {
+        REXSYS_WARN(
+            "Recovered stale physical page protection for guest {:08X} (host {:016X}, "
+            "guest_protect {:08X})",
+            virtual_address, static_cast<uint64_t>(page_base), guest_protect);
+        return true;
+      }""",
+        """      if (rex::memory::Protect(reinterpret_cast<void*>(page_base), host_page_size,
+                               rex::memory::PageAccess::kReadWrite, nullptr)) {
+#if REX_PLATFORM_IOS
+        static thread_local uint32_t recovery_count = 0;
+        ++recovery_count;
+        if (recovery_count <= 8 || (recovery_count % 256) == 0) {
+          REXSYS_WARN(
+              "Recovered physical page guest {:08X} (host {:016X}; "
+              "guest_protect {:08X}; thread recoveries={})",
+              virtual_address, static_cast<uint64_t>(page_base),
+              guest_protect, recovery_count);
+        }
+#else
+        REXSYS_WARN(
+            "Recovered stale physical page protection for guest {:08X} (host {:016X}, "
+            "guest_protect {:08X})",
+            virtual_address, static_cast<uint64_t>(page_base), guest_protect);
+#endif
+        return true;
+      }""",
+        "iOS bounded page recovery logging",
+    )
     if source != original:
         source_path.write_text(source, encoding="utf-8", newline="")
 

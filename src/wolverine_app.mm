@@ -1669,7 +1669,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 3 : page_ == 1 ? 4 : page_ == 2 ? 2 : 3;
+    const int row_count = page_ == 0 ? 4 : page_ == 1 ? 4 : page_ == 2 ? 2 : 3;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1749,6 +1749,30 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             }
           },
           card, line, muted, white, gold);
+      // Vulkan binding reuse uses the SDK's validated shader/texture
+      // identity guards. Inert draws must also lack depth/stencil/occlusion.
+      const bool cache_available =
+          HasCvar("vulkan_reuse_transient_texture_descriptors") &&
+          HasCvar("vulkan_reuse_unchanged_draw_bindings") &&
+          HasCvar("vulkan_skip_inert_no_pixel_draws");
+      const bool optimized =
+          cache_available &&
+          rex::cvar::Query<bool>("vulkan_reuse_transient_texture_descriptors") &&
+          rex::cvar::Query<bool>("vulkan_reuse_unchanged_draw_bindings") &&
+          rex::cvar::Query<bool>("vulkan_skip_inert_no_pixel_draws");
+      DrawToggle(
+          draw, row_pos(3), content_width, row_height, scale,
+          "##wolverine_vulkan_optimization", "Otimização de comandos Vulkan",
+          "Reutiliza bindings e elimina desenhos sem efeito.",
+          optimized, cache_available,
+          [this, cache_available, optimized] {
+            if (!cache_available) return;
+            const bool enable = !optimized;
+            SetBool("vulkan_reuse_transient_texture_descriptors", enable);
+            SetBool("vulkan_reuse_unchanged_draw_bindings", enable);
+            SetBool("vulkan_skip_inert_no_pixel_draws", enable);
+            REXLOG_INFO("Wolverine Vulkan optimizations enabled={}", enable);
+          }, card, line, muted, white, gold);
       return;
     }
 
@@ -1970,8 +1994,8 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   REXCVAR_SET(direct_host_resolve, false);
   REXCVAR_SET(vulkan_direct_resolve_fast32, false);
   REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 0);
-  REXCVAR_SET(vulkan_reuse_unchanged_draw_bindings, false);
-  REXCVAR_SET(vulkan_reuse_transient_texture_descriptors, false);
+  // Keep user's CVar settings for Vulkan caches. Live rollback is available
+  // in the Video settings instead of forcibly disabling them on startup.
 
   // The iOS SDK fork supplied a Skate 3 log path in its default argument list.
   // Override it before ReXGlue initializes logging so every session writes a
@@ -2023,13 +2047,14 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                 });
               });
               REXLOG_INFO(
-                  "Wolverine renderer profile: path={} direct_host_resolve={} direct_resolve_fast32={} gpu_trace_frames={} draw_binding_cache={} transient_descriptor_cache={} fps_cap={} resolution_scale={} draw_scale_x={} draw_scale_y={}",
+                  "Wolverine renderer profile: path={} direct_host_resolve={} direct_resolve_fast32={} gpu_trace_frames={} draw_binding_cache={} transient_descriptor_cache={} inert_skip={} fps_cap={} resolution_scale={} draw_scale_x={} draw_scale_y={}",
                   REXCVAR_GET(render_target_path_vulkan),
                   REXCVAR_GET(direct_host_resolve),
                   REXCVAR_GET(vulkan_direct_resolve_fast32),
                   REXCVAR_GET(vulkan_gpu_timestamp_trace_frames),
                   REXCVAR_GET(vulkan_reuse_unchanged_draw_bindings),
                   REXCVAR_GET(vulkan_reuse_transient_texture_descriptors),
+                   REXCVAR_GET(vulkan_skip_inert_no_pixel_draws),
                   REXCVAR_GET(xowue2ios_guest_fps_cap),
                   REXCVAR_GET(resolution_scale),
                   REXCVAR_GET(draw_resolution_scale_x),
