@@ -1834,7 +1834,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                   float height, float scale, const char* id,
                   const char* title, const char* description, bool danger,
                   const std::function<void()>& action, ImU32 card,
-                  ImU32 line, ImU32 muted, ImU32 white, ImU32 gold) {
+                  ImU32 line, ImU32 muted, ImU32 white, ImU32 gold,
+                  ImU32 red) {
     ImGui::SetCursorScreenPos(pos);
     ImGui::InvisibleButton(id, ImVec2(width, height));
     const bool clicked = ImGui::IsItemClicked();
@@ -2016,7 +2017,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             rex::input::touch::SetTouchLayoutEditing(true);
             Toggle();
           },
-          card, line, muted, white, gold);
+          card, line, muted, white, gold, red);
       DrawAction(
           draw, row_pos(3), content_width, row_height, scale,
           "##wolverine_reset_hud", "Restaurar HUD padrão",
@@ -2026,7 +2027,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             FitTouchLayoutToGameViewport(ImGui::GetIO().DisplaySize);
             rex::input::touch::SaveTouchLayout();
           },
-          card, line, muted, white, gold);
+          card, line, muted, white, gold, red);
       return;
     }
 
@@ -2086,12 +2087,12 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::ui::SaveSimpleSettingsConfig(config_path_);
           notice_ = "Preferências salvas.";
         },
-        card, line, muted, white, gold);
+        card, line, muted, white, gold, red);
     DrawAction(
         draw, row_pos(1), content_width, row_height, scale,
         "##wolverine_continue", "Continuar jogando",
         "Fecha os ajustes e retorna à tela atual.", false,
-        [this] { Toggle(); }, card_hover, line, muted, white, gold);
+        [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
         draw, row_pos(2), content_width, row_height, scale,
         "##wolverine_quit", "Encerrar sessão",
@@ -2100,7 +2101,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::ui::SaveSimpleSettingsConfig(config_path_);
           if (on_quit_) on_quit_();
         },
-        card, line, muted, white, red);
+        card, line, muted, white, gold, red);
   }
 
   std::filesystem::path config_path_;
