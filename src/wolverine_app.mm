@@ -63,7 +63,7 @@ __attribute__((constructor)) static void ConfigureSupportedOrientations() {
 bool IsSceneOrientation(UIWindowScene* scene,
                         UIInterfaceOrientationMask requested) {
   if (!scene) return false;
-  switch (scene.interfaceOrientation) {
+  switch (scene.effectiveGeometry.interfaceOrientation) {
     case UIInterfaceOrientationPortrait:
       return (requested & UIInterfaceOrientationMaskPortrait) != 0;
     case UIInterfaceOrientationLandscapeLeft:
@@ -809,7 +809,7 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(),
                 std::clamp(panel_h * 0.20f, 10.0f, 14.0f),
                 ImVec2(panel_min.x + gap, panel_min.y + panel_h * 0.10f),
-                muted, "AJUSTAR HUD TÁTIL");
+                steel, "AJUSTAR HUD TÁTIL");
 
       const float action_y = panel_min.y + panel_h * 0.43f;
       const float action_h = panel_h * 0.45f;
