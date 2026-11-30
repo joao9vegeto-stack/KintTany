@@ -85,7 +85,8 @@ def patch_sdk(sdk: Path) -> None:
         FIRST_PASS,
         SECOND_PASS,
         "  current_framebuffer_ = framebuffer;",
-        "  current_framebuffer_ = framebuffer;\n  current_transfer_dest_view_ = VK_NULL_HANDLE;",
+        """  current_framebuffer_ = framebuffer;
+  current_transfer_dest_view_ = VK_NULL_HANDLE;""",
         "draw-pass transfer-view state",
     )
     source = patch_scope(
@@ -93,23 +94,30 @@ def patch_sdk(sdk: Path) -> None:
         SECOND_PASS,
         END_PASS,
         "  current_framebuffer_ = framebuffer;",
-        "  current_framebuffer_ = framebuffer;\n  current_transfer_dest_view_ = transfer_dest_view;",
+        """  current_framebuffer_ = framebuffer;
+  current_transfer_dest_view_ = transfer_dest_view;""",
         "transfer-pass destination state",
     )
     source = patch_scope(
         source,
         END_PASS,
         "VkDescriptorSet VulkanCommandProcessor::AllocateSingleTransientDescriptor(",
-        "  current_framebuffer_ = nullptr;\n  in_render_pass_ = false;",
-        "  current_framebuffer_ = nullptr;\n  current_transfer_dest_view_ = VK_NULL_HANDLE;\n  in_render_pass_ = false;",
+        """  current_framebuffer_ = nullptr;
+  in_render_pass_ = false;""",
+        """  current_framebuffer_ = nullptr;
+  current_transfer_dest_view_ = VK_NULL_HANDLE;
+  in_render_pass_ = false;""",
         "end-pass state reset",
     )
     source = patch_scope(
         source,
         "bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {",
         "    primitive_processor_->BeginSubmission();",
-        "    current_framebuffer_ = nullptr;\n    in_render_pass_ = false;",
-        "    current_framebuffer_ = nullptr;\n    current_transfer_dest_view_ = VK_NULL_HANDLE;\n    in_render_pass_ = false;",
+        """    current_framebuffer_ = nullptr;
+    in_render_pass_ = false;""",
+        """    current_framebuffer_ = nullptr;
+    current_transfer_dest_view_ = VK_NULL_HANDLE;
+    in_render_pass_ = false;""",
         "submission state reset",
     )
     source_path.write_text(source, encoding="utf-8", newline="")
@@ -118,11 +126,12 @@ def patch_sdk(sdk: Path) -> None:
     header = header_path.read_text(encoding="utf-8")
     header = replace_once(
         header,
-        "  const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;\n  bool in_render_pass_ = false;",
-        "  const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;\n"
-        "  // Transfer and draw passes can share a framebuffer but need separate state.\n"
-        "  VkImageView current_transfer_dest_view_ = VK_NULL_HANDLE;\n"
-        "  bool in_render_pass_ = false;",
+        """  const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;
+  bool in_render_pass_ = false;""",
+        """  const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;
+  // Transfer and draw passes can share a framebuffer but need separate state.
+  VkImageView current_transfer_dest_view_ = VK_NULL_HANDLE;
+  bool in_render_pass_ = false;""",
         "Vulkan transfer-pass state",
     )
     header_path.write_text(header, encoding="utf-8", newline="")
