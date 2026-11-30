@@ -594,6 +594,16 @@ void DrawLabel(ImDrawList* draw, ImFont* font, float size, const ImVec2& pos,
   }
 }
 
+// ImGuiDrawer lays this app out in physical framebuffer pixels. A 402-point
+// iPhone reference therefore occupies about 1206 UI pixels on a 3x display.
+// Keep the UI in point-sized proportions instead of capping that conversion at
+// 1.3x, which made the launcher and tap targets about one third their intended
+// size on current iPhones.
+float WolverineUiScale(ImVec2 screen) {
+  const float shorter = std::min(screen.x, screen.y);
+  return std::clamp(shorter / 402.0f, 0.82f, 4.2f);
+}
+
 std::string HumanSize(std::uintmax_t bytes) {
   constexpr double kKiB = 1024.0;
   constexpr double kMiB = kKiB * 1024.0;
@@ -683,6 +693,7 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     const auto* controls = rex::input::touch::TouchLayout(&count);
     if (!controls || count == 0) return;
     const float shorter = std::min(io.DisplaySize.x, io.DisplaySize.y);
+    const float ui_scale = WolverineUiScale(io.DisplaySize);
     const float opacity = std::clamp(float(REXCVAR_GET(touch_opacity)), 0.0f, 1.5f);
     if (opacity <= 0.0f) return;
     const auto state = rex::input::touch::GetTouchVisualState();
@@ -836,7 +847,9 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
               gold, line * 1.1f);
         }
       } else if (*label) {
-        const float font_size = std::clamp(radius * 0.80f, 13.0f, 26.0f);
+        const float font_size = std::clamp(radius * 0.80f,
+                                           13.0f * ui_scale,
+                                           26.0f * ui_scale);
         const ImVec2 text_size = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
             font_size, FLT_MAX, 0.0f, label);
         draw->AddText(imgui_drawer()->ui_font_bold(), font_size,
@@ -850,11 +863,13 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
       const WolverineViewport viewport = GameViewport(io.DisplaySize);
       const float viewport_width = (viewport.x1 - viewport.x0) * io.DisplaySize.x;
       const float panel_w = std::min(viewport_width * 0.56f,
-                                     std::max(250.0f, shorter * 0.82f));
-      const float panel_h = std::clamp(shorter * 0.105f, 48.0f, 76.0f);
+                                     std::max(250.0f * ui_scale, shorter * 0.82f));
+      const float panel_h = std::clamp(shorter * 0.105f,
+                                       48.0f * ui_scale,
+                                       76.0f * ui_scale);
       const float panel_x = (io.DisplaySize.x - panel_w) * 0.5f;
       const float panel_y = shorter * 0.16f;
-      const float gap = std::max(6.0f, panel_h * 0.08f);
+      const float gap = std::max(6.0f * ui_scale, panel_h * 0.08f);
       const float button_w = (panel_w - gap * 4.0f) / 3.0f;
       const ImVec2 panel_min(panel_x, panel_y);
       const ImVec2 panel_max(panel_x + panel_w, panel_y + panel_h);
@@ -862,7 +877,8 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
                           HudColor(0.035f, 0.043f, 0.048f, 0.94f), panel_h * 0.22f);
       draw->AddRect(panel_min, panel_max, gold, panel_h * 0.22f, 0, line * 1.25f);
       DrawLabel(draw, imgui_drawer()->ui_font_semibold(),
-                std::clamp(panel_h * 0.20f, 10.0f, 14.0f),
+                std::clamp(panel_h * 0.20f, 10.0f * ui_scale,
+                           14.0f * ui_scale),
                 ImVec2(panel_min.x + gap, panel_min.y + panel_h * 0.10f),
                 steel, "AJUSTAR HUD TÁTIL");
 
@@ -887,8 +903,13 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
                             action_h * 0.24f);
         draw->AddRect(lo, hi, action == 1 ? gold : steel,
                       action_h * 0.24f, 0, line);
-        const float font = action == 1 ? std::clamp(action_h * 0.40f, 11.0f, 16.0f)
-                                       : std::clamp(action_h * 0.58f, 14.0f, 22.0f);
+        const float font = action == 1
+                               ? std::clamp(action_h * 0.40f,
+                                            11.0f * ui_scale,
+                                            16.0f * ui_scale)
+                               : std::clamp(action_h * 0.58f,
+                                            14.0f * ui_scale,
+                                            22.0f * ui_scale);
         const ImVec2 text = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
             font, FLT_MAX, button_w - 4.0f, action_labels[action]);
         draw->AddText(imgui_drawer()->ui_font_semibold(), font,
@@ -926,11 +947,13 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
   WolverineLauncherDialog(rex::ui::ImGuiDrawer* drawer,
                           rex::PathConfig paths,
                           std::function<void(rex::PathConfig)> resume,
-                          std::function<void()> open_settings)
+                          std::function<void()> open_settings,
+                          std::function<bool()> settings_open)
       : ImGuiDialog(drawer),
         paths_(std::move(paths)),
         resume_(std::move(resume)),
         open_settings_(std::move(open_settings)),
+        settings_open_(std::move(settings_open)),
         game_root_(paths_.game_data_root) {}
 
   bool WantsContinuousRepaint() const override { return true; }
@@ -944,8 +967,14 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
 
     const ImVec2 screen = io.DisplaySize;
     const float shorter = std::min(screen.x, screen.y);
-    const float scale = std::clamp(shorter / 402.0f, 0.82f, 1.30f);
-    const float margin = std::clamp(shorter * 0.045f, 14.0f, 28.0f);
+    const float scale = WolverineUiScale(screen);
+    static std::atomic_bool logged_viewport{false};
+    if (!logged_viewport.exchange(true)) {
+      REXLOG_INFO("Wolverine launcher viewport={}x{} pixels, ui_scale={:.2f}",
+                  screen.x, screen.y, scale);
+    }
+    const float margin = std::clamp(shorter * 0.045f,
+                                   14.0f * scale, 28.0f * scale);
     const ImVec2 card_min(margin, margin);
     const ImVec2 card_max(screen.x - margin, screen.y - margin);
     const float card_width = card_max.x - card_min.x;
@@ -1016,6 +1045,8 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     bool settings_clicked = false;
     ImVec2 button_min;
     ImVec2 button_size;
+    ImVec2 settings_button_min;
+    ImVec2 settings_button_size;
 
     if (landscape) {
       const float left_width = card_width * 0.43f;
@@ -1146,10 +1177,13 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                 ImVec2(right_x, card_max.y - 59.0f * scale), muted,
                 "PASTA CONFERIDA AUTOMATICAMENTE");
 
-      button_size = ImVec2(std::min(right_width, 340.0f * scale),
-                           58.0f * scale);
-      button_min = ImVec2(card_max.x - 28.0f * scale - button_size.x,
-                          card_max.y - button_size.y - 25.0f * scale);
+      const float action_gap = 12.0f * scale;
+      const float action_width = (right_width - action_gap) * 0.5f;
+      button_size = ImVec2(action_width, 58.0f * scale);
+      settings_button_size = ImVec2(action_width, 58.0f * scale);
+      const float action_y = card_max.y - button_size.y - 25.0f * scale;
+      settings_button_min = ImVec2(right_x, action_y);
+      button_min = ImVec2(right_x + action_width + action_gap, action_y);
     } else {
       // Fill the phone screen with a single Wolverine-branded flow: title,
       // readiness, detected data folder, build facts, then one clear action.
@@ -1165,9 +1199,14 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                                         72.0f * scale, 96.0f * scale);
       const float gap = std::clamp(card_height * 0.025f,
                                    11.0f * scale, 20.0f * scale);
-      button_size = ImVec2(content_w, 62.0f * scale);
-      button_min = ImVec2(card_min.x + pad,
-                          card_max.y - button_size.y - 23.0f * scale);
+      const float action_gap = 10.0f * scale;
+      const float action_width = (content_w - action_gap) * 0.5f;
+      button_size = ImVec2(action_width, 62.0f * scale);
+      settings_button_size = ImVec2(action_width, 62.0f * scale);
+      const float action_y = card_max.y - button_size.y - 23.0f * scale;
+      settings_button_min = ImVec2(card_min.x + pad, action_y);
+      button_min = ImVec2(settings_button_min.x + action_width + action_gap,
+                          action_y);
       const float footer_h = 20.0f * scale;
       const float content_h = hero_h + status_h + path_h + metric_h +
                               gap * 3.0f + footer_h;
@@ -1245,47 +1284,6 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                        status_min.y + 44.0f * scale),
                 muted, executable_detail.c_str());
 
-      const ImVec2 settings_size(82.0f * scale, 38.0f * scale);
-      const ImVec2 settings_min(
-          status_max.x - settings_size.x - 9.0f * scale,
-          status_min.y + (status_h - settings_size.y) * 0.5f);
-      ImGui::SetCursorScreenPos(settings_min);
-      ImGui::InvisibleButton("##wolverine_launcher_settings", settings_size);
-      settings_clicked = ImGui::IsItemClicked();
-      const bool settings_hovered = ImGui::IsItemHovered();
-      const bool settings_active = ImGui::IsItemActive();
-      const ImU32 settings_fill = settings_active
-          ? HudColor(0.37f, 0.13f, 0.08f, 1.0f)
-          : settings_hovered ? HudColor(0.15f, 0.10f, 0.075f, 1.0f)
-                             : HudColor(0.09f, 0.075f, 0.065f, 1.0f);
-      draw->AddRectFilled(settings_min,
-                          ImVec2(settings_min.x + settings_size.x,
-                                 settings_min.y + settings_size.y),
-                          settings_fill, 8.0f * scale);
-      draw->AddRect(settings_min,
-                    ImVec2(settings_min.x + settings_size.x,
-                           settings_min.y + settings_size.y),
-                    gold_dim, 8.0f * scale, 0, 1.0f * scale);
-      const ImVec2 gear_center(settings_min.x + 17.0f * scale,
-                               settings_min.y + settings_size.y * 0.5f);
-      const float gear_radius = 6.3f * scale;
-      draw->AddCircle(gear_center, gear_radius, gold, 20, 1.4f * scale);
-      draw->AddCircleFilled(gear_center, 1.8f * scale, gold, 12);
-      for (int tooth = 0; tooth < 8; ++tooth) {
-        const float angle = float(tooth) * 0.78539816339f;
-        draw->AddLine(
-            ImVec2(gear_center.x + std::cos(angle) * gear_radius * 1.18f,
-                   gear_center.y + std::sin(angle) * gear_radius * 1.18f),
-            ImVec2(gear_center.x + std::cos(angle) * gear_radius * 1.48f,
-                   gear_center.y + std::sin(angle) * gear_radius * 1.48f),
-            gold, 1.4f * scale);
-      }
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.0f * scale,
-                ImVec2(settings_min.x + 29.0f * scale,
-                       settings_min.y + 13.0f * scale),
-                gold, "AJUSTES");
-      if (settings_hovered) ImGui::SetTooltip("Abrir configurações");
-
       const float path_y = status_max.y + gap;
       const ImVec2 path_min(card_min.x + pad, path_y);
       const ImVec2 path_max(card_max.x - pad, path_y + path_h);
@@ -1346,9 +1344,48 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
                 ImVec2(card_min.x + pad, metric_y + metric_h + 9.0f * scale),
                 muted, build_footer.c_str());
     }
+    ImGui::SetCursorScreenPos(settings_button_min);
+    ImGui::InvisibleButton("##wolverine_launcher_settings",
+                           settings_button_size);
+    const bool settings_is_open = settings_open_ && settings_open_();
+    settings_clicked = ImGui::IsItemClicked() && !settings_is_open;
+    const bool settings_hovered = ImGui::IsItemHovered();
+    const bool settings_active = ImGui::IsItemActive();
+    const ImU32 settings_fill = settings_active
+                                    ? HudColor(0.35f, 0.12f, 0.07f, 1.0f)
+                                : settings_hovered
+                                    ? HudColor(0.14f, 0.10f, 0.075f, 1.0f)
+                                    : HudColor(0.075f, 0.070f, 0.065f, 1.0f);
+    draw->AddRectFilled(
+        settings_button_min,
+        ImVec2(settings_button_min.x + settings_button_size.x,
+               settings_button_min.y + settings_button_size.y),
+        settings_fill, 9.0f * scale);
+    draw->AddRect(
+        settings_button_min,
+        ImVec2(settings_button_min.x + settings_button_size.x,
+               settings_button_min.y + settings_button_size.y),
+        HudColor(0.65f, 0.49f, 0.27f, 0.85f), 9.0f * scale, 0,
+        1.0f * scale);
+    const char* settings_label = "AJUSTES";
+    const float settings_label_size = 13.0f * scale;
+    const ImVec2 settings_label_extent =
+        imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
+            settings_label_size, FLT_MAX,
+            settings_button_size.x - 20.0f * scale, settings_label);
+    draw->AddText(
+        imgui_drawer()->ui_font_semibold(), settings_label_size,
+        ImVec2(settings_button_min.x +
+                   (settings_button_size.x - settings_label_extent.x) * 0.5f,
+               settings_button_min.y +
+                   (settings_button_size.y - settings_label_extent.y) * 0.5f),
+        HudColor(0.93f, 0.72f, 0.42f, 1.0f), settings_label);
+    if (settings_hovered) ImGui::SetTooltip("Ajustar antes de iniciar");
+
     ImGui::SetCursorScreenPos(button_min);
     ImGui::InvisibleButton("##wolverine_launch_button", button_size);
-    launch_clicked = ImGui::IsItemClicked() && data_ready;
+    launch_clicked = ImGui::IsItemClicked() && data_ready &&
+                     !(settings_open_ && settings_open_());
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     const ImU32 button_color = !data_ready
@@ -1389,11 +1426,13 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     ImGui::PopStyleColor();
 
     if (settings_clicked && open_settings_) {
+      REXLOG_INFO("Wolverine launcher: abriu ajustes antes do jogo");
       open_settings_();
       return;
     }
 
     if (launch_clicked) {
+      REXLOG_INFO("Wolverine launcher: toque em iniciar recebido");
       Refresh(true);
       launch_error_.clear();
       if (!entrypoint_valid_ || !entrypoint_matches_build_ || !payload_ready_) {
@@ -1519,6 +1558,7 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
   rex::PathConfig paths_;
   std::function<void(rex::PathConfig)> resume_;
   std::function<void()> open_settings_;
+  std::function<bool()> settings_open_;
   GameLocation location_{};
   std::filesystem::path game_root_;
   std::filesystem::path hashed_xex_path_;
@@ -1554,6 +1594,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
   void Toggle() {
     visible_ = !visible_;
     SetDrawActive(visible_);
+    REXLOG_INFO("Wolverine settings dialog: visible={}", visible_);
     if (!visible_ && on_closed_) {
       on_closed_();
     }
@@ -1568,10 +1609,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       return;
     }
 
-    const bool landscape = screen.x > screen.y;
     const float shorter = std::min(screen.x, screen.y);
-    const float scale = std::clamp(shorter / 402.0f, 0.86f, 1.24f);
-    const float margin = std::clamp(shorter * 0.042f, 14.0f, 26.0f);
+    const bool landscape = screen.x > screen.y;
+    const float scale = WolverineUiScale(screen);
+    const float margin = std::clamp(shorter * 0.042f,
+                                   14.0f * scale, 26.0f * scale);
     const float header_h = 62.0f * scale;
     const ImU32 panel = HudColor(0.035f, 0.040f, 0.046f, 0.965f);
     const ImU32 card = HudColor(0.075f, 0.082f, 0.088f, 0.98f);
@@ -1584,13 +1626,13 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
 
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(screen, ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("##wolverine_settings", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoBackground);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(ImVec2(0.0f, 0.0f), screen, panel);
     draw->AddRectFilled(ImVec2(0.0f, 0.0f),
@@ -1682,11 +1724,19 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
   }
 
   bool SetCvar(const char* name, const std::string& value) {
-    if (!HasCvar(name) || !rex::cvar::SetFlagByName(name, value)) {
+    if (!HasCvar(name)) {
+      notice_ = "Esta opção não está disponível nesta build.";
+      REXLOG_WARN("Wolverine settings: cvar ausente: {}", name);
+      return false;
+    }
+    if (!rex::cvar::SetFlagByName(name, value)) {
+      notice_ = "Não consegui aplicar esta opção.";
+      REXLOG_WARN("Wolverine settings: falha ao alterar {}={}", name, value);
       return false;
     }
     rex::ui::SaveSimpleSettingsConfig(config_path_);
     notice_ = "Preferência salva.";
+    REXLOG_INFO("Wolverine settings: {}={}", name, value);
     return true;
   }
 
@@ -2251,7 +2301,8 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
 
   // Create the menu after the launcher so it appears above it when opened.
   new WolverineLauncherDialog(imgui_drawer(), defaults, std::move(start_game),
-                              open_settings);
+                              open_settings,
+                              [this] { return settings_visible_; });
   settings_dialog_ = new WolverineSettingsDialog(
       imgui_drawer(), defaults.config_path,
       [this] { settings_visible_ = false; },
