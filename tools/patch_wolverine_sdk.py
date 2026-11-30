@@ -108,6 +108,19 @@ void PaceXowue2iOSGuestFrame() {
                 'kApplyActionName = "APLICAR E ENCERRAR"',
             ),
             (
+                """bool HasCvar(std::string_view name) {
+  return rex::cvar::GetFlagInfo(name) != nullptr;
+}""",
+                """bool HasCvar(std::string_view name) {
+  if (rex::cvar::GetFlagInfo("xowue2ios_guest_fps_cap") != nullptr &&
+      name.size() >= 7 && name.substr(0, 7) == "skate3_") {
+    return false;
+  }
+  return rex::cvar::GetFlagInfo(name) != nullptr;
+}""",
+                'name.substr(0, 7) == "skate3_"',
+            ),
+            (
                 '"720p (1x)"',
                 '"720p nativo"',
                 '"720p nativo"',
@@ -298,6 +311,28 @@ bool UseGuestFrameCap() {
                 '"Quit to the desktop. Unsaved game progress is lost."',
                 '"Encerrar o jogo e sair do aplicativo. O progresso não salvo será perdido."',
                 '"Encerrar o jogo e sair do aplicativo. O progresso não salvo será perdido."',
+            ),
+            (
+                'row.label = "GPU Wait";',
+                'row.label = "Espera de GPU";',
+                'row.label = "Espera de GPU"',
+            ),
+            (
+                """        row.desc =
+            "How much of each frame the emulator spent waiting on the "
+            "graphics card. Close to the frame time means the GPU is the "
+            "limit and the quality settings below will buy frames; close to "
+            "zero means the emulation itself is the limit and they will not.";""",
+                """        row.desc =
+            "Tempo que a thread do jogo recompilado espera pela GPU. Se a "
+            "espera dominar o quadro, a GPU limita o desempenho; se for baixa, "
+            "o custo da recompilação AOT ou da apresentação limita os quadros.";""",
+                "Tempo que a thread do jogo recompilado espera pela GPU.",
+            ),
+            (
+                '"Emulates a controller from mouse and keyboard input."',
+                '"Converte entradas de mouse e teclado em comandos do controle."',
+                '"Converte entradas de mouse e teclado em comandos do controle."',
             ),
             (
                 '"Emulation (CPU)"',
