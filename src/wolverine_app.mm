@@ -656,32 +656,31 @@ void FitTouchLayoutToGameViewport(ImVec2 screen) {
   if (!controls || count == 0) return;
   const std::vector<rex::input::touch::TouchControl> original(controls,
                                                                controls + count);
-  // Compact 17-control layout: the shared placements are authoritative
-  // for both hit testing and rendering, including after portrait rotation.
+  // HUD v5: floating sticks plus larger and compact four-way controls.
   for (const auto& c : original) {
     using Id = rex::input::touch::TouchControlId;
-    float x = c.centre_x, y = c.centre_y, r = c.radius;
-    switch (c.id) {
-      case Id::kLeftStick: x=.12f; y=.76f; r=.115f; break;
-      case Id::kRightStick: x=.88f; y=.76f; r=.115f; break;
-      case Id::kY: x=.88f; y=.25f; r=.058f; break;
-      case Id::kB: x=.94f; y=.36f; r=.058f; break;
-      case Id::kA: x=.88f; y=.47f; r=.058f; break;
-      case Id::kX: x=.82f; y=.36f; r=.058f; break;
-      case Id::kLeftShoulder: x=.055f; y=.085f; r=.041f; break;
-      case Id::kLeftTrigger: x=.17f; y=.085f; r=.041f; break;
-      case Id::kRightShoulder: x=.945f; y=.085f; r=.041f; break;
-      case Id::kRightTrigger: x=.83f; y=.085f; r=.041f; break;
-      case Id::kBack: x=.415f; y=.087f; r=.039f; break;
-      case Id::kMenu: x=.50f; y=.087f; r=.039f; break;
-      case Id::kStart: x=.585f; y=.087f; r=.049f; break;
-      case Id::kDPadUp: x=.293f; y=.59f; r=.038f; break;
-      case Id::kDPadDown: x=.293f; y=.858f; r=.038f; break;
-      case Id::kDPadLeft: x=.239f; y=.722f; r=.038f; break;
-      case Id::kDPadRight: x=.347f; y=.722f; r=.038f; break;
+    float x=c.centre_x, y=c.centre_y, r=c.radius;
+    switch(c.id) {
+      case Id::kLeftStick: x=.120f; y=.760f; r=.145f; break;
+      case Id::kRightStick: x=.880f; y=.760f; r=.145f; break;
+      case Id::kY: x=.883f; y=.243f; r=.059f; break;
+      case Id::kB: x=.944f; y=.356f; r=.059f; break;
+      case Id::kA: x=.883f; y=.471f; r=.059f; break;
+      case Id::kX: x=.822f; y=.356f; r=.059f; break;
+      case Id::kLeftShoulder: x=.052f; y=.082f; r=.042f; break;
+      case Id::kLeftTrigger: x=.169f; y=.082f; r=.042f; break;
+      case Id::kRightShoulder: x=.947f; y=.082f; r=.042f; break;
+      case Id::kRightTrigger: x=.829f; y=.082f; r=.042f; break;
+      case Id::kBack: x=.414f; y=.082f; r=.040f; break;
+      case Id::kMenu: x=.501f; y=.082f; r=.040f; break;
+      case Id::kStart: x=.586f; y=.082f; r=.049f; break;
+      case Id::kDPadUp: x=.304f; y=.630f; r=.058f; break;
+      case Id::kDPadDown: x=.304f; y=.806f; r=.058f; break;
+      case Id::kDPadLeft: x=.268f; y=.718f; r=.058f; break;
+      case Id::kDPadRight: x=.340f; y=.718f; r=.058f; break;
       default: break;
     }
-    rex::input::touch::SetTouchControlPlacement(c.id, x, y, r * radius_scale);
+    rex::input::touch::SetTouchControlPlacement(c.id,x,y,r*radius_scale);
   }
   rex::input::touch::SaveTouchLayout();
 }
@@ -770,8 +769,8 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
                             ? state.left_x : state.right_x;
         const float y = control.id == rex::input::touch::TouchControlId::kLeftStick
                             ? state.left_y : state.right_y;
-        const ImVec2 thumb(center.x + x * radius * 0.49f,
-                           center.y - y * radius * 0.49f);
+        const ImVec2 thumb(center.x + x * radius * 0.61f,
+                           center.y - y * radius * 0.61f);
         const float thumb_radius = radius * 0.27f;
         draw->AddCircleFilled(thumb, thumb_radius,
                               HudColor(0.10f, 0.12f, 0.13f,
@@ -813,14 +812,14 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
           control.glyph == rex::input::touch::TouchGlyph::kLeft ||
           control.glyph == rex::input::touch::TouchGlyph::kRight;
       if (direction) {
-        const float half = radius * 0.62f;
+        const float half = radius * 0.73f;
         const ImVec2 lo(center.x - half, center.y - half);
         const ImVec2 hi(center.x + half, center.y + half);
         draw->AddRectFilled(lo, hi, fill, half * 0.23f);
         draw->AddRect(lo, hi, HudColor(0.0f, 0.0f, 0.0f, 0.58f),
                       half * 0.23f, 0, line * 2.8f);
         draw->AddRect(lo, hi, outline, half * 0.23f, 0, line * 1.15f);
-        const float tip = radius * 0.32f;
+        const float tip = radius * 0.37f;
         ImVec2 a(center.x, center.y - tip);
         ImVec2 b(center.x - tip, center.y + tip);
         ImVec2 c(center.x + tip, center.y + tip);
@@ -985,479 +984,214 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override {
     RefreshWhenDue();
-    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) {
-      return;
+    const ImVec2 screen=io.DisplaySize;
+    if(screen.x<1.0f||screen.y<1.0f)return;
+    const float u=WolverineUiScale(screen);
+    const bool portrait=screen.y>screen.x;
+    const float w=screen.x,h=screen.y;
+    const float margin=(portrait?20.0f:24.0f)*u;
+    const float x0=margin,x1=w-margin,span=x1-x0;
+    const ImU32 white=HudColor(.93f,.95f,.95f,1);
+    const ImU32 muted=HudColor(.61f,.68f,.72f,1);
+    const ImU32 red=HudColor(.91f,.18f,.09f,1);
+    const ImU32 metal=HudColor(.75f,.83f,.89f,1);
+    const ImU32 gold=HudColor(1,.66f,.30f,1);
+    const ImU32 border=HudColor(.32f,.38f,.41f,.65f);
+    const bool ready=entrypoint_valid_&&entrypoint_matches_build_&&payload_ready_;
+    const ImU32 status=ready?HudColor(.39f,.88f,.55f,1):red;
+    static bool logged=false;
+    if(!logged){
+      logged=true;
+      REXLOG_INFO("XOWUE2iOS cinematic launcher reboot v37, viewport {}x{}, scale {}",
+                  w,h,u);
     }
-
-    const ImVec2 screen = io.DisplaySize;
-    const float shorter = std::min(screen.x, screen.y);
-    const float scale = WolverineUiScale(screen);
-    static std::atomic_bool logged_viewport{false};
-    if (!logged_viewport.exchange(true)) {
-      REXLOG_INFO("Wolverine launcher viewport={}x{} pixels, ui_scale={:.2f}",
-                  screen.x, screen.y, scale);
+    ImGui::SetNextWindowPos(ImVec2(0,0),ImGuiCond_Always);
+    ImGui::SetNextWindowSize(screen,ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(0,0,0,0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
+    ImGui::Begin("##xowue_cinematic_home",nullptr,
+                 ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
+                 ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoBackground);
+    ImDrawList* d=ImGui::GetWindowDrawList();
+    const auto regular=imgui_drawer()->ui_font();
+    const auto semibold=imgui_drawer()->ui_font_semibold();
+    const auto bold=imgui_drawer()->ui_font_bold();
+    auto label=[&](ImFont* f,float pt,float x,float y,ImU32 c,const char* t){
+      DrawLabel(d,f,pt*u,ImVec2(x,y),c,t);
+    };
+    d->AddRectFilledMultiColor(ImVec2(0,0),screen,
+        HudColor(.17f,.027f,.026f,1),HudColor(.044f,.048f,.058f,1),
+        HudColor(.013f,.020f,.030f,1),HudColor(.038f,.025f,.030f,1));
+    // Full-screen metal grain and hairline red streaks.
+    for(int i=0;i<42;++i){
+      const float xx=w*float((i*37)%97)/97.f;
+      d->AddLine(ImVec2(xx,0),ImVec2(xx+w*.052f,h),
+          HudColor(.96f,.39f,.20f,i%7==0?.095f:.021f),.4f*u);
     }
-    const float margin = std::clamp(shorter * 0.045f,
-                                   14.0f * scale, 28.0f * scale);
-    const ImVec2 card_min(margin, margin);
-    const ImVec2 card_max(screen.x - margin, screen.y - margin);
-    const float card_width = card_max.x - card_min.x;
-    const float card_height = card_max.y - card_min.y;
-    const bool landscape = screen.x > screen.y;
-
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.025f, 0.029f, 0.034f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(screen, ImGuiCond_Always);
-    ImGui::Begin("##wolverine_launcher", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
-
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 background = HudColor(0.025f, 0.030f, 0.034f, 1.0f);
-    const ImU32 card = HudColor(0.055f, 0.063f, 0.069f, 1.0f);
-    const ImU32 inset = HudColor(0.035f, 0.043f, 0.048f, 1.0f);
-    const ImU32 panel = HudColor(0.073f, 0.082f, 0.087f, 1.0f);
-    const ImU32 gold = HudColor(0.78f, 0.59f, 0.30f, 1.0f);
-    const ImU32 gold_dim = HudColor(0.49f, 0.36f, 0.19f, 1.0f);
-    const ImU32 muted = HudColor(0.62f, 0.66f, 0.68f, 1.0f);
-    const ImU32 white = HudColor(0.93f, 0.93f, 0.90f, 1.0f);
-    const ImU32 border = HudColor(0.25f, 0.28f, 0.29f, 1.0f);
-    const bool data_ready = entrypoint_valid_ && entrypoint_matches_build_ && payload_ready_;
-    const ImU32 status = data_ready ? HudColor(0.38f, 0.77f, 0.53f, 1.0f)
-                         : entrypoint_present_ && entrypoint_valid_ &&
-                                   !entrypoint_matches_build_
-                             ? HudColor(0.92f, 0.49f, 0.20f, 1.0f)
-                             : HudColor(0.81f, 0.34f, 0.22f, 1.0f);
-
-    draw->AddRectFilled(ImVec2(0.0f, 0.0f), screen, background);
-    if (landscape) {
-      for (int i = 0; i < 6; ++i) {
-        const float y = float(i) * screen.y / 6.0f;
-        draw->AddRectFilled(ImVec2(0.0f, y),
-                            ImVec2(screen.x, y + screen.y / 6.0f),
-                            HudColor(0.035f + float(i) * 0.0012f,
-                                     0.039f + float(i) * 0.0011f,
-                                     0.044f + float(i) * 0.0010f, 1.0f));
+    const float top=(portrait?40.0f:21.0f)*u;
+    DrawClawMark(d,ImVec2(x0,top),34*u,gold,2.2f*u);
+    label(semibold,11,x0+59*u,top+1*u,white,"MARVEL  /  X-MEN ORIGINS");
+    label(regular,9,x0+59*u,top+22*u,muted,"THE WOLVERINE  /  2009");
+    NSString* v=[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
+    const std::string build=std::string("NATIVE ARM64 / ")+(v?[v UTF8String]:"37");
+    const ImVec2 ext=semibold->CalcTextSizeA(9*u,FLT_MAX,0,build.c_str());
+    label(semibold,9,x1-ext.x,top+4*u,metal,build.c_str());
+    const float topLine=top+54*u;
+    d->AddLine(ImVec2(x0,topLine),ImVec2(x1,topLine),border,u);
+    d->AddLine(ImVec2(x0,topLine),ImVec2(x0+66*u,topLine),red,3*u);
+    const float heroY=topLine+14*u;
+    const float sideX=portrait?x0:(x0+span*.59f);
+    const float sideW=portrait?span:(x1-sideX);
+    const float heroW=portrait?span:(sideX-x0-24*u);
+    const float playH=(portrait?66.0f:65.0f)*u;
+    const float settingsH=(portrait?52.0f:51.0f)*u;
+    const float lastY=h-(portrait?26.0f:23.0f)*u-playH;
+    const float settingsY=lastY-11*u-settingsH;
+    const float infoY=portrait?settingsY-180*u:heroY+12*u;
+    const float heroH=portrait?(infoY-heroY-13*u):(h-heroY-27*u);
+    ImVec2 heroA(x0,heroY),heroB(x0+heroW,heroY+heroH);
+    d->AddRectFilledMultiColor(heroA,heroB,
+        HudColor(.24f,.04f,.032f,1),HudColor(.06f,.054f,.06f,1),
+        HudColor(.018f,.023f,.03f,1),HudColor(.10f,.027f,.03f,1));
+    d->PushClipRect(heroA,heroB,true);
+    const float cx=x0+heroW*.61f, cy=heroY+heroH*.43f;
+    ImVec2 figure[5] = {
+      ImVec2(cx-heroW*.26f,cy+heroH*.26f),
+      ImVec2(cx-heroW*.11f,cy-heroH*.22f),
+      ImVec2(cx+heroW*.09f,cy-heroH*.26f),
+      ImVec2(cx+heroW*.22f,cy+heroH*.12f),
+      ImVec2(cx+heroW*.29f,cy+heroH*.48f)};
+    d->AddConvexPolyFilled(figure,5,HudColor(.018f,.023f,.028f,.78f));
+    for(int k=0;k<3;++k) {
+      const float sx=cx+heroW*(k-1)*.126f;
+      const ImVec2 a(sx,heroY+heroH*.05f);
+      const ImVec2 z(sx+heroW*.36f,heroY+heroH*.78f);
+      d->AddLine(ImVec2(a.x+5*u,a.y+3*u),ImVec2(z.x+5*u,z.y+3*u),
+                 HudColor(0,0,0,.68f),13*u);
+      d->AddLine(a,z,HudColor(.42f,.49f,.55f,.82f),9*u);
+      d->AddLine(ImVec2(a.x-2*u,a.y),ImVec2(z.x-2*u,z.y),
+                 HudColor(.85f,.91f,.96f,1),2.3f*u);
+      d->AddLine(ImVec2(a.x+2.5f*u,a.y),ImVec2(z.x+2.5f*u,z.y),
+                 HudColor(1,.37f,.18f,.56f),1.2f*u);
+    }
+    for(int k=0;k<34;++k){
+      float px=x0+heroW*float((k*43)%97)/97.f;
+      float py=heroY+heroH*float((k*29)%91)/91.f;
+      d->AddCircleFilled(ImVec2(px,py),(1+k%3)*.42f*u,
+             HudColor(1,.44f,.22f,k%4==0?.42f:.14f),8);
+    }
+    d->AddRectFilledMultiColor(ImVec2(x0,heroY+heroH*.46f),heroB,
+        HudColor(.014f,.019f,.024f,.01f),HudColor(.014f,.019f,.024f,.01f),
+        HudColor(.009f,.014f,.022f,1),HudColor(.009f,.014f,.022f,1));
+    label(semibold,12,x0+19*u,heroY+18*u,gold,"A ORIGEM DE LOGAN");
+    const float titleY=heroY+heroH-(portrait?135.f:135.f)*u;
+    label(bold,portrait?39:48,x0+18*u+2*u,titleY+3*u,
+          HudColor(0,0,0,.8f),"WOLVERINE");
+    label(bold,portrait?39:48,x0+18*u,titleY,white,"WOLVERINE");
+    d->AddLine(ImVec2(x0+24*u,titleY+(portrait?57:70)*u),
+               ImVec2(x0+164*u,titleY+(portrait?57:70)*u),red,3*u);
+    label(semibold,10,x0+19*u,heroY+heroH-47*u,metal,
+          "RECOMPILAÇÃO ESTÁTICA  /  iOS 26");
+    label(regular,9,x0+19*u,heroY+heroH-25*u,muted,
+          "XBOX 360  /  NÚCLEO ARM64 NATIVO");
+    d->PopClipRect();
+    d->AddRect(heroA,heroB,HudColor(.54f,.25f,.18f,.60f),7*u,0,u);
+    // Precise state and content, not a wall of statistic cards.
+    const float iy=portrait?infoY:(heroY+17*u);
+    const float ix=sideX,iw=sideW;
+    const float statusH=(portrait?54:78)*u;
+    d->AddRectFilled(ImVec2(ix,iy),ImVec2(ix+iw,iy+statusH),
+                     HudColor(.035f,.050f,.056f,.95f),9*u);
+    d->AddRect(ImVec2(ix,iy),ImVec2(ix+iw,iy+statusH),border,9*u,0,u);
+    d->AddCircleFilled(ImVec2(ix+21*u,iy+19*u),4*u,status,18);
+    label(semibold,9,ix+33*u,iy+11*u,status,"ESTADO  /  VERIFICAÇÃO");
+    const char* state=!entrypoint_present_?"JOGO NÃO ENCONTRADO":
+                      !entrypoint_valid_?"XEX INVÁLIDO":
+                      !entrypoint_matches_build_?"XEX INCOMPATÍVEL":
+                      !payload_ready_?"DADOS INCOMPLETOS":"PRONTO PARA JOGAR";
+    label(bold,portrait?18:21,ix+17*u,iy+(portrait?30:41)*u,white,state);
+    const float pathY=iy+statusH+12*u;
+    label(semibold,9,ix+2*u,pathY,muted,"ARQUIVOS DETECTADOS");
+    d->PushClipRect(ImVec2(ix,pathY+19*u),ImVec2(ix+iw,pathY+47*u),true);
+    const std::string root=RelativeGamePath();
+    label(semibold,11,ix+2*u,pathY+20*u,white,root.c_str());
+    d->PopClipRect();
+    d->AddLine(ImVec2(ix,pathY+48*u),ImVec2(ix+iw,pathY+48*u),border,.8f*u);
+    const std::string files=std::to_string(location_.payload.files);
+    const std::string total=HumanSize(location_.payload.bytes);
+    const char* vals[]={files.c_str(),total.c_str(),HasXexp()?"UPDATE":"BASE"};
+    const char* keys[]={"ARQUIVOS","TAMANHO","PACOTE"};
+    const float metricsY=pathY+57*u;
+    for(int k=0;k<3;++k){
+      const float cx=ix+iw*k/3;
+      if(k)d->AddLine(ImVec2(cx,metricsY),ImVec2(cx,metricsY+39*u),
+                      border,.8f*u);
+      label(semibold,8,cx+7*u,metricsY,muted,keys[k]);
+      label(bold,portrait?12:15,cx+7*u,metricsY+20*u,white,vals[k]);
+    }
+    auto button=[&](const char* id,float y,float bh,bool primary,bool enabled,
+                    const char* headline,const char* secondary)->bool{
+      ImGui::SetCursorScreenPos(ImVec2(sideX,y));
+      ImGui::InvisibleButton(id,ImVec2(sideW,bh));
+      const bool hovered=ImGui::IsItemHovered();
+      const bool held=ImGui::IsItemActive();
+      const bool click=enabled&&ImGui::IsItemClicked();
+      ImVec2 lo(sideX,y),hi(sideX+sideW,y+bh);
+      ImU32 fill=primary?
+          (held?HudColor(.57f,.12f,.06f,1):
+           hovered?HudColor(1,.38f,.14f,1):HudColor(.85f,.19f,.075f,1)):
+          (held?HudColor(.12f,.17f,.20f,1):
+           hovered?HudColor(.095f,.12f,.14f,1):HudColor(.056f,.074f,.083f,1));
+      d->AddRectFilled(lo,hi,fill,10*u);
+      d->AddRect(lo,hi,primary?HudColor(1,.63f,.42f,.68f):border,
+                 10*u,0,u);
+      if(primary)for(int k=0;k<3;++k){
+        float cx=hi.x-(36+k*11)*u;
+        d->AddLine(ImVec2(cx,y+11*u),ImVec2(cx+19*u,hi.y-11*u),
+                   HudColor(1,.88f,.73f,.20f),2*u);
       }
-    } else {
-      draw->AddRectFilledMultiColor(
-          ImVec2(0.0f, 0.0f), screen,
-          HudColor(0.15f, 0.030f, 0.027f, 0.66f),
-          HudColor(0.070f, 0.029f, 0.030f, 0.48f),
-          HudColor(0.025f, 0.029f, 0.034f, 0.98f),
-          HudColor(0.035f, 0.030f, 0.032f, 0.96f));
-      DrawClawMark(draw,
-                   ImVec2(screen.x - margin - 116.0f * scale,
-                          margin + 18.0f * scale),
-                   142.0f * scale,
-                   HudColor(0.95f, 0.26f, 0.16f, 0.10f), 5.0f * scale);
+      label(bold,primary?18:15,sideX+18*u,
+            y+(primary?10:8)*u,enabled?white:muted,headline);
+      label(semibold,primary?9:10,sideX+18*u,
+            y+(primary?39:30)*u,muted,secondary);
+      return click;
+    };
+    const float sy=portrait?settingsY:(h-180*u);
+    const float py=portrait?lastY:(h-110*u);
+    const bool settingsClicked=button("##xowue_settings",sy,settingsH,
+        false,true,"CONFIGURAÇÕES","GRÁFICOS / FPS / HUD / CONTROLES / ÁUDIO");
+    const bool playClicked=button("##xowue_start",py,playH,true,
+        ready&&!(settings_open_&&settings_open_()),
+        ready?"INICIAR WOLVERINE":"ARQUIVOS INCOMPLETOS",
+        ready?"XEX2 VERIFICADO  /  PRONTO PARA EXECUTAR":
+              "CONFIRA O DIRETÓRIO ANTES DE INICIAR");
+    if(!launch_error_.empty()){
+      label(semibold,10,sideX,sy-17*u,red,launch_error_.c_str());
     }
-    if (landscape) {
-      draw->AddRectFilled(card_min, card_max, card, 18.0f * scale);
-      draw->AddRect(card_min, card_max, border, 18.0f * scale, 0, 1.0f * scale);
-    } else {
-      draw->AddRectFilled(card_min, card_max,
-                          HudColor(0.025f, 0.030f, 0.034f, 0.25f),
-                          20.0f * scale);
-      draw->AddRect(card_min, card_max,
-                    HudColor(0.46f, 0.28f, 0.22f, 0.30f),
-                    20.0f * scale, 0, 1.0f * scale);
-    }
-
-    bool launch_clicked = false;
-    bool settings_clicked = false;
-    ImVec2 button_min;
-    ImVec2 button_size;
-    ImVec2 settings_button_min;
-    ImVec2 settings_button_size;
-
-    if (landscape) {
-      const float left_width = card_width * 0.43f;
-      const float split_x = card_min.x + left_width;
-      const float pad = 38.0f * scale;
-      draw->AddLine(ImVec2(split_x, card_min.y + 28.0f * scale),
-                    ImVec2(split_x, card_max.y - 28.0f * scale), border,
-                    1.0f * scale);
-
-      DrawClawMark(draw,
-                   ImVec2(split_x - 282.0f * scale,
-                          card_min.y + 154.0f * scale),
-                   210.0f * scale,
-                   HudColor(0.72f, 0.43f, 0.19f, 0.13f), 10.0f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 82.0f * scale), muted,
-                "MARVEL  /  2009");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 54.0f * scale,
-                ImVec2(card_min.x + pad - 2.0f * scale,
-                       card_min.y + 125.0f * scale), white, "WOLVERINE");
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 17.0f * scale,
-                ImVec2(card_min.x + pad, card_min.y + 207.0f * scale), gold,
-                "X-MEN ORIGINS");
-
-      const float badge_y = card_min.y + 304.0f * scale;
-      const ImVec2 badge_min(card_min.x + pad, badge_y);
-      const ImVec2 badge_max(split_x - pad, badge_y + 78.0f * scale);
-      draw->AddRectFilled(badge_min, badge_max, inset, 8.0f * scale);
-      draw->AddRect(badge_min, badge_max, border, 8.0f * scale, 0,
-                    0.8f * scale);
-      draw->AddRectFilled(ImVec2(badge_min.x, badge_min.y),
-                          ImVec2(badge_min.x + 3.0f * scale, badge_max.y),
-                          gold_dim, 1.5f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 12.0f * scale,
-                ImVec2(badge_min.x + 18.0f * scale,
-                       badge_min.y + 14.0f * scale), gold, "PORT NATIVO iOS");
-      DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(badge_min.x + 18.0f * scale,
-                       badge_min.y + 43.0f * scale), white,
-                "RECOMPILAÇÃO AOT  /  ARM64");
-      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
-                ImVec2(card_min.x + pad, card_max.y - 57.0f * scale), muted,
-                "iOS 26  ·  BUILD NATIVO PARA iPHONE");
-
-      const float right_x = split_x + 38.0f * scale;
-      const float right_width = card_max.x - right_x - 38.0f * scale;
-      const float status_y = card_min.y + 42.0f * scale;
-      const ImVec2 status_min(right_x, status_y);
-      const ImVec2 status_max(right_x + right_width,
-                              status_y + 74.0f * scale);
-      draw->AddRectFilled(status_min, status_max, inset, 10.0f * scale);
-      draw->AddCircleFilled(ImVec2(right_x + 20.0f * scale,
-                                   status_y + 23.0f * scale),
-                            4.0f * scale, status, 20);
-      const char* headline = !entrypoint_present_ ? "ARQUIVOS DO JOGO NÃO ENCONTRADOS"
-                              : !entrypoint_valid_ ? "DEFAULT.XEX INVÁLIDO"
-                              : !payload_ready_ ? "DADOS DO JOGO INCOMPLETOS"
-                                                : "ARQUIVOS DO JOGO VALIDADOS";
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-                ImVec2(right_x + 34.0f * scale, status_y + 12.0f * scale),
-                status, headline);
-      const std::string executable_detail = entrypoint_valid_
-          ? "default.xex  ·  XEX2"
-          : "A entrada do jogo ainda não foi encontrada";
-      DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(right_x + 18.0f * scale, status_y + 43.0f * scale),
-                muted, executable_detail.c_str());
-
-      const std::string root_label = RelativeGamePath();
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
-                ImVec2(right_x, card_min.y + 162.0f * scale), muted,
-                "LOCAL DOS DADOS");
-      const ImVec2 path_min(right_x, card_min.y + 184.0f * scale);
-      const ImVec2 path_max(right_x + right_width,
-                            path_min.y + 68.0f * scale);
-      draw->AddRectFilled(path_min, path_max, panel, 8.0f * scale);
-      draw->AddRect(path_min, path_max, border, 8.0f * scale, 0,
-                    0.8f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font(), 13.0f * scale,
-                ImVec2(path_min.x + 17.0f * scale,
-                       path_min.y + 24.0f * scale), white, root_label.c_str());
-
-      const float metric_y = card_min.y + 296.0f * scale;
-      const float gap = 11.0f * scale;
-      const float metric_width = (right_width - 2.0f * gap) / 3.0f;
-      const float metric_height = 112.0f * scale;
-      const std::string file_count = std::to_string(location_.payload.files);
-      const std::string total_size = HumanSize(location_.payload.bytes);
-      const std::string update_state = HasXexp() ? "ENCONTRADO" : "OPCIONAL";
-      const auto draw_metric = [&](int index, const char* title,
-                                   const std::string& value) {
-        const float x = right_x + float(index) * (metric_width + gap);
-        const ImVec2 lo(x, metric_y);
-        const ImVec2 hi(x + metric_width, metric_y + metric_height);
-        draw->AddRectFilled(lo, hi, inset, 8.0f * scale);
-        draw->AddRect(lo, hi, border, 8.0f * scale, 0, 0.8f * scale);
-        DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
-                  ImVec2(x + 14.0f * scale, metric_y + 15.0f * scale),
-                  muted, title);
-        DrawLabel(draw, imgui_drawer()->ui_font_bold(), 21.0f * scale,
-                  ImVec2(x + 14.0f * scale, metric_y + 52.0f * scale),
-                  white, value.c_str());
-      };
-      draw_metric(0, "ARQUIVOS", file_count);
-      draw_metric(1, "CONTEÚDO", total_size);
-      draw_metric(2, "ATUALIZAÇÃO", update_state);
-
-      const float port_y = card_min.y + 470.0f * scale;
-      const ImVec2 port_min(right_x, port_y);
-      const ImVec2 port_max(right_x + right_width,
-                            port_y + 176.0f * scale);
-      draw->AddRectFilled(port_min, port_max, inset, 10.0f * scale);
-      draw->AddRect(port_min, port_max, border, 10.0f * scale, 0,
-                    0.8f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
-                ImVec2(port_min.x + 18.0f * scale,
-                       port_min.y + 18.0f * scale), gold,
-                "PORT NATIVO PARA iOS");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 22.0f * scale,
-                ImVec2(port_min.x + 18.0f * scale,
-                       port_min.y + 49.0f * scale), white,
-                "RECOMPILAÇÃO AOT ARM64");
-      DrawLabel(draw, imgui_drawer()->ui_font(), 12.0f * scale,
-                ImVec2(port_min.x + 18.0f * scale,
-                       port_min.y + 91.0f * scale), muted,
-                "XEX2  →  CÓDIGO NATIVO  →  iOS 26");
-      DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(right_x, card_max.y - 59.0f * scale), muted,
-                "PASTA CONFERIDA AUTOMATICAMENTE");
-
-      const float action_gap = 12.0f * scale;
-      const float action_width = (right_width - action_gap) * 0.5f;
-      button_size = ImVec2(action_width, 58.0f * scale);
-      settings_button_size = ImVec2(action_width, 58.0f * scale);
-      const float action_y = card_max.y - button_size.y - 25.0f * scale;
-      settings_button_min = ImVec2(right_x, action_y);
-      button_min = ImVec2(right_x + action_width + action_gap, action_y);
-    } else {
-      // XOWUE2iOS cinematic cover; portrait sizes are iOS physical points
-      // mapped to ImGui framebuffer pixels by WolverineUiScale().
-      const float pad = 24.0f * scale, gap = 12.0f * scale;
-      const float width = card_width - pad * 2.0f;
-      const float half_button = (width - 10.0f * scale) * 0.5f;
-      button_size = ImVec2(half_button, 60.0f * scale);
-      settings_button_size = button_size;
-      const float action_y = card_max.y - 20.0f * scale - button_size.y;
-      settings_button_min = ImVec2(card_min.x + pad, action_y);
-      button_min = ImVec2(settings_button_min.x + half_button + 10.0f * scale,
-                          action_y);
-      const ImVec2 top_left(card_min.x + pad, card_min.y + 13.0f * scale);
-      const float status_h = 95.0f * scale;
-      const float data_h = 68.0f * scale;
-      const float metrics_h = 74.0f * scale;
-      const float hero_h = std::max(165.0f * scale,
-          action_y - top_left.y - status_h - data_h - metrics_h
-          - 4.0f * gap - 16.0f * scale);
-      const ImVec2 hero_end(top_left.x + width, top_left.y + hero_h);
-      const ImU32 bronze = HudColor(0.97f, 0.67f, 0.34f, 1.0f);
-      const ImU32 adamantium = HudColor(0.78f, 0.86f, 0.90f, 1.0f);
-      draw->AddRectFilledMultiColor(
-          top_left, hero_end,
-          HudColor(0.22f, 0.035f, 0.032f, 1.0f),
-          HudColor(0.07f, 0.028f, 0.033f, 1.0f),
-          HudColor(0.016f, 0.022f, 0.027f, 1.0f),
-          HudColor(0.11f, 0.032f, 0.034f, 1.0f));
-      draw->PushClipRect(top_left, hero_end, true);
-      for (int slash = 0; slash < 3; ++slash) {
-        const ImVec2 a(top_left.x + width * (0.43f + slash * 0.13f),
-                       top_left.y + hero_h * 0.10f);
-        const ImVec2 z(a.x + width * 0.36f, a.y + hero_h * 0.61f);
-        draw->AddLine(ImVec2(a.x + 4.0f * scale, a.y),
-                      ImVec2(z.x + 4.0f * scale, z.y),
-                      HudColor(0, 0, 0, 0.60f), 13.0f * scale);
-        draw->AddLine(a, z, HudColor(0.40f, 0.47f, 0.52f, 0.86f),
-                      8.0f * scale);
-        draw->AddLine(ImVec2(a.x - 2.0f * scale, a.y),
-                      ImVec2(z.x - 2.0f * scale, z.y),
-                      adamantium, 2.2f * scale);
-      }
-      draw->AddRectFilledMultiColor(
-          ImVec2(top_left.x, top_left.y + hero_h * 0.49f), hero_end,
-          HudColor(0.02f, 0.02f, 0.03f, 0.0f),
-          HudColor(0.02f, 0.02f, 0.03f, 0.0f),
-          HudColor(0.015f, 0.02f, 0.025f, 0.99f),
-          HudColor(0.015f, 0.02f, 0.025f, 0.99f));
-      const float tx = top_left.x + 17.0f * scale;
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
-                ImVec2(tx, top_left.y + 18.0f * scale), bronze,
-                "MARVEL  /  X-MEN ORIGINS  /  2009");
-      draw->AddLine(ImVec2(tx, top_left.y + 41.0f * scale),
-                    ImVec2(tx + 55.0f * scale, top_left.y + 41.0f * scale),
-                    HudColor(0.98f, 0.26f, 0.10f, 1.0f), 3.0f * scale);
-      const float ty = top_left.y + hero_h * 0.55f;
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-                ImVec2(tx, ty - 25.0f * scale), bronze,
-                "A ORIGEM DE LOGAN");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 38.0f * scale,
-                ImVec2(tx, ty), white, "WOLVERINE");
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.0f * scale,
-                ImVec2(tx, ty + 53.0f * scale), adamantium,
-                "RECOMPILAÇÃO NATIVA  /  iOS ARM64");
-      draw->PopClipRect();
-      draw->AddRect(top_left, hero_end,
-                    HudColor(0.55f, 0.25f, 0.18f, 0.67f), 10.0f * scale);
-
-      const ImVec2 ready_lo(top_left.x, hero_end.y + gap);
-      const ImVec2 ready_hi(top_left.x + width, ready_lo.y + status_h);
-      draw->AddRectFilled(ready_lo, ready_hi, inset, 9.0f * scale);
-      draw->AddRect(ready_lo, ready_hi, border, 9.0f * scale);
-      draw->AddRectFilled(ImVec2(ready_lo.x, ready_lo.y + 12.0f * scale),
-                          ImVec2(ready_lo.x + 4.0f * scale,
-                                 ready_hi.y - 12.0f * scale), status);
-      const char* state_label = !entrypoint_present_ ? "ARQUIVOS AUSENTES"
-                                 : !entrypoint_valid_ ? "XEX INVÁLIDO"
-                                 : !entrypoint_matches_build_ ? "XEX INCOMPATÍVEL"
-                                 : !payload_ready_ ? "DADOS INCOMPLETOS"
-                                                   : "PRONTO PARA JOGAR";
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
-                ImVec2(ready_lo.x + 17.0f * scale,
-                       ready_lo.y + 13.0f * scale), status, "SISTEMA  /  ESTADO");
-      DrawLabel(draw, imgui_drawer()->ui_font_bold(), 21.0f * scale,
-                ImVec2(ready_lo.x + 17.0f * scale,
-                       ready_lo.y + 36.0f * scale), white, state_label);
-      DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-                ImVec2(ready_lo.x + 17.0f * scale,
-                       ready_lo.y + 70.0f * scale), muted,
-                data_ready ? "XEX2 verificado  /  conteúdo disponível"
-                           : "Confira os dados externos antes de iniciar");
-
-      const ImVec2 path_lo(top_left.x, ready_hi.y + gap);
-      const ImVec2 path_hi(top_left.x + width, path_lo.y + data_h);
-      draw->AddRectFilled(path_lo, path_hi, panel, 9.0f * scale);
-      draw->AddRect(path_lo, path_hi, border, 9.0f * scale);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.5f * scale,
-                ImVec2(path_lo.x + 14.0f * scale,
-                       path_lo.y + 11.0f * scale), bronze,
-                "BIBLIOTECA DO JOGO");
-      draw->PushClipRect(ImVec2(path_lo.x + 12.0f * scale, path_lo.y),
-                         ImVec2(path_hi.x - 8.0f * scale, path_hi.y), true);
-      const std::string detected_path = RelativeGamePath();
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 11.5f * scale,
-                ImVec2(path_lo.x + 14.0f * scale,
-                       path_lo.y + 34.0f * scale), white, detected_path.c_str());
-      draw->PopClipRect();
-
-      const float facts_y = path_hi.y + gap, cell_gap = 8.0f * scale;
-      const float cell_w = (width - cell_gap * 2.0f) / 3.0f;
-      const auto fact = [&](int n, const char* title, const char* value) {
-        const float x = top_left.x + n * (cell_w + cell_gap);
-        const ImVec2 lo(x, facts_y), hi(x + cell_w, facts_y + metrics_h);
-        draw->AddRectFilled(lo, hi, inset, 8.0f * scale);
-        draw->AddRect(lo, hi, border, 8.0f * scale);
-        DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.0f * scale,
-                  ImVec2(x + 10.0f * scale, facts_y + 11.0f * scale),
-                  muted, title);
-        DrawLabel(draw, imgui_drawer()->ui_font_bold(), 17.0f * scale,
-                  ImVec2(x + 10.0f * scale, facts_y + 39.0f * scale),
-                  white, value);
-      };
-      const std::string files = std::to_string(location_.payload.files);
-      const std::string size = HumanSize(location_.payload.bytes);
-      fact(0, "ARQUIVOS", files.c_str());
-      fact(1, "TAMANHO", size.c_str());
-      fact(2, "PACOTE", HasXexp() ? "UPDATE" : "BASE");
-      static const std::string build = [] {
-        NSString* v = [[NSBundle mainBundle]
-            objectForInfoDictionaryKey:@"CFBundleVersion"];
-        const char* utf8 = v ? [v UTF8String] : nullptr;
-        return std::string(utf8 ? utf8 : "LOCAL");
-      }();
-      const std::string footer = "XOWUE2iOS  /  ARM64 AOT  /  BUILD " + build;
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 9.0f * scale,
-                ImVec2(top_left.x, facts_y + metrics_h + 10.0f * scale),
-                muted, footer.c_str());
-    }
-    ImGui::SetCursorScreenPos(settings_button_min);
-    ImGui::InvisibleButton("##wolverine_launcher_settings",
-                           settings_button_size);
-    const bool settings_is_open = settings_open_ && settings_open_();
-    settings_clicked = ImGui::IsItemClicked() && !settings_is_open;
-    const bool settings_hovered = ImGui::IsItemHovered();
-    const bool settings_active = ImGui::IsItemActive();
-    const ImU32 settings_fill = settings_active
-                                    ? HudColor(0.35f, 0.12f, 0.07f, 1.0f)
-                                : settings_hovered
-                                    ? HudColor(0.14f, 0.10f, 0.075f, 1.0f)
-                                    : HudColor(0.075f, 0.070f, 0.065f, 1.0f);
-    draw->AddRectFilled(
-        settings_button_min,
-        ImVec2(settings_button_min.x + settings_button_size.x,
-               settings_button_min.y + settings_button_size.y),
-        settings_fill, 9.0f * scale);
-    draw->AddRect(
-        settings_button_min,
-        ImVec2(settings_button_min.x + settings_button_size.x,
-               settings_button_min.y + settings_button_size.y),
-        HudColor(0.65f, 0.49f, 0.27f, 0.85f), 9.0f * scale, 0,
-        1.0f * scale);
-    const char* settings_label = "CONFIGURAÇÕES";
-    const float settings_label_size = 11.0f * scale;
-    const ImVec2 settings_label_extent =
-        imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
-            settings_label_size, FLT_MAX,
-            settings_button_size.x - 20.0f * scale, settings_label);
-    draw->AddText(
-        imgui_drawer()->ui_font_semibold(), settings_label_size,
-        ImVec2(settings_button_min.x +
-                   (settings_button_size.x - settings_label_extent.x) * 0.5f,
-               settings_button_min.y +
-                   (settings_button_size.y - settings_label_extent.y) * 0.5f),
-        HudColor(0.93f, 0.72f, 0.42f, 1.0f), settings_label);
-    if (settings_hovered) ImGui::SetTooltip("Ajustar antes de iniciar");
-
-    ImGui::SetCursorScreenPos(button_min);
-    ImGui::InvisibleButton("##wolverine_launch_button", button_size);
-    launch_clicked = ImGui::IsItemClicked() && data_ready &&
-                     !(settings_open_ && settings_open_());
-    const bool hovered = ImGui::IsItemHovered();
-    const bool active = ImGui::IsItemActive();
-    const ImU32 button_color = !data_ready
-                                   ? HudColor(0.14f, 0.16f, 0.16f, 1.0f)
-                               : active ? HudColor(0.62f, 0.17f, 0.09f, 1.0f)
-                               : hovered ? HudColor(1.00f, 0.43f, 0.20f, 1.0f)
-                                         : HudColor(0.91f, 0.30f, 0.12f, 1.0f);
-    draw->AddRectFilled(button_min,
-                        ImVec2(button_min.x + button_size.x,
-                               button_min.y + button_size.y),
-                        button_color, 9.0f * scale);
-    draw->AddRect(button_min,
-                  ImVec2(button_min.x + button_size.x,
-                         button_min.y + button_size.y),
-                  HudColor(1.00f, 0.62f, 0.42f, data_ready ? 0.55f : 0.14f),
-                  9.0f * scale);
-    const char* button_label = !entrypoint_valid_ ? "AGUARDANDO ARQUIVOS"
-                               : !entrypoint_matches_build_ ? "XEX NÃO COMPATÍVEL"
-                               : !payload_ready_ ? "DADOS INCOMPLETOS"
-                                                 : "INICIAR O JOGO";
-    const float label_size = 16.0f * scale;
-    const ImVec2 label_extent = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
-        label_size, FLT_MAX, button_size.x - 20.0f * scale, button_label);
-    draw->AddText(imgui_drawer()->ui_font_bold(), label_size,
-                  ImVec2(button_min.x + (button_size.x - label_extent.x) * 0.5f,
-                         button_min.y + (button_size.y - label_extent.y) * 0.5f),
-                  data_ready ? HudColor(0.08f, 0.07f, 0.06f, 1.0f) : muted,
-                  button_label);
-
-    if (!launch_error_.empty()) {
-      DrawLabel(draw, imgui_drawer()->ui_font(), 11.0f * scale,
-                ImVec2(button_min.x, button_min.y - 20.0f * scale),
-                HudColor(0.92f, 0.42f, 0.29f, 1.0f), launch_error_.c_str());
-    }
-
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
-
-    if (settings_clicked && open_settings_) {
-      REXLOG_INFO("Wolverine launcher: abriu ajustes antes do jogo");
+    if(settingsClicked&&open_settings_&&!(settings_open_&&settings_open_())){
+      REXLOG_INFO("XOWUE2iOS launcher: settings opened before game");
       open_settings_();
       return;
     }
-
-    if (launch_clicked) {
-      REXLOG_INFO("Wolverine launcher: toque em iniciar recebido");
+    if(playClicked){
       Refresh(true);
       launch_error_.clear();
-      if (!entrypoint_valid_ || !entrypoint_matches_build_ || !payload_ready_) {
-        launch_error_ = entrypoint_valid_ && !entrypoint_matches_build_
-                            ? "default.xex não corresponde ao código ARM64 desta IPA."
-                            : "A pasta detectada ainda não contém os dados do jogo.";
+      if(!entrypoint_valid_||!entrypoint_matches_build_||!payload_ready_){
+        launch_error_="O XEX não corresponde à build ou os dados estão incompletos.";
         return;
       }
-      if (!PrepareEntrypointAtRoot(location_, &launch_error_)) {
-        return;
-      }
-      paths_.game_data_root = location_.root;
-      REXLOG_INFO("Wolverine data-root preflight: root={}, entrypoint={}, xex_sha256={}, build_xex_sha256={}, payload_files={}, payload_bytes={}, default.xexp={}",
-                  location_.root.string(), location_.entrypoint.string(),
-                  actual_xex_sha256_, ExpectedXexSha256(),
-                  location_.payload.files, location_.payload.bytes,
-                  std::filesystem::is_regular_file(location_.root / "default.xexp"));
-      auto resume = std::move(resume_);
-      auto paths = std::move(paths_);
+      if(!PrepareEntrypointAtRoot(location_,&launch_error_))return;
+      paths_.game_data_root=location_.root;
+      REXLOG_INFO("XOWUE2iOS launcher v37: game launch root={}, files={}, bytes={}, xex_sha256={}",
+                  location_.root.string(),location_.payload.files,
+                  location_.payload.bytes,actual_xex_sha256_);
+      auto cont=std::move(resume_);
+      auto p=std::move(paths_);
       Close();
-      if (resume) {
-        resume(std::move(paths));
-      }
+      if(cont)cont(std::move(p));
     }
   }
 
@@ -2209,7 +1943,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   paths.user_data_root = user_root;
   paths.cache_root = cache_root;
 
-  const auto touch_layout_path = user_root / "wolverine_touch_layout_v4.txt";
+  const auto touch_layout_path = user_root / "wolverine_touch_layout_v5.txt";
   error.clear();
   touch_layout_needs_viewport_fit_ =
       !std::filesystem::is_regular_file(touch_layout_path, error) || error;
@@ -2235,7 +1969,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // This changes GPU texture synchronization, NOT native ARM64 AOT execution.
   REXCVAR_SET(direct_host_resolve, false);
   REXCVAR_SET(vulkan_direct_resolve_fast32, false);
-  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 8);
+  REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 4);
   REXCVAR_SET(vulkan_reuse_unchanged_draw_bindings, false);
   REXCVAR_SET(vulkan_reuse_transient_texture_descriptors, false);
 
@@ -2289,7 +2023,8 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                 });
               });
               REXLOG_INFO(
-                  "Wolverine renderer profile: direct_host_resolve={} direct_resolve_fast32={} gpu_trace_frames={} draw_binding_cache={} transient_descriptor_cache={} fps_cap={} resolution_scale={} draw_scale_x={} draw_scale_y={}",
+                  "Wolverine renderer profile: path={} direct_host_resolve={} direct_resolve_fast32={} gpu_trace_frames={} draw_binding_cache={} transient_descriptor_cache={} fps_cap={} resolution_scale={} draw_scale_x={} draw_scale_y={}",
+                  REXCVAR_GET(render_target_path_vulkan),
                   REXCVAR_GET(direct_host_resolve),
                   REXCVAR_GET(vulkan_direct_resolve_fast32),
                   REXCVAR_GET(vulkan_gpu_timestamp_trace_frames),

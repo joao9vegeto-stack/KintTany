@@ -411,6 +411,8 @@ bool UseGuestFrameCap() {
                 "          f.control = ControlAt(f.x, f.y, aspect);",
                 "          f.x = e.tfinger.x;\n"
                 "          f.y = e.tfinger.y;\n"
+                "          f.down_x = f.x;\n"
+                "          f.down_y = f.y;\n"
                 "          f.aspect = aspect;\n"
                 "          f.control = ControlAt(f.x, f.y, aspect);",
                 "          f.aspect = aspect;",
@@ -460,8 +462,13 @@ bool UseGuestFrameCap() {
             (
                 "    float dx = (f.x - c.centre_x) * aspect / travel;",
                 "    const float aspect = f.aspect > 0.0f ? f.aspect : WindowAspect();\n"
-                "    float dx = (f.x - c.centre_x) * aspect / travel;",
+                "    float dx = (f.x - f.down_x) * aspect / travel;",
                 "f.aspect > 0.0f ? f.aspect : WindowAspect()",
+            ),
+            (
+                "    float dy = -(f.y - c.centre_y) / travel;",
+                "    float dy = -(f.y - f.down_y) / travel;",
+                "f.y - f.down_y",
             ),
             (
                 "  const TouchVisualState s = Sample();",

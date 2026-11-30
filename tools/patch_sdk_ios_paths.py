@@ -77,6 +77,8 @@ std::vector<std::string> BuildIOSArguments() {
       // This SDK fork's stock iOS profile enables Skate 3's native scene
       // renderer and suppresses portions of the emulated Xenos draws. Wolverine
       // has no Skate 3 scene renderer, so leave every draw on the guest path.
+      "--render_target_path_vulkan=fsi",
+      "--vulkan_allow_inexact_rt_transfers=false",
       "--skate3_native_render_scene=false",
       "--native_render_suppress_emulated_draws=false",
       "--native_render_suppress_mode=0",
