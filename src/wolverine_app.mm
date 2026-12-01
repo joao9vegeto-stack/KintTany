@@ -714,7 +714,9 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     const float opacity = std::clamp(float(REXCVAR_GET(touch_opacity)), 0.0f, 1.5f);
     if (opacity <= 0.0f) return;
     const auto state = rex::input::touch::GetTouchVisualState();
-    if (!state.active && !state.editing) return;
+    // Inactive touch input means the physical gamepad owns guest input.
+    // Keep the gear visible and clickable through the SDK finger event watch.
+    const bool gear_only = !state.active && !state.editing;
 
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
@@ -743,6 +745,7 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     for (size_t i = 0; i < count; ++i) {
       const auto& control = controls[i];
+      if (gear_only && control.id != rex::input::touch::TouchControlId::kMenu) continue;
       const float radius = control.radius * shorter;
       const ImVec2 center(control.centre_x * io.DisplaySize.x,
                           control.centre_y * io.DisplaySize.y);
@@ -1923,22 +1926,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
         draw, row_pos(2), content_width, row_height, scale,
-        "##wolverine_gpu_diagnostics", "Capturar problema gráfico",
-        "Grava 600 quadros GPU e decisões de resolve; reproduza a falha.", false,
+        "##wolverine_gpu_diagnostics", "Diagnóstico gráfico automático",
+        "O log registra amostras de GPU, vértices e resolves durante todo o jogo.", false,
         [this] {
-          if (rex::cvar::SetFlagByName(
-                  "vulkan_debug_log_frame_summaries_remaining", "600")) {
-            rex::cvar::SetFlagByName(
-                "vulkan_debug_frame_summary_interval_frames", "5");
-            const bool resolve_trace = rex::cvar::SetFlagByName(
-                "vulkan_debug_log_resolve_decisions_remaining", "512");
-            notice_ = "Captura GPU armada: feche o menu, reproduza e exporte o log.";
-            REXLOG_WARN("Wolverine GPU investigation: 600 frames, interval=5; "
-                        "resolve_decisions_armed={}; texture corruption reproduction requested",
-                        resolve_trace);
-          } else {
-            notice_ = "Captura GPU indisponível neste SDK.";
-          }
+          notice_ = "Diagnóstico automático ativo. Envie o log normal após jogar.";
+          REXLOG_INFO("Wolverine automatic GPU diagnostics status requested");
         }, card, line, muted, white, gold, red);
     DrawAction(
         draw, row_pos(3), content_width, row_height, scale,

@@ -270,6 +270,54 @@ REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining'''
 REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining''',
         "Wolverine release resolve decision diagnostics",
     )
+    command_text = replace_once(
+        command_text,
+        "        uint64_t vfetch_bit = uint64_t(1) << (vfetch_index & 63);\n        if (vertex_buffers_in_sync_[vfetch_index >> 6] & vfetch_bit) {\n          continue;\n        }\n        xenos::xe_gpu_vertex_fetch_t vfetch_constant = regs.GetVertexFetch(vfetch_index);",
+        "        // XOWUE2iOS: consult shared-memory page validity on every referenced\n        // vertex range. A matching fetch register does not imply valid data.\n        xenos::xe_gpu_vertex_fetch_t vfetch_constant = regs.GetVertexFetch(vfetch_index);",
+        "Wolverine vertex residency/automatic GPU telemetry 1",
+    )
+    command_text = replace_once(
+        command_text,
+        "        VertexBufferState& state = vertex_buffer_states_[vfetch_index];\n        if (state.address == vfetch_constant.address && state.size == vfetch_constant.size) {\n          vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;\n          continue;\n        }\n        if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {",
+        "        // RequestRange has its own valid-page fast path. Never bypass it just\n        // because UE3 rewrites a dynamic buffer at the same address and size.\n        if (debug_log_frame && (debug_frame_draws_ % 128) == 1 && i == 0) {\n          REXGPU_INFO(\"Wolverine vertex sample: frame={} draw={} vs={:016X} ps={:016X} \"\n                      \"fetch={} address={:08X} bytes={} indices={} prim={}\",\n                      frame_current_, debug_frame_draws_, vertex_shader->ucode_data_hash(),\n                      pixel_shader ? pixel_shader->ucode_data_hash() : uint64_t(0),\n                      vfetch_index, vfetch_constant.address << 2, vfetch_constant.size << 2,\n                      index_count, uint32_t(prim_type));\n        }\n        if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {",
+        "Wolverine vertex residency/automatic GPU telemetry 2",
+    )
+    command_text = replace_once(
+        command_text,
+        "        state.address = vfetch_constant.address;\n        state.size = vfetch_constant.size;\n        vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;",
+        "        // Residency is owned by SharedMemory, not by the fetch-register cache.",
+        "Wolverine vertex residency/automatic GPU telemetry 3",
+    )
+    command_text = replace_once(
+        command_text,
+        "  const bool debug_log_frame = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0;",
+        "  // Automatic bounded telemetry throughout the session, no user action.\n  const bool debug_log_frame = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0 ||\n                               frame_current_ < 8 || (frame_current_ % 120) == 0;",
+        "Wolverine vertex residency/automatic GPU telemetry 4",
+    )
+    command_text = replace_once(
+        command_text,
+        "  if (REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) <= 0 || !length) {",
+        "  if (!length || (REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) <= 0 &&\n                  frame_current_ >= 8 && (frame_current_ % 120) != 0)) {",
+        "Wolverine vertex residency/automatic GPU telemetry 5",
+    )
+    command_text = replace_once(
+        command_text,
+        "    if (remaining <= 0) {\n      return;\n    }\n    const int32_t interval =\n        std::max(1, REXCVAR_GET(vulkan_debug_frame_summary_interval_frames));\n    const bool should_log = remaining == 36000 || remaining == 3600 ||",
+        "    const bool automatic_frame = frame_current_ < 8 || (frame_current_ % 120) == 0;\n    if (remaining <= 0 && !automatic_frame) {\n      return;\n    }\n    const int32_t interval =\n        std::max(1, REXCVAR_GET(vulkan_debug_frame_summary_interval_frames));\n    const bool should_log = automatic_frame || remaining == 36000 || remaining == 3600 ||",
+        "Wolverine vertex residency/automatic GPU telemetry 6",
+    )
+    command_text = replace_once(
+        command_text,
+        "    REXCVAR_SET(vulkan_debug_log_frame_summaries_remaining, remaining - 1);\n  };\n  log_debug_frame_summary();",
+        "    if (remaining > 0) {\n      REXCVAR_SET(vulkan_debug_log_frame_summaries_remaining, remaining - 1);\n    }\n  };\n  log_debug_frame_summary();",
+        "Wolverine vertex residency/automatic GPU telemetry 7",
+    )
+    command_text = replace_once(
+        command_text,
+        "    if (ConsumeResolveDecisionLogBudget()) {\n      REXGPU_WARN(\n          \"Vulkan resolve diagnostic: frame={}, mode={}, path=resolve-only, result={}, \"",
+        "    if (ConsumeResolveDecisionLogBudget() ||\n        ((frame_current_ < 8 || (frame_current_ % 120) == 0) &&\n         debug_frame_copy_resolves_ <= 4) || !resolved) {\n      REXGPU_WARN(\n          \"Vulkan resolve diagnostic: frame={}, mode={}, path=resolve-only, result={}, \"",
+        "Wolverine vertex residency/automatic GPU telemetry 8",
+    )
     command_source.write_text(command_text, encoding="utf-8", newline="")
 
     # Confirm the actual shared-memory backend, not merely a requested CVar.
@@ -294,11 +342,19 @@ REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining'''
     # usable with a USB-C or Bluetooth controller attached.
     touch_source = sdk / "src/input/touch/touch_input_driver.cpp"
     touch_text = touch_source.read_text(encoding="utf-8")
-    touch_text = replace_once(touch_text, OLD_TOUCH_ACTIVE, NEW_TOUCH_ACTIVE,
-                              "iOS touch/gamepad coexistence")
-    touch_text = replace_once(touch_text, OLD_TOUCH_CONTROLLER_LOG,
-                              NEW_TOUCH_CONTROLLER_LOG,
-                              "touch/gamepad diagnostic wording")
+    # Undo the Build 34 coexistence override even for an already-patched SDK.
+    touch_text = replace_once(touch_text, NEW_TOUCH_ACTIVE, OLD_TOUCH_ACTIVE,
+                              "physical pad suppresses guest touch input")
+    # The gear remains hit-testable independently of guest XInput.
+    touch_text = replace_once(touch_text,
+        "    const TouchControl& c = layout[i];\n    // Convert to a space where a circle is a circle: scale x by the aspect.",
+        "    const TouchControl& c = layout[i];\n    // A connected physical pad leaves only the settings gear interactive.\n    if (g_physical_controller.load(std::memory_order_relaxed) &&\n        !TouchLayoutEditing() && c.id != TouchControlId::kMenu) {\n      continue;\n    }\n    // Convert to a space where a circle is a circle: scale x by the aspect.",
+        "physical pad gear-only hit testing")
+    old_pad_log = NEW_TOUCH_CONTROLLER_LOG if NEW_TOUCH_CONTROLLER_LOG in touch_text else OLD_TOUCH_CONTROLLER_LOG
+    touch_text = replace_once(touch_text, old_pad_log,
+        '''    REXLOG_WARN("touch: physical controller {}; HUD {}",
+                connected ? "connected" : "disconnected", connected ? "gear-only" : "full");''',
+        "physical pad HUD diagnostic")
     touch_source.write_text(touch_text, encoding="utf-8", newline="")
 
     # Record guest instructions around a null indirect call. The XEX is already
