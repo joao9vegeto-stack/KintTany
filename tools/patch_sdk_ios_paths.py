@@ -67,6 +67,11 @@ std::vector<std::string> BuildIOSArguments() {
       "--log_flush_level=error",
       "--gpu_idle_spin_iterations=32",
       "--log_level=info",
+      "--presenter_present_cadence_log=true",
+      "--present_effect=cas",
+      "--present_cas_additional_sharpness=0.15",
+      "--present_fsr_max_upsampling_passes=1",
+      "--present_fsr_sharpness_reduction=0.4",
       // MoltenVK on iOS does not expose geometry shaders or non-solid fill.
       // ReXGlue's generic Vulkan backend has fallback paths for both.
       "--vulkan_require_geometry_shader=false",

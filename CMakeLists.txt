@@ -36,6 +36,8 @@ if(NOT EXISTS "${REXGLUE_IOS_MOLTENVK_STATIC_LIB}")
     message(FATAL_ERROR "Set REXGLUE_IOS_MOLTENVK_STATIC_LIB to the ios-arm64 libMoltenVK.a.")
 endif()
 
+# Spatial CAS/FSR1 shaders are precompiled SPIR-V; keep presenter ABI consistent.
+add_compile_definitions(REX_HAS_FIDELITYFX_SDK=1)
 add_subdirectory("${REXSDK_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/rexglue-sdk")
 
 set(XOWUE_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated/default")

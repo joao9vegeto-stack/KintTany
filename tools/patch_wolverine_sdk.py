@@ -100,6 +100,7 @@ def repair_simple_settings_array(sdk: Path) -> None:
         "vulkan_reuse_transient_texture_descriptors",
         "vulkan_reuse_unchanged_draw_bindings",
         "vulkan_skip_inert_no_pixel_draws",
+        "present_effect",
     )
     extra_count = sum(elements.count(name) for name in extras)
     if expected != 52 + extra_count or any(elements.count(name)>1 for name in extras):
@@ -108,7 +109,7 @@ def repair_simple_settings_array(sdk: Path) -> None:
         )
     declared = int(match.group("count"))
     if declared != expected:
-        if declared not in (52, 53, 58):
+        if declared not in (52, 53, 58, 59):
             raise RuntimeError(
                 f"SimpleSettings: unknown array declaration size {declared}"
             )
@@ -696,7 +697,12 @@ bool UseGuestFrameCap() {
             ),
         ],
     )
-    # Recompute exact list size: clean SDK 52 -> fps 53 -> video profile 58.
+    edit(sdk, "src/ui/overlay/simple_settings_overlay.cpp", [(
+        '    "vulkan_skip_inert_no_pixel_draws"};',
+        '    "present_effect",\n    "vulkan_skip_inert_no_pixel_draws"};',
+        '    "present_effect",\n    "vulkan_skip_inert_no_pixel_draws"};',
+    )])
+    # Recompute exact list size, including the spatial upscaler.
     repair_simple_settings_array(sdk)
     return 0
 

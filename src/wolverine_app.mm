@@ -1673,7 +1673,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 4 : page_ == 1 ? 4 : page_ == 2 ? 2 : 4;
+    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 2 : 4;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1768,6 +1768,20 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           card, line, muted, white, gold);
 
 
+      static constexpr const char* kUpscaleValues[] = {"bilinear", "cas", "fsr"};
+      static constexpr const char* kUpscaleLabels[] = {"Bilinear", "CAS | Nitidez", "FSR 1 | Qualidade"};
+      const auto upscale = rex::cvar::Query<std::string>("present_effect");
+      int upscale_index = upscale == "cas" ? 1 : upscale == "fsr" ? 2 : 0;
+      DrawStepper(draw, row_pos(3), content_width, row_height, scale, "upscaling",
+          "Upscaling da imagem", "CAS leve ou FSR 1 espacial. Reinicie para aplicar.",
+          kUpscaleLabels[upscale_index],
+          [this, upscale_index](int direction) {
+            static constexpr const char* values[] = {"bilinear", "cas", "fsr"};
+            int index = std::clamp(upscale_index + direction, 0, 2);
+            if (SetCvar("present_effect", values[index]))
+              notice_ = "Upscaling salvo. Reinicie o app.";
+          }, card, line, muted, white, gold);
+
       // Vulkan binding reuse uses the SDK's validated shader/texture
       // identity guards. Inert draws must also lack depth/stencil/occlusion.
       const bool cache_available =
@@ -1780,7 +1794,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::cvar::Query<bool>("vulkan_reuse_unchanged_draw_bindings") &&
           rex::cvar::Query<bool>("vulkan_skip_inert_no_pixel_draws");
       DrawToggle(
-          draw, row_pos(3), content_width, row_height, scale,
+          draw, row_pos(4), content_width, row_height, scale,
           "##wolverine_vulkan_optimization", "Aceleração Vulkan (experimental)",
           "Modo rápido. Desligado evita descritores potencialmente obsoletos.",
           optimized, cache_available,
@@ -2290,6 +2304,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   REXCVAR_SET(direct_host_resolve, false);
   REXCVAR_SET(vulkan_direct_resolve_fast32, false);
   REXCVAR_SET(vulkan_gpu_timestamp_trace_frames, 0);
+  rex::cvar::SetFlagByName("show_fps_percentiles", "true");
   // Keep user's CVar settings for Vulkan caches. Live rollback is available
   // in the Video settings instead of forcibly disabling them on startup.
 
