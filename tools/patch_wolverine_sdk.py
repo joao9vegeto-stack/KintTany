@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import subprocess
 import sys
+import re
 
 EXPECTED_SDK_COMMIT = "68d11470a0500f6b15f7426d90999ee73aba7b6c"
 
@@ -64,6 +65,56 @@ def preflight_host_fps_cap(sdk: Path) -> None:
 
 
 
+def repair_simple_settings_array(sdk: Path) -> None:
+    """Keep the fixed std::array size equal to actual entries in cached SDK.
+
+    The old marker 'kOptionalSimpleSettingsCvars = {' is also in unmodified
+    upstream code; it falsely skipped increasing 52 -> 53 after appending
+    xowue2ios_guest_fps_cap. The host ARM64 build then failed with
+    'excess elements in struct initializer' at line 301.
+    """
+    path = sdk / "src/ui/overlay/simple_settings_overlay.cpp"
+    source = path.read_text(encoding="utf-8")
+    declaration = re.compile(
+        r"constexpr std::array<std::string_view, "
+        r"(?P<count>\d+)> kOptionalSimpleSettingsCvars = \{"
+    )
+    matches = list(declaration.finditer(source))
+    if len(matches) != 1:
+        raise RuntimeError(
+            "SimpleSettings: expected exactly one optional-cvar array declaration"
+        )
+    match = matches[0]
+    close = source.find("};", match.end())
+    if close < 0:
+        raise RuntimeError("SimpleSettings: optional-cvar initializer is unterminated")
+    body = source[match.end():close]
+    elements = re.findall(r'"([^"]+)"', body)
+    expected = len(elements)
+    if expected not in (52, 53):
+        raise RuntimeError(
+            f"SimpleSettings: unexpected optional-cvar list with {expected} entries"
+        )
+    has_fps = elements.count("xowue2ios_guest_fps_cap")
+    if expected != 52 + has_fps or has_fps > 1:
+        raise RuntimeError("SimpleSettings: invalid/duplicated Wolverine FPS entry")
+    declared = int(match.group("count"))
+    if declared != expected:
+        if declared not in (52, 53):
+            raise RuntimeError(
+                f"SimpleSettings: unknown array declaration size {declared}"
+            )
+        start, end = match.span("count")
+        source = source[:start] + str(expected) + source[end:]
+        path.write_text(source, encoding="utf-8")
+        print(
+            f"Wolverine SimpleSettings: repaired cached array "
+            f"{declared} -> {expected} entries"
+        )
+    else:
+        print(f"Wolverine SimpleSettings: validated {expected} optional settings")
+
+
 def check_replace_all_contract() -> None:
     """Verify the patcher is idempotent on clean and cached SDK content."""
     path = Path("touch_input_driver.cpp")
@@ -102,6 +153,7 @@ def main() -> int:
     check_replace_all_contract()
     if args.host_preflight:
         preflight_host_fps_cap(sdk)
+        repair_simple_settings_array(sdk)
         return 0
 
     edit(
@@ -225,7 +277,7 @@ void PaceXowue2iOSGuestFrame() {
             (
                 'constexpr std::array<std::string_view, 52> kOptionalSimpleSettingsCvars = {',
                 'constexpr std::array<std::string_view, 53> kOptionalSimpleSettingsCvars = {',
-                'kOptionalSimpleSettingsCvars = {',
+                'constexpr std::array<std::string_view, 53> kOptionalSimpleSettingsCvars = {',
             ),
             (
                 '    "audio_device_sample_frames",\n    "user_language"};',
@@ -617,6 +669,9 @@ bool UseGuestFrameCap() {
             ),
         ],
     )
+    # Catch stale 52-entry cached SDK arrays before any compiler is invoked.
+    # This is idempotent for both clean SDK (52) and patched SDK (53).
+    repair_simple_settings_array(sdk)
     return 0
 
 
