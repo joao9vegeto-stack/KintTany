@@ -65,63 +65,72 @@ def preflight_host_fps_cap(sdk: Path) -> None:
 
 
 
-def repair_simple_settings_array(sdk: Path) -> None:
-    """Keep the fixed std::array size equal to actual entries in cached SDK.
+OPTIONAL_SETTINGS_EXTRAS = (
+    "xowue2ios_guest_fps_cap",
+    "video_mode_width",
+    "video_mode_height",
+    "vulkan_reuse_transient_texture_descriptors",
+    "vulkan_reuse_unchanged_draw_bindings",
+    "vulkan_skip_inert_no_pixel_draws",
+    "present_effect",
+)
 
-    The old marker 'kOptionalSimpleSettingsCvars = {' is also in unmodified
-    upstream code; it falsely skipped increasing 52 -> 53 after appending
-    xowue2ios_guest_fps_cap. The host ARM64 build then failed with
-    'excess elements in struct initializer' at line 301.
-    """
-    path = sdk / "src/ui/overlay/simple_settings_overlay.cpp"
-    source = path.read_text(encoding="utf-8")
+
+def normalize_simple_settings_array(source: str) -> str:
+    """Upgrade clean or cached arrays atomically; never match a stale count."""
     declaration = re.compile(
         r"constexpr std::array<std::string_view, "
         r"(?P<count>\d+)> kOptionalSimpleSettingsCvars = \{"
     )
     matches = list(declaration.finditer(source))
     if len(matches) != 1:
-        raise RuntimeError(
-            "SimpleSettings: expected exactly one optional-cvar array declaration"
-        )
+        raise RuntimeError("SimpleSettings: expected one optional-cvar array")
     match = matches[0]
     close = source.find("};", match.end())
     if close < 0:
-        raise RuntimeError("SimpleSettings: optional-cvar initializer is unterminated")
+        raise RuntimeError("SimpleSettings: unterminated optional-cvar array")
     body = source[match.end():close]
-    elements = re.findall(r'"([^"]+)"', body)
-    expected = len(elements)
-    # 52 upstream entries, FPS cap added by build 41, plus five independently
-    # persisted Wolverine video/quality settings. Cached SDKs can be at any
-    # intermediate stage; count the actual list instead of hardcoding 53.
-    extras = (
-        "xowue2ios_guest_fps_cap",
-        "video_mode_width", "video_mode_height",
-        "vulkan_reuse_transient_texture_descriptors",
-        "vulkan_reuse_unchanged_draw_bindings",
-        "vulkan_skip_inert_no_pixel_draws",
-        "present_effect",
-    )
-    extra_count = sum(elements.count(name) for name in extras)
-    if expected != 52 + extra_count or any(elements.count(name)>1 for name in extras):
-        raise RuntimeError(
-            f"SimpleSettings: invalid Wolverine video CVar list size {expected}"
-        )
-    declared = int(match.group("count"))
-    if declared != expected:
-        if declared not in (52, 53, 58, 59):
-            raise RuntimeError(
-                f"SimpleSettings: unknown array declaration size {declared}"
-            )
-        start, end = match.span("count")
-        source = source[:start] + str(expected) + source[end:]
-        path.write_text(source, encoding="utf-8")
-        print(
-            f"Wolverine SimpleSettings: repaired cached array "
-            f"{declared} -> {expected} entries"
-        )
-    else:
-        print(f"Wolverine SimpleSettings: validated {expected} optional settings")
+    elements = re.findall(r'"([^"]+)"', re.sub(r"//[^\n]*", "", body))
+    if len(elements) != len(set(elements)):
+        raise RuntimeError("SimpleSettings: duplicate optional CVar")
+    if len([name for name in elements if name not in OPTIONAL_SETTINGS_EXTRAS]) != 52:
+        raise RuntimeError("SimpleSettings: unexpected upstream optional CVar inventory")
+    if int(match.group("count")) not in range(52, 60):
+        raise RuntimeError("SimpleSettings: unexpected declared array size")
+    missing = [name for name in OPTIONAL_SETTINGS_EXTRAS if name not in elements]
+    if missing:
+        body = body.rstrip()
+        if not body.endswith(","):
+            body += ","
+        body += "\n" + ",\n".join(f'    "{name}"' for name in missing)
+    first, last = match.span("count")
+    result = (source[:first] + str(len(elements) + len(missing)) +
+              source[last:match.end()] + body + source[close:])
+    return result
+
+
+def repair_simple_settings_array(sdk: Path) -> None:
+    path = sdk / "src/ui/overlay/simple_settings_overlay.cpp"
+    source = path.read_text(encoding="utf-8")
+    normalized = normalize_simple_settings_array(source)
+    if normalized != source:
+        path.write_text(normalized, encoding="utf-8")
+    print("Wolverine SimpleSettings: 59 optional settings validated")
+
+
+def check_simple_settings_contract() -> None:
+    """Exercise clean, historical, current and interrupted cached SDK states."""
+    base = tuple(f"upstream_{i}" for i in range(52))
+    for number in range(8):
+        entries = base + OPTIONAL_SETTINGS_EXTRAS[:number]
+        for declared in (52, 53, 58, 59, len(entries)):
+            source = (f"constexpr std::array<std::string_view, {declared}> "
+                      "kOptionalSimpleSettingsCvars = {\n" +
+                      ",\n".join(f'    "{name}"' for name in entries) + "};\n")
+            result = normalize_simple_settings_array(source)
+            assert "std::array<std::string_view, 59>" in result
+            assert all(result.count(f'"{name}"') == 1 for name in OPTIONAL_SETTINGS_EXTRAS)
+            assert normalize_simple_settings_array(result) == result
 
 
 def check_replace_all_contract() -> None:
@@ -160,6 +169,7 @@ def main() -> int:
             f"pinned SDK mismatch: expected {EXPECTED_SDK_COMMIT}, got {commit}"
         )
     check_replace_all_contract()
+    check_simple_settings_contract()
     if args.host_preflight:
         preflight_host_fps_cap(sdk)
         repair_simple_settings_array(sdk)
@@ -282,16 +292,6 @@ void PaceXowue2iOSGuestFrame() {
                 'constexpr std::array<double, 11> kFrameCapRates = {24.0,  30.0,  40.0, 45.0,  50.0, 60.0,\n                                                   90.0,  120.0, 144.0, 165.0, 240.0};\nconstexpr std::array<const char*, 12> kFrameCapLabels = {\n    "Unlimited", "24 FPS",  "30 FPS",  "40 FPS",  "45 FPS",  "50 FPS",\n    "60 FPS",    "90 FPS",  "120 FPS", "144 FPS", "165 FPS", "240 FPS"};',
                 'constexpr std::array<double, 2> kFrameCapRates = {30.0, 60.0};\nconstexpr std::array<const char*, 3> kFrameCapLabels = {\n    "Sem limite", "30 FPS", "60 FPS"};',
                 'kFrameCapRates = {30.0, 60.0}',
-            ),
-            (
-                'constexpr std::array<std::string_view, 52> kOptionalSimpleSettingsCvars = {',
-                'constexpr std::array<std::string_view, 53> kOptionalSimpleSettingsCvars = {',
-                'constexpr std::array<std::string_view, 53> kOptionalSimpleSettingsCvars = {',
-            ),
-            (
-                '    "audio_device_sample_frames",\n    "user_language"};',
-                '    "audio_device_sample_frames",\n    "user_language",\n    "xowue2ios_guest_fps_cap"};',
-                '"xowue2ios_guest_fps_cap"};',
             ),
             (
                 'constexpr std::array<const char*, 5> kTouchOpacityLabels = {\n    "Invisible", "Faint", "Normal", "Clear", "Solid"};',
@@ -678,31 +678,7 @@ bool UseGuestFrameCap() {
             ),
         ],
     )
-    # The default simple-settings serializer does not persist arbitrary CVars:
-    # store both guest video dimensions and the reversible Vulkan A/B switches.
-    # Without this whitelist the menu appeared to work but reverted on launch.
-    edit(
-        sdk,
-        "src/ui/overlay/simple_settings_overlay.cpp",
-        [
-            (
-                '    "xowue2ios_guest_fps_cap"};',
-                '    "xowue2ios_guest_fps_cap",\n'
-                '    "video_mode_width",\n'
-                '    "video_mode_height",\n'
-                '    "vulkan_reuse_transient_texture_descriptors",\n'
-                '    "vulkan_reuse_unchanged_draw_bindings",\n'
-                '    "vulkan_skip_inert_no_pixel_draws"};',
-                '"vulkan_skip_inert_no_pixel_draws"};',
-            ),
-        ],
-    )
-    edit(sdk, "src/ui/overlay/simple_settings_overlay.cpp", [(
-        '    "vulkan_skip_inert_no_pixel_draws"};',
-        '    "present_effect",\n    "vulkan_skip_inert_no_pixel_draws"};',
-        '    "present_effect",\n    "vulkan_skip_inert_no_pixel_draws"};',
-    )])
-    # Recompute exact list size, including the spatial upscaler.
+    # Same atomic normalizer works for stock and already-patched SDKs.
     repair_simple_settings_array(sdk)
     return 0
 
