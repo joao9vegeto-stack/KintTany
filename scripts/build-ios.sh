@@ -37,6 +37,13 @@ xcrun --sdk iphoneos --show-sdk-path >/dev/null
 XOWUE2IOS_EXPECTED_XEX_SHA256="$(python3 "$ROOT/tools/verify_xex.py" --print-sha256 "$ROOT/game/default.xex")"
 export XOWUE2IOS_EXPECTED_XEX_SHA256
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py"
+# Cheap syntax preflight before an expensive cached AOT/iOS rebuild.
+python3 -m py_compile \
+  "$ROOT/tools/patch_wolverine_shader_preload.py" \
+  "$ROOT/tools/patch_wolverine_save_diagnostics.py" \
+  "$ROOT/tools/patch_wolverine_sdk.py" \
+  "$ROOT/tools/patch_sdk_ios_paths.py" \
+  "$ROOT/tools/patch_sdk_execution_fixes.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
@@ -54,6 +61,8 @@ fi
 python3 "$ROOT/tools/patch_sdk_ios_paths.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_sdk_execution_fixes.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_sdk.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_shader_preload.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_save_diagnostics.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"

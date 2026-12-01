@@ -1162,7 +1162,7 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     const bool playClicked=button("##xowue_start",py,playH,true,
         ready&&!(settings_open_&&settings_open_()),
         ready?"INICIAR WOLVERINE":"ARQUIVOS INCOMPLETOS",
-        ready?"XEX2 VERIFICADO  /  PRONTO PARA EXECUTAR":
+        ready?"SHADERS EM CACHE SERÃO PREPARADOS ANTES DE JOGAR":
               "CONFIRA O DIRETÓRIO ANTES DE INICIAR");
     if(!launch_error_.empty()){
       label(semibold,10,sideX,sy-17*u,red,launch_error_.c_str());
@@ -1668,7 +1668,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 4 : page_ == 1 ? 4 : page_ == 2 ? 2 : 3;
+    const int row_count = page_ == 0 ? 4 : page_ == 1 ? 4 : page_ == 2 ? 2 : 4;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1904,6 +1904,22 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
         draw, row_pos(2), content_width, row_height, scale,
+        "##wolverine_gpu_diagnostics", "Capturar problema gráfico",
+        "Grava os próximos 180 quadros GPU; reproduza a falha de câmera.", false,
+        [this] {
+          if (rex::cvar::SetFlagByName(
+                  "vulkan_debug_log_frame_summaries_remaining", "180")) {
+            rex::cvar::SetFlagByName(
+                "vulkan_debug_frame_summary_interval_frames", "1");
+            notice_ = "Captura GPU armada: reproduza a falha e exporte o log.";
+            REXLOG_WARN("Wolverine GPU investigation: next 180 frames armed; "
+                        "texture corruption reproduction requested");
+          } else {
+            notice_ = "Captura GPU indisponível neste SDK.";
+          }
+        }, card, line, muted, white, gold, red);
+    DrawAction(
+        draw, row_pos(3), content_width, row_height, scale,
         "##wolverine_quit", "Encerrar sessão",
         "Fecha o port e retorna ao aplicativo que o iniciou.", true,
         [this] {
@@ -1920,6 +1936,175 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
   int page_ = 0;
   bool visible_ = false;
 };
+
+// Wolverine saves belong to XAM content (00000001), not to a temporary GPU
+// cache. Audit the actual XAM profile layout and snapshot completed saves ONLY
+// before the guest starts, while no game thread can be writing those files.
+// This is a safety backup, not a substitute for a successful XAM save call.
+struct WolverineDataAudit {
+  bool user_writable = false;
+  size_t save_files = 0;
+  uintmax_t save_bytes = 0;
+  bool backup_created = false;
+  std::string backup_message;
+};
+
+WolverineDataAudit AuditAndBackupWolverineSaves(
+    const std::filesystem::path& documents) {
+  WolverineDataAudit report;
+  const auto root = documents / "user";
+  std::error_code ec;
+  std::filesystem::create_directories(root, ec);
+  if (ec) {
+    report.backup_message = "Não foi possível criar a pasta de saves";
+    return report;
+  }
+  const auto probe = root / ".wolverine_write_probe";
+  {
+    std::ofstream out(probe, std::ios::binary | std::ios::trunc);
+    if (out) {
+      out.put('W');
+      out.flush();
+      report.user_writable = out.good();
+    }
+  }
+  std::filesystem::remove(probe, ec);
+  ec.clear();
+
+  std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files;
+  // Include per-file modification timestamps in the snapshot signature.
+  // Apple's file_clock uses a potentially negative epoch; a max-of-positive
+  // timestamps would silently miss updates when save size is unchanged.
+  uint64_t change_signature = 1469598103934665603ull;
+  constexpr uintmax_t kMaxSafeBackupBytes = 128ull * 1024 * 1024;
+  constexpr size_t kMaxSafeBackupFiles = 4000;
+  std::filesystem::directory_iterator accounts(
+      root, std::filesystem::directory_options::skip_permission_denied, ec);
+  for (const auto& account : accounts) {
+    if (!account.is_directory(ec) || ec) { ec.clear(); continue; }
+    const auto title = account.path() / "41560816";
+    for (const auto& relative : {"00000001", "Headers/00000001"}) {
+      const auto folder = title / relative;
+      ec.clear();
+      if (!std::filesystem::is_directory(folder, ec)) { ec.clear(); continue; }
+      std::filesystem::recursive_directory_iterator itr(
+          folder, std::filesystem::directory_options::skip_permission_denied, ec);
+      for (auto end = std::filesystem::recursive_directory_iterator();
+           itr != end && !ec; itr.increment(ec)) {
+        if (!itr->is_regular_file(ec) || ec) { ec.clear(); continue; }
+        const auto bytes = itr->file_size(ec);
+        if (ec) { ec.clear(); continue; }
+        ++report.save_files;
+        report.save_bytes += bytes;
+        if (files.size() < kMaxSafeBackupFiles &&
+            report.save_bytes <= kMaxSafeBackupBytes) {
+          const auto rel = std::filesystem::relative(itr->path(), root, ec);
+          if (!ec && !rel.empty()) {
+            files.emplace_back(itr->path(), rel);
+            const auto modified = itr->last_write_time(ec);
+            if (!ec) {
+              const auto ticks = modified.time_since_epoch().count();
+              change_signature ^= uint64_t(ticks);
+              change_signature *= 1099511628211ull;
+              change_signature ^= uint64_t(bytes);
+              change_signature *= 1099511628211ull;
+              change_signature ^= uint64_t(
+                  std::hash<std::string>{}(rel.string()));
+              change_signature *= 1099511628211ull;
+            }
+            ec.clear();
+          }
+        }
+      }
+      ec.clear();
+    }
+  }
+  if (!report.user_writable) {
+    report.backup_message = "Pasta de saves sem permissão de escrita";
+    return report;
+  }
+  if (report.save_files == 0) {
+    report.backup_message = "Nenhum pacote de save criado pelo jogo ainda";
+    return report;
+  }
+  if (files.size() != report.save_files ||
+      report.save_bytes > kMaxSafeBackupBytes) {
+    report.backup_message = "Save grande demais para backup automático seguro";
+    return report;
+  }
+  const auto backups = documents / "WolverineSaveBackups";
+  std::filesystem::create_directories(backups, ec);
+  if (ec) {
+    report.backup_message = "Falha ao preparar backup dos saves";
+    return report;
+  }
+  const std::string signature =
+      std::to_string(report.save_files) + ":" +
+      std::to_string(report.save_bytes) + ":" +
+      std::to_string(change_signature);
+  const auto marker = backups / "last-signature.txt";
+  {
+    std::ifstream in(marker);
+    std::string previous;
+    if (in && std::getline(in, previous) && previous == signature) {
+      report.backup_message = "Saves inalterados; backup anterior preservado";
+      return report;
+    }
+  }
+  const auto stamp = std::chrono::system_clock::to_time_t(
+      std::chrono::system_clock::now());
+  const auto final_path = backups / ("save-" + std::to_string(stamp));
+  const auto staging = backups / ("pending-" + std::to_string(stamp));
+  std::filesystem::create_directories(staging, ec);
+  if (ec) return report;
+  for (const auto& item : files) {
+    const auto destination = staging / item.second;
+    std::filesystem::create_directories(destination.parent_path(), ec);
+    if (!ec) std::filesystem::copy_file(
+        item.first, destination, std::filesystem::copy_options::none, ec);
+    if (ec) break;
+  }
+  if (!ec) std::filesystem::rename(staging, final_path, ec);
+  if (ec) {
+    std::error_code cleanup;
+    std::filesystem::remove_all(staging, cleanup);
+    report.backup_message = "Falha no backup; save original preservado";
+    return report;
+  }
+  {
+    std::ofstream out(marker, std::ios::trunc);
+    out << signature << "\n";
+  }
+  report.backup_created = true;
+  report.backup_message = "Cópia de segurança salva em WolverineSaveBackups";
+  return report;
+}
+
+WolverineDataAudit g_wolverine_data_audit;
+
+void PreparePersistentWolverineShaderCache(
+    const std::filesystem::path& old_cache,
+    const std::filesystem::path& persistent_cache) {
+  std::error_code ec;
+  std::filesystem::create_directories(persistent_cache, ec);
+  if (ec) {
+    std::fprintf(stderr, "Wolverine: persistent shader folder unavailable: %s\n",
+                 ec.message().c_str());
+    return;
+  }
+  // Copy only the shader data, not disposable unrelated GPU caches. Never
+  // overwrite existing shader storage or content generated by this build.
+  const auto old_shaders = old_cache / "shaders";
+  const auto new_shaders = persistent_cache / "shaders";
+  if (!std::filesystem::exists(old_shaders, ec)) return;
+  ec.clear();
+  std::filesystem::copy(old_shaders, new_shaders,
+      std::filesystem::copy_options::recursive |
+      std::filesystem::copy_options::skip_existing, ec);
+  if (ec) std::fprintf(stderr,
+      "Wolverine: old shader cache migration incomplete: %s\n",
+      ec.message().c_str());
+}
 
 extern "C" const char* xowue2ios_documents_directory() {
   return DocumentsDirectoryCString();
@@ -1941,7 +2126,11 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   const auto game_root = game_location.root;
   const auto user_root = documents / "user";
   const auto container = documents.parent_path();
-  const auto cache_root =
+  // Do not store irreplaceable compiled shaders under Library/Caches:
+  // iOS is allowed to purge that directory. Keep the ReXGlue per-title
+  // .xsh/.xpso storage in our Files-visible persistent Documents/user folder.
+  const auto cache_root = user_root / "shader_cache";
+  const auto previous_cache =
       container / "Library" / "Caches" / "XOWUE2iOS";
 
   std::error_code error;
@@ -1950,6 +2139,9 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   std::filesystem::create_directories(user_root, error);
   error.clear();
   std::filesystem::create_directories(cache_root, error);
+  PreparePersistentWolverineShaderCache(
+      previous_cache, cache_root);
+  g_wolverine_data_audit = AuditAndBackupWolverineSaves(documents);
 
   // Start each run with a fresh log. The rotating sink used by ReXGlue opens
   // an explicit log_file path in append mode, so it would otherwise retain
@@ -2015,6 +2207,15 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   // Phone-sized category navigation makes the real resolution, FPS, touch,
   // audio, and exit controls reachable from both the launcher and gameplay.
   REXCVAR_SET(menu_compact, true);
+  REXLOG_INFO(
+      "Wolverine XAM save audit: writable={} files={} bytes={} backup_created={} note={}",
+      g_wolverine_data_audit.user_writable,
+      g_wolverine_data_audit.save_files,
+      g_wolverine_data_audit.save_bytes,
+      g_wolverine_data_audit.backup_created,
+      g_wolverine_data_audit.backup_message);
+  REXLOG_INFO("Wolverine persistent shader cache: {}",
+              (DocumentsDirectory() / "user" / "shader_cache").string());
   auto open_settings = [this] {
     if (!settings_dialog_) return;
     settings_dialog_->Toggle();

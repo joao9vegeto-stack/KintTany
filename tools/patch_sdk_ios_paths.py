@@ -83,10 +83,17 @@ std::vector<std::string> BuildIOSArguments() {
       "--skate3_native_render_scene=false",
       "--native_render_suppress_emulated_draws=false",
       "--native_render_suppress_mode=0",
-      "--texture_cache_memory_limit_soft=256",
-      "--texture_cache_memory_limit_hard=320",
-      "--texture_cache_memory_limit_soft_lifetime=30",
-      "--texture_cache_memory_limit_render_to_texture=24",
+      // Memory pressure was moderate, but aggressive 256/320 MiB evictions
+      // can thrash streamed UE3 scene textures when the camera turns. Keep
+      // more resident pages without touching guest texture addresses.
+      "--texture_cache_memory_limit_soft=384",
+      "--texture_cache_memory_limit_hard=512",
+      "--texture_cache_memory_limit_soft_lifetime=45",
+      "--texture_cache_memory_limit_render_to_texture=32",
+      // Compile only persisted, known FBO pipelines before guest execution.
+      // Cap the iPhone pipeline workers to protect peak GPU/RAM use.
+      "--vulkan_pipeline_creation_threads=2",
+      "--vulkan_allow_inexact_rt_transfers=false",
       "--resolution_scale=1",
       "--draw_resolution_scale_x=1",
       "--draw_resolution_scale_y=1",
