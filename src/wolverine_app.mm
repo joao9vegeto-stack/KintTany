@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include <rex/cvar.h>
 #include <rex/graphics/flags.h>
+#include <rex/graphics/graphics_system.h>
 #include <rex/input/touch_input_driver.h>
 #include <rex/logging.h>
 #include <rex/ui/imgui_dialog.h>
@@ -21,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cfloat>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -2120,6 +2122,73 @@ void PreparePersistentWolverineShaderCache(
       ec.message().c_str());
 }
 
+// Process-lifetime UIKit observers: LiveContainer can send UIKit lifecycle
+// notifications independently of SDL's window events.
+static std::atomic<bool> g_wolverine_gpu_foreground{true};
+static void InstallWolverineLifecycleObservers() {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+      auto update = [](bool active) {
+        g_wolverine_gpu_foreground.store(active, std::memory_order_release);
+        rex::graphics::SetAppForeground(active);
+      };
+      update(UIApplication.sharedApplication.applicationState != UIApplicationStateBackground);
+      [center addObserverForName:UIApplicationWillResignActiveNotification object:nil
+                            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+        update(false);
+        REXLOG_INFO("Wolverine lifecycle: GPU suspended before background");
+      }];
+      [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+                            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+        update(true);
+        REXLOG_INFO("Wolverine lifecycle: GPU foreground resumed");
+      }];
+    });
+  });
+}
+extern "C" bool xowue2ios_gpu_foreground() {
+  return g_wolverine_gpu_foreground.load(std::memory_order_acquire);
+}
+extern "C" double xowue2ios_effective_fps_cap(double requested) {
+  using Clock = std::chrono::steady_clock;
+  static thread_local auto last_sample = Clock::time_point{};
+  static thread_local auto last_report = Clock::time_point{};
+  static thread_local auto cool_since = Clock::time_point{};
+  static thread_local int state = -1;
+  static thread_local double thermal_cap = 0.0;
+  const auto now = Clock::now();
+  if (last_sample == Clock::time_point{} || now - last_sample >= std::chrono::seconds(2)) {
+    last_sample = now;
+    const int previous = state;
+    const double previous_cap = thermal_cap;
+    @autoreleasepool {
+      state = int(NSProcessInfo.processInfo.thermalState);
+    }
+    if (state >= int(NSProcessInfoThermalStateCritical)) {
+      thermal_cap = 20.0;
+      cool_since = {};
+    } else if (state >= int(NSProcessInfoThermalStateSerious)) {
+      if (thermal_cap == 0.0 || thermal_cap > 30.0) thermal_cap = 30.0;
+      cool_since = {};
+    } else if (thermal_cap > 0.0) {
+      if (cool_since == Clock::time_point{}) cool_since = now;
+      if (now - cool_since >= std::chrono::seconds(30)) thermal_cap = 0.0;
+    }
+    if (state != previous || thermal_cap != previous_cap ||
+        last_report == Clock::time_point{} || now - last_report >= std::chrono::seconds(15)) {
+      last_report = now;
+      const double effective = thermal_cap > 0.0 ?
+          (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap) : requested;
+      REXLOG_INFO("Wolverine thermal: state={} requested_fps={} effective_fps={} thermal_cap={}",
+                  state, requested, effective, thermal_cap);
+    }
+  }
+  return thermal_cap > 0.0 ? (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap)
+                           : requested;
+}
+
 extern "C" const char* xowue2ios_documents_directory() {
   return DocumentsDirectoryCString();
 }
@@ -2131,6 +2200,7 @@ std::unique_ptr<rex::ui::WindowedApp> WolverineApp::Create(
 }
 
 void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
+  InstallWolverineLifecycleObservers();
   const auto documents = DocumentsDirectory();
   if (documents.empty()) {
     return;
@@ -2157,9 +2227,28 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
       previous_cache, cache_root);
   g_wolverine_data_audit = AuditAndBackupWolverineSaves(documents);
 
-  // Start each run with a fresh log. The rotating sink used by ReXGlue opens
-  // an explicit log_file path in append mode, so it would otherwise retain
-  // every earlier launch in the same file.
+  // Remove only numbered Wolverine log segments from older builds.
+  // Preserve all game, save and configuration files.
+  error.clear();
+  for (std::filesystem::directory_iterator it(documents, error), end;
+       !error && it != end; it.increment(error)) {
+    const auto filename = it->path().filename().string();
+    const std::string prefix = "XOWUE2iOS.";
+    const std::string suffix = ".log";
+    if (filename.size() <= prefix.size() + suffix.size()) continue;
+    std::string folded = filename;
+    std::transform(folded.begin(), folded.end(), folded.begin(),
+                   [](unsigned char ch) { return char(std::tolower(ch)); });
+    if (!folded.starts_with("xowue2ios.") || !folded.ends_with(suffix)) continue;
+    const auto digits = filename.substr(prefix.size(), filename.size() - prefix.size() - suffix.size());
+    if (!std::all_of(digits.begin(), digits.end(), [](unsigned char ch) {
+          return ch >= '0' && ch <= '9';
+        })) continue;
+    std::error_code remove_error;
+    if (it->is_regular_file(remove_error) && !remove_error)
+      std::filesystem::remove(it->path(), remove_error);
+  }
+  // The new non-rotating sink preserves the full current session.
   {
     std::ofstream fresh_log(documents / "XOWUE2iOS.log",
                             std::ios::out | std::ios::trunc);

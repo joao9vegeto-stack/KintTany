@@ -63,8 +63,9 @@ std::vector<std::string> BuildIOSArguments() {
           ? std::filesystem::path(app_documents)
           : (std::filesystem::path(home && *home ? home : ".") / "Documents");
   std::vector<std::string> args = {
-      "--log_flush_interval=1",
-      "--log_flush_level=warn",
+      "--log_flush_interval=2",
+      "--log_flush_level=err",
+      "--gpu_idle_spin_iterations=32",
       "--log_level=info",
       // MoltenVK on iOS does not expose geometry shaders or non-solid fill.
       // ReXGlue's generic Vulkan backend has fallback paths for both.
