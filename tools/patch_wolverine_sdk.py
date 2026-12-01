@@ -52,7 +52,13 @@ def main() -> int:
             (
                 "REXCVAR_DECLARE(double, native_render_output_scale);\n",
                 """REXCVAR_DECLARE(double, native_render_output_scale);
-REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
+
+// Host AOT codegen also links command_processor.cpp, not wolverine_app.mm.
+// Define the shared setting here, once, in the SDK common Vulkan object.
+REXCVAR_DEFINE_DOUBLE(xowue2ios_guest_fps_cap, 0.0, "XOWUE2iOS",
+                      "Maximum guest frame production rate; 0 disables the cap")
+    .range(0.0, 120.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 namespace {
 void PaceXowue2iOSGuestFrame() {

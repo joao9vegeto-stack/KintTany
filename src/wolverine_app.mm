@@ -52,10 +52,9 @@ REXCVAR_DECLARE(bool, vulkan_reuse_transient_texture_descriptors);
 REXCVAR_DECLARE(bool, vulkan_skip_inert_no_pixel_draws);
 REXCVAR_DECLARE(bool, menu_compact);
 
-REXCVAR_DEFINE_DOUBLE(xowue2ios_guest_fps_cap, 0.0, "XOWUE2iOS",
-                      "Maximum guest frame production rate; 0 disables the cap")
-    .range(0.0, 120.0)
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+// The frame-cap cvar is defined by the SDK Vulkan command processor so
+// both the host AOT code generator and the native iOS build link its storage.
+REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 
 namespace {
 
