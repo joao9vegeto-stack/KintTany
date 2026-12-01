@@ -80,6 +80,11 @@ std::vector<std::string> BuildIOSArguments() {
       // FSI caused a clear gameplay regression (build 37); use the
       // proven host framebuffer path with the game-level UE3 tiling fix.
       "--render_target_path_vulkan=fbo",
+      // Build 48 confirmed the imported 512 MiB physical-memory alias is active.
+      // UE3 streams and rewrites vertex/texture data while deferred draws are
+      // pending. Zero-copy UploadRanges only re-arms watches, not snapshots.
+      // Restore the reference staged-copy route; keep other GPU settings fixed.
+      "--vulkan_alias_guest_shared_memory=false",
       "--skate3_native_render_scene=false",
       "--native_render_suppress_emulated_draws=false",
       "--native_render_suppress_mode=0",
@@ -184,6 +189,9 @@ def replace_ios_arguments(source: str) -> str:
         return source
     start = source.find(IOS_ARGUMENTS_START)
     if start < 0:
+        # Cached SDK already has a previous Wolverine argument block.
+        start = source.find(IOS_DOCUMENTS_DECLARATION + "\nstd::vector<std::string> BuildIOSArguments()")
+    if start < 0:
         raise RuntimeError("iOS argument block start differs; refusing to patch unknown SDK")
     end = source.find(IOS_ARGUMENTS_END, start)
     if end < 0:
@@ -244,6 +252,41 @@ def main() -> int:
         arguments_text, OLD_IOS_STDERR, NEW_IOS_STDERR, "iOS stderr path"
     )
     arguments_source.write_text(arguments_text, encoding="utf-8", newline="")
+
+    # Make the existing bounded resolve-decision diagnostic available in the
+    # unsigned Release build as well. No logging until the user arms it.
+    command_source = sdk / "src/graphics/vulkan/command_processor.cpp"
+    command_text = command_source.read_text(encoding="utf-8")
+    command_text = replace_once(
+        command_text,
+        '''    .range(0, 10000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload)
+    .debug_only();
+
+REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining''',
+        '''    .range(0, 10000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining''',
+        "Wolverine release resolve decision diagnostics",
+    )
+    command_source.write_text(command_text, encoding="utf-8", newline="")
+
+    # Confirm the actual shared-memory backend, not merely a requested CVar.
+    shared_source = sdk / "src/graphics/vulkan/shared_memory.cpp"
+    shared_text = shared_source.read_text(encoding="utf-8")
+    shared_text = replace_once(
+        shared_text,
+        '''  // The first usage will likely be uploading.
+  last_usage_ = Usage::kTransferDestination;''',
+        '''  REXGPU_INFO("Wolverine shared memory: alias_requested={} alias_active={} staging_uploads={}",
+              REXCVAR_GET(vulkan_alias_guest_shared_memory),
+              buffer_aliases_guest_memory_, !buffer_aliases_guest_memory_);
+  // The first usage will likely be uploading.
+  last_usage_ = Usage::kTransferDestination;''',
+        "Wolverine shared memory backend log",
+    )
+    shared_source.write_text(shared_text, encoding="utf-8", newline="")
 
     # The input system merges the physical and touch driver state. The pinned
     # SDK hides its overlay whenever a controller connects; Wolverine keeps

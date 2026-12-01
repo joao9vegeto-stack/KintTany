@@ -1924,15 +1924,18 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     DrawAction(
         draw, row_pos(2), content_width, row_height, scale,
         "##wolverine_gpu_diagnostics", "Capturar problema gráfico",
-        "Grava os próximos 180 quadros GPU; reproduza a falha de câmera.", false,
+        "Grava 600 quadros GPU e decisões de resolve; reproduza a falha.", false,
         [this] {
           if (rex::cvar::SetFlagByName(
-                  "vulkan_debug_log_frame_summaries_remaining", "180")) {
+                  "vulkan_debug_log_frame_summaries_remaining", "600")) {
             rex::cvar::SetFlagByName(
-                "vulkan_debug_frame_summary_interval_frames", "1");
-            notice_ = "Captura GPU armada: reproduza a falha e exporte o log.";
-            REXLOG_WARN("Wolverine GPU investigation: next 180 frames armed; "
-                        "texture corruption reproduction requested");
+                "vulkan_debug_frame_summary_interval_frames", "5");
+            const bool resolve_trace = rex::cvar::SetFlagByName(
+                "vulkan_debug_log_resolve_decisions_remaining", "512");
+            notice_ = "Captura GPU armada: feche o menu, reproduza e exporte o log.";
+            REXLOG_WARN("Wolverine GPU investigation: 600 frames, interval=5; "
+                        "resolve_decisions_armed={}; texture corruption reproduction requested",
+                        resolve_trace);
           } else {
             notice_ = "Captura GPU indisponível neste SDK.";
           }
