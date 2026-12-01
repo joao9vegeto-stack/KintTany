@@ -9,16 +9,13 @@ EXPECTED_SDK_COMMIT = "68d11470a0500f6b15f7426d90999ee73aba7b6c"
 
 
 def replace_all(path: Path, source: str, old: str, new: str, marker: str) -> str:
-    # An exact replacement in the SDK means the operation is already done.
-    # Test this FIRST: many replacements include their old anchor.
-    if new in source:
+    # Cached patches may still contain the old anchor (notably the shared
+    # Vulkan CVar). Prefer an exact applied block, then its UNIQUE marker,
+    # and only then replace an unpatched old anchor.
+    if new in source or marker in source:
         return source
-    # Do not let an unrelated patch's marker suppress a pending replacement.
     if old in source:
         return source.replace(old, new)
-    # Older cached SDKs may have a slightly different applied replacement.
-    if marker in source:
-        return source
     raise RuntimeError(
         f"{path}: neither old anchor nor applied marker found: {old[:100]!r}"
     )
@@ -75,10 +72,14 @@ def check_replace_all_contract() -> None:
     marker = "tap_count = 2;"
     assert replace_all(path, old, old, new, marker) == new
     assert replace_all(path, new, old, new, marker) == new
-    # The marker can occur in a different patch. The old anchor still
-    # has to be transformed in that case.
+    # A marker means already patched, even when the old anchor remains.
     partial = old + "\\n" + marker
-    assert replace_all(path, partial, old, new, marker) == new + "\\n" + marker
+    assert replace_all(path, partial, old, new, marker) == partial
+    # A DIFFERENT marker must not prevent applying this patch.
+    unrelated = old + "\\n" + "another_patch"
+    assert replace_all(path, unrelated, old, new, marker) == (
+        new + "\\n" + "another_patch"
+    )
 
 
 def main() -> int:
@@ -589,7 +590,9 @@ bool UseGuestFrameCap() {
                 "    g_tap_latches.fill(false);\n"
                 "  }\n"
                 "  g_held_control.store(uint32_t(TouchControlId::kCount));",
-                "g_tap_latches.fill(false);",
+                "    g_tap_latches.fill(false);\n"
+                "  }\n"
+                "  g_held_control.store(uint32_t(TouchControlId::kCount));",
             ),
             (
                 "    std::lock_guard<std::mutex> lock(g_mutex);\n"
@@ -607,7 +610,10 @@ bool UseGuestFrameCap() {
                 "  }\n"
                 "}\n\n"
                 "TouchInputDriver::TouchInputDriver",
-                "g_tap_latches.fill(false);",
+                "    g_tap_latches.fill(false);\n"
+                "  }\n"
+                "}\n\n"
+                "TouchInputDriver::TouchInputDriver",
             ),
         ],
     )
