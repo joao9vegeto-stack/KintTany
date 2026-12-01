@@ -182,6 +182,60 @@ const char* DocumentsDirectoryCString() {
   return path.c_str();
 }
 
+// Automatically fold the on-disk settings and incremental stderr into the
+// normal session log. The timer runs on the UI thread, so offsets are serialized.
+static dispatch_source_t g_wolverine_report_timer = nullptr;
+static std::streamoff g_wolverine_stderr_offset = 0;
+static std::string g_wolverine_last_config;
+static void UpdateWolverineSessionReport(const std::filesystem::path& config_path) {
+  @autoreleasepool {
+    std::ifstream config(config_path, std::ios::binary);
+    if (config) {
+      std::array<char, 16384> data{};
+      config.read(data.data(), data.size());
+      std::string snapshot(data.data(), size_t(config.gcount()));
+      if (snapshot != g_wolverine_last_config) {
+        g_wolverine_last_config = snapshot;
+        REXLOG_INFO("Wolverine configuration snapshot (max 16KiB):\n{}", snapshot);
+      }
+    }
+    std::ifstream stderr_file(DocumentsDirectory() / "XOWUE2iOS-stderr.log",
+                              std::ios::binary | std::ios::ate);
+    if (!stderr_file) return;
+    const auto end_pos = stderr_file.tellg();
+    if (end_pos < 0) return;
+    const auto end = static_cast<std::streamoff>(end_pos);
+    if (end < g_wolverine_stderr_offset) g_wolverine_stderr_offset = 0;
+    if (end <= g_wolverine_stderr_offset) return;
+    // Bound each sample; a runaway stderr stream must not flood the main log.
+    const std::streamoff begin = std::max(g_wolverine_stderr_offset, end - 32768);
+    stderr_file.seekg(begin);
+    std::array<char, 32768> bytes{};
+    stderr_file.read(bytes.data(), bytes.size());
+    const auto count = stderr_file.gcount();
+    if (count > 0) {
+      REXLOG_INFO("Wolverine stderr snapshot (offset={}, omitted={}):\n{}",
+                  begin, begin - g_wolverine_stderr_offset,
+                  std::string(bytes.data(), size_t(count)));
+      g_wolverine_stderr_offset = begin + count;
+    }
+  }
+}
+static void StartWolverineSessionReport(const std::filesystem::path& config_path) {
+  if (g_wolverine_report_timer) return;
+  g_wolverine_stderr_offset = 0;
+  g_wolverine_last_config.clear();
+  UpdateWolverineSessionReport(config_path);
+  g_wolverine_report_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                    dispatch_get_main_queue());
+  dispatch_source_set_timer(g_wolverine_report_timer,
+      dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), 5 * NSEC_PER_SEC, NSEC_PER_SEC);
+  dispatch_source_set_event_handler(g_wolverine_report_timer, ^{
+    UpdateWolverineSessionReport(config_path);
+  });
+  dispatch_resume(g_wolverine_report_timer);
+}
+
 bool IsValidEntrypoint(const std::filesystem::path& game_root) {
   const auto xex = game_root / "default.xex";
   std::error_code error;
@@ -1488,8 +1542,10 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                   const ImVec2& pos, const ImVec2& size, float scale,
                   bool selected, bool danger, bool enabled) {
     ImGui::SetCursorScreenPos(pos);
-    ImGui::InvisibleButton(id, size);
-    const bool clicked = ImGui::IsItemClicked() && enabled;
+    const bool released = ImGui::InvisibleButton(id, size);
+    const ImVec2 motion = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+    const bool clicked = released && enabled &&
+        motion.x * motion.x + motion.y * motion.y <= 64.0f * scale * scale;
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     const ImU32 fill = danger
@@ -1577,47 +1633,32 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                   ImU32 card, ImU32 line, ImU32 muted, ImU32 white,
                   ImU32 gold) {
     const ImVec2 max(pos.x + width, pos.y + height);
-    ImGui::SetCursorScreenPos(pos);
-    ImGui::InvisibleButton(id, ImVec2(width, height));
-    const bool hovered = ImGui::IsItemHovered();
-    const bool clicked = ImGui::IsItemClicked() && enabled;
-    draw->AddRectFilled(pos, max,
-                        hovered ? HudColor(0.105f, 0.108f, 0.110f, 1.0f)
-                                : card,
-                        10.0f * scale);
+    draw->AddRectFilled(pos, max, card, 10.0f * scale);
     draw->AddRect(pos, max, line, 10.0f * scale, 0, 0.9f * scale);
     DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 12.0f * scale), white,
-              title);
+              ImVec2(pos.x + 15.0f * scale, pos.y + 12.0f * scale), white, title);
     DrawLabel(draw, imgui_drawer()->ui_font(), 9.7f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 34.0f * scale), muted,
-              description);
-    const char* state = !enabled ? "INDISPONÍVEL"
-                         : value ? "LIGADO"
-                                 : "DESLIGADO";
-    const ImVec2 pill_size(92.0f * scale, 34.0f * scale);
-    const ImVec2 pill_pos(max.x - pill_size.x - 14.0f * scale,
-                          pos.y + (height - pill_size.y) * 0.5f);
-    draw->AddRectFilled(pill_pos,
-                        ImVec2(pill_pos.x + pill_size.x,
-                               pill_pos.y + pill_size.y),
-                        enabled && value ? HudColor(0.27f, 0.17f, 0.09f, 1.0f)
-                                         : HudColor(0.045f, 0.050f, 0.055f, 1.0f),
-                        7.0f * scale);
-    draw->AddRect(pill_pos,
-                  ImVec2(pill_pos.x + pill_size.x, pill_pos.y + pill_size.y),
-                  enabled && value ? gold : line, 7.0f * scale, 0,
-                  0.9f * scale);
-    const ImVec2 state_size =
-        imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
-            9.0f * scale, FLT_MAX, pill_size.x - 6.0f * scale, state);
-    draw->AddText(imgui_drawer()->ui_font_semibold(), 9.0f * scale,
-                  ImVec2(pill_pos.x + (pill_size.x - state_size.x) * 0.5f,
-                         pill_pos.y + (pill_size.y - state_size.y) * 0.5f),
-                  enabled && value ? gold : muted, state);
-    if (clicked && toggle) {
-      toggle();
-    }
+              ImVec2(pos.x + 15.0f * scale, pos.y + 34.0f * scale), muted, description);
+    // Only the actual switch is interactive; no whole-card hit target.
+    const ImVec2 track_size(58.0f * scale, std::min(30.0f * scale, height - 8.0f * scale));
+    const ImVec2 track_pos(max.x - track_size.x - 14.0f * scale,
+                           pos.y + (height - track_size.y) * 0.5f);
+    ImGui::SetCursorScreenPos(track_pos);
+    const bool released = ImGui::InvisibleButton(id, track_size);
+    const ImVec2 motion = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+    const bool clicked = released && enabled &&
+        motion.x * motion.x + motion.y * motion.y <= 64.0f * scale * scale;
+    const float radius = track_size.y * 0.5f;
+    draw->AddRectFilled(track_pos, ImVec2(track_pos.x + track_size.x,
+                       track_pos.y + track_size.y),
+                       enabled && value ? HudColor(0.27f, 0.48f, 0.23f, 1.0f)
+                                        : HudColor(0.16f, 0.17f, 0.18f, 1.0f), radius);
+    draw->AddRect(track_pos, ImVec2(track_pos.x + track_size.x, track_pos.y + track_size.y),
+                  enabled && value ? gold : line, radius);
+    draw->AddCircleFilled(ImVec2(track_pos.x + (value ? track_size.x - radius : radius),
+                         track_pos.y + radius), std::max(1.0f, radius - 3.0f * scale),
+                         enabled ? white : muted, 32);
+    if (clicked && toggle) toggle();
   }
 
   void DrawAction(ImDrawList* draw, const ImVec2& pos, float width,
@@ -1627,8 +1668,10 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                   ImU32 line, ImU32 muted, ImU32 white, ImU32 gold,
                   ImU32 red) {
     ImGui::SetCursorScreenPos(pos);
-    ImGui::InvisibleButton(id, ImVec2(width, height));
-    const bool clicked = ImGui::IsItemClicked();
+    const bool released = ImGui::InvisibleButton(id, ImVec2(width, height));
+    const ImVec2 motion = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
+    const bool clicked = released &&
+        motion.x * motion.x + motion.y * motion.y <= 64.0f * scale * scale;
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     const ImVec2 max(pos.x + width, pos.y + height);
@@ -1673,7 +1716,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 2 : 4;
+    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 2 : 3;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1942,14 +1985,6 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
         draw, row_pos(2), content_width, row_height, scale,
-        "##wolverine_gpu_diagnostics", "Diagnóstico gráfico automático",
-        "O log registra amostras de GPU, vértices e resolves durante todo o jogo.", false,
-        [this] {
-          notice_ = "Diagnóstico automático ativo. Envie o log normal após jogar.";
-          REXLOG_INFO("Wolverine automatic GPU diagnostics status requested");
-        }, card, line, muted, white, gold, red);
-    DrawAction(
-        draw, row_pos(3), content_width, row_height, scale,
         "##wolverine_quit", "Encerrar sessão",
         "Fecha o port e retorna ao aplicativo que o iniciou.", true,
         [this] {
@@ -2170,6 +2205,7 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
   static thread_local auto last_sample = Clock::time_point{};
   static thread_local auto last_report = Clock::time_point{};
   static thread_local auto cool_since = Clock::time_point{};
+  static thread_local auto serious_since = Clock::time_point{};
   static thread_local int state = -1;
   static thread_local double thermal_cap = 0.0;
   const auto now = Clock::now();
@@ -2181,14 +2217,21 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
       state = int(NSProcessInfo.processInfo.thermalState);
     }
     if (state >= int(NSProcessInfoThermalStateCritical)) {
-      thermal_cap = 20.0;
+      thermal_cap = 20.0;  // Emergency protection, never override the OS.
+      serious_since = {};
       cool_since = {};
     } else if (state >= int(NSProcessInfoThermalStateSerious)) {
-      if (thermal_cap == 0.0 || thermal_cap > 30.0) thermal_cap = 30.0;
+      if (serious_since == Clock::time_point{}) serious_since = now;
+      // Avoid the old abrupt 60 -> 30 lock. Recover from critical as soon as
+      // the OS reports serious again; step down only for sustained heat.
+      thermal_cap = now - serious_since >= std::chrono::seconds(20) ? 45.0 : 50.0;
       cool_since = {};
-    } else if (thermal_cap > 0.0) {
-      if (cool_since == Clock::time_point{}) cool_since = now;
-      if (now - cool_since >= std::chrono::seconds(30)) thermal_cap = 0.0;
+    } else {
+      serious_since = {};
+      if (thermal_cap > 0.0) {
+        if (cool_since == Clock::time_point{}) cool_since = now;
+        if (now - cool_since >= std::chrono::seconds(10)) thermal_cap = 0.0;
+      }
     }
     if (state != previous || thermal_cap != previous_cap ||
         last_report == Clock::time_point{} || now - last_report >= std::chrono::seconds(15)) {
@@ -2327,6 +2370,8 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   // Phone-sized category navigation makes the real resolution, FPS, touch,
   // audio, and exit controls reachable from both the launcher and gameplay.
   REXCVAR_SET(menu_compact, true);
+  StartWolverineSessionReport(defaults.config_path);
+  REXLOG_INFO("Wolverine automatic diagnostics: enabled from launcher; GPU sampling starts with gameplay");
   REXLOG_INFO(
       "Wolverine XAM save audit: writable={} files={} bytes={} backup_created={} note={}",
       g_wolverine_data_audit.user_writable,
@@ -2400,13 +2445,21 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   settings_dialog_ = new WolverineSettingsDialog(
       imgui_drawer(), defaults.config_path,
       [this] { settings_visible_ = false; },
-      [this] {
+      [this, report_config = defaults.config_path] {
+        UpdateWolverineSessionReport(report_config);
         REXLOG_INFO("Wolverine: encerrando a sessão do jogo");
         app_context().QuitFromUIThread();
       });
   return std::nullopt;
 }
 void WolverineApp::OnShutdown() {
+  if (g_wolverine_report_timer) {
+    dispatch_source_cancel(g_wolverine_report_timer);
+#if !OS_OBJECT_USE_OBJC
+    dispatch_release(g_wolverine_report_timer);
+#endif
+    g_wolverine_report_timer = nullptr;
+  }
   rex::input::touch::SetMenuButtonCallback({});
   rex::input::touch::SetTouchLayoutEditing(false);
   rex::input::touch::SetTouchLayoutReservedRect(0.0f, 0.0f, 0.0f, 0.0f);
