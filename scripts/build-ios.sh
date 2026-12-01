@@ -42,6 +42,9 @@ if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
 fi
 python3 "$ROOT/tools/patch_xowue2ios_codegen.py" --sdk "$SDK_DIR"
+# The cached Vulkan SDK may reference the Wolverine frame-cap CVar during
+# host ARM64 codegen. Repair its storage BEFORE the host binary is linked.
+python3 "$ROOT/tools/patch_wolverine_sdk.py" --sdk "$SDK_DIR" --host-preflight
 python3 "$ROOT/tools/codegen_macos.py"
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py" --generated "$ROOT/generated/default"
 if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then

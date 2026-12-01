@@ -9,9 +9,12 @@ EXPECTED_SDK_COMMIT = "68d11470a0500f6b15f7426d90999ee73aba7b6c"
 
 
 def replace_all(path: Path, source: str, old: str, new: str, marker: str) -> str:
+    # Cached ReXGlue checkouts already contain older patches. The old anchor
+    # can remain *inside* a previous replacement; check the marker first
+    # to avoid inserting the same C++ definition or function twice.
+    if marker in source:
+        return source
     if old not in source:
-        if marker in source:
-            return source
         raise RuntimeError(f"{path}: patch anchor missing: {old[:100]!r}")
     return source.replace(old, new)
 
@@ -27,9 +30,42 @@ def edit(sdk: Path, relative: str, operations: list[tuple[str, str, str]]) -> No
         print(f"Patched {relative}")
 
 
+def preflight_host_fps_cap(sdk: Path) -> None:
+    """Repair an SDK cached with the old host-link-unsafe CVar declaration.
+
+    The host code generator links command_processor.cpp before the iOS app
+    exists. If the SDK has the old declaration, it must be defined before
+    codegen_macos builds the host rexglue binary.
+    """
+    path = sdk / "src/graphics/vulkan/command_processor.cpp"
+    original = path.read_text(encoding="utf-8")
+    old = "REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);"
+    defined = "REXCVAR_DEFINE_DOUBLE(xowue2ios_guest_fps_cap, 0.0,"
+    declaration = """REXCVAR_DEFINE_DOUBLE(xowue2ios_guest_fps_cap, 0.0, "XOWUE2iOS",
+                      "Maximum guest frame production rate; 0 disables the cap")
+    .range(0.0, 120.0)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);"""
+    if defined in original:
+        if old in original or original.count(defined) != 1:
+            raise RuntimeError("duplicated or mixed FPS CVar storage in cached SDK")
+        print("Wolverine FPS CVar: storage already defined for host ARM64")
+        return
+    if old not in original:
+        # Unpatched SDK: codegen builds its own stock command processor;
+        # the main patch will add the implementation for iOS after codegen.
+        print("Wolverine FPS CVar: stock SDK, no host symbol reference")
+        return
+    if original.count(old) != 1:
+        raise RuntimeError("ambiguous FPS CVar declaration in cached SDK")
+    path.write_text(original.replace(old, declaration, 1), encoding="utf-8")
+    print("Wolverine FPS CVar: promoted cached declaration to host definition")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", required=True, type=Path)
+    parser.add_argument("--host-preflight", action="store_true",
+                        help="repair cached CVar storage before host codegen")
     args = parser.parse_args()
     sdk = args.sdk.resolve()
     try:
@@ -42,6 +78,9 @@ def main() -> int:
         raise RuntimeError(
             f"pinned SDK mismatch: expected {EXPECTED_SDK_COMMIT}, got {commit}"
         )
+    if args.host_preflight:
+        preflight_host_fps_cap(sdk)
+        return 0
 
     edit(
         sdk,
