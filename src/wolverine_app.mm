@@ -1689,28 +1689,55 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     };
 
     if (page_ == 0) {
-      static constexpr int32_t kScales[] = {1, 2, 3};
+      // Real Xbox guest video mode through the pinned VdQueryVideoMode;
+      // independent from internal draw resolution. UE3 can still use 720p.
+      struct GuestMode { int32_t w,h; const char* text; };
+      static constexpr GuestMode kModes[]={
+        {640,480,"480p  |  640x480"},{960,540,"540p  |  960x540"},
+        {1280,720,"720p  |  1280x720"},{1600,900,"900p  |  1600x900"},
+        {1920,1080,"1080p  |  1920x1080"}};
+      const int32_t gw=rex::cvar::Query<int32_t>("video_mode_width");
+      const int32_t gh=rex::cvar::Query<int32_t>("video_mode_height");
+      int mode_index=2;
+      for(int i=0;i<int(std::size(kModes));++i) {
+        if(kModes[i].w==gw && kModes[i].h==gh){mode_index=i;break;}
+      }
+      DrawStepper(draw,row_pos(0),content_width,row_height,scale,"video_mode",
+          "Modo de vídeo Xbox","480p a 1080p. Alguns jogos mantêm 3D em 720p.",
+          kModes[mode_index].text,
+          [this,mode_index](int dir){
+            int i=std::clamp(mode_index+dir,0,int(std::size(kModes))-1);
+            if(i==mode_index)return;
+            bool a=SetCvar("video_mode_width",std::to_string(kModes[i].w));
+            bool b=SetCvar("video_mode_height",std::to_string(kModes[i].h));
+            if(a&&b){
+              notice_="Modo Xbox salvo. Reinicie a sessão.";
+              REXLOG_INFO("Wolverine selected Xbox video mode {}x{}",
+                          kModes[i].w,kModes[i].h);
+            }
+          },card,line,muted,white,gold);
+      static constexpr int32_t kScales[] = {1, 2};
       static constexpr const char* kScaleLabels[] = {
-          "720p nativo", "1440p  ·  2x", "2160p  ·  3x"};
+          "1x: 720p 3D nativo", "2x: 1440p (experimental)"};
       int32_t current_scale = rex::cvar::Query<int32_t>("resolution_scale");
-      int scale_index = current_scale <= 1 ? 0 : current_scale == 2 ? 1 : 2;
+      int scale_index = current_scale <= 1 ? 0 : 1;
       DrawStepper(
-          draw, row_pos(0), content_width, row_height, scale, "resolution",
-          "Escala de resolução",
-          "Resoluções maiores exigem mais da GPU e podem reduzir os quadros.",
+          draw, row_pos(1), content_width, row_height, scale, "resolution",
+          "Escala 3D interna",
+          "1x recomendado. 2x aumenta uso da GPU e pode causar artefatos.",
           kScaleLabels[scale_index],
           [this](int direction) {
-            static constexpr int32_t values[] = {1, 2, 3};
+            static constexpr int32_t values[] = {1, 2};
             const int32_t current =
                 rex::cvar::Query<int32_t>("resolution_scale");
-            const int old_index = current <= 1 ? 0 : current == 2 ? 1 : 2;
-            const int index = std::clamp(old_index + direction, 0, 2);
+            const int old_index = current <= 1 ? 0 : 1;
+            const int index = std::clamp(old_index + direction, 0, 1);
             const std::string value = std::to_string(values[index]);
             rex::cvar::SetFlagByName("resolution_scale", value);
             rex::cvar::SetFlagByName("draw_resolution_scale_x", value);
             rex::cvar::SetFlagByName("draw_resolution_scale_y", value);
             rex::ui::SaveSimpleSettingsConfig(config_path_);
-            notice_ = "Resolução salva; pode exigir reabrir o jogo.";
+            notice_ = "Escala 3D salva; reinicie a sessão para aplicar.";
           },
           card, line, muted, white, gold);
 
@@ -1720,7 +1747,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       static constexpr const char* kCapLabels[] = {
           "Sem limite", "30 FPS", "60 FPS"};
       DrawStepper(
-          draw, row_pos(1), content_width, row_height, scale, "fps",
+          draw, row_pos(2), content_width, row_height, scale, "fps",
           "Limite de FPS",
           "30 reduz o consumo; 60 deixa o movimento mais fluido.",
           kCapLabels[cap_index],
@@ -1735,19 +1762,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           },
           card, line, muted, white, gold);
 
-      const bool has_counter = HasCvar("show_fps_counter");
-      DrawToggle(
-          draw, row_pos(2), content_width, row_height, scale, "##wolverine_fps",
-          "Contador de FPS", "Mostra a taxa de quadros durante o jogo.",
-          has_counter && rex::cvar::Query<bool>("show_fps_counter"),
-          has_counter,
-          [this, has_counter] {
-            if (has_counter) {
-              SetBool("show_fps_counter",
-                      !rex::cvar::Query<bool>("show_fps_counter"));
-            }
-          },
-          card, line, muted, white, gold);
+
       // Vulkan binding reuse uses the SDK's validated shader/texture
       // identity guards. Inert draws must also lack depth/stencil/occlusion.
       const bool cache_available =
@@ -1761,8 +1776,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::cvar::Query<bool>("vulkan_skip_inert_no_pixel_draws");
       DrawToggle(
           draw, row_pos(3), content_width, row_height, scale,
-          "##wolverine_vulkan_optimization", "Otimização de comandos Vulkan",
-          "Reutiliza bindings e elimina desenhos sem efeito.",
+          "##wolverine_vulkan_optimization", "Aceleração Vulkan (experimental)",
+          "Modo rápido. Desligado evita descritores potencialmente obsoletos.",
           optimized, cache_available,
           [this, cache_available, optimized] {
             if (!cache_available) return;
@@ -1888,15 +1903,19 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       return;
     }
 
-    DrawAction(
-        draw, row_pos(0), content_width, row_height, scale,
-        "##wolverine_save_settings", "Salvar preferências",
-        "Grava as opções deste port no arquivo de configurações.", false,
-        [this] {
-          rex::ui::SaveSimpleSettingsConfig(config_path_);
-          notice_ = "Preferências salvas.";
-        },
-        card, line, muted, white, gold, red);
+      const bool has_counter = HasCvar("show_fps_counter");
+      DrawToggle(
+          draw, row_pos(0), content_width, row_height, scale, "##wolverine_fps",
+          "Contador de FPS", "Mostra a taxa de quadros durante o jogo.",
+          has_counter && rex::cvar::Query<bool>("show_fps_counter"),
+          has_counter,
+          [this, has_counter] {
+            if (has_counter) {
+              SetBool("show_fps_counter",
+                      !rex::cvar::Query<bool>("show_fps_counter"));
+            }
+          },
+          card, line, muted, white, gold);
     DrawAction(
         draw, row_pos(1), content_width, row_height, scale,
         "##wolverine_continue", "Continuar jogando",
@@ -2172,6 +2191,8 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
     REXCVAR_SET(resolution_scale, 1);
     REXCVAR_SET(draw_resolution_scale_x, 1);
     REXCVAR_SET(draw_resolution_scale_y, 1);
+    REXCVAR_SET(video_mode_width,1280);
+    REXCVAR_SET(video_mode_height,720);
     REXCVAR_SET(touch_opacity, 0.90);
   }
 
@@ -2259,6 +2280,14 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                   REXCVAR_GET(resolution_scale),
                   REXCVAR_GET(draw_resolution_scale_x),
                   REXCVAR_GET(draw_resolution_scale_y));
+               REXLOG_INFO("Wolverine requested Xbox video={}x{}; draw scale={}x; "
+                           "Vulkan descriptor reuse={}, draw reuse={}, inert skip={}",
+                           REXCVAR_GET(video_mode_width),
+                           REXCVAR_GET(video_mode_height),
+                           REXCVAR_GET(resolution_scale),
+                           REXCVAR_GET(vulkan_reuse_transient_texture_descriptors),
+                           REXCVAR_GET(vulkan_reuse_unchanged_draw_bindings),
+                           REXCVAR_GET(vulkan_skip_inert_no_pixel_draws));
               if (resume) {
                 resume(std::move(paths));
               }

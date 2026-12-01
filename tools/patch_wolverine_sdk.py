@@ -91,16 +91,24 @@ def repair_simple_settings_array(sdk: Path) -> None:
     body = source[match.end():close]
     elements = re.findall(r'"([^"]+)"', body)
     expected = len(elements)
-    if expected not in (52, 53):
+    # 52 upstream entries, FPS cap added by build 41, plus five independently
+    # persisted Wolverine video/quality settings. Cached SDKs can be at any
+    # intermediate stage; count the actual list instead of hardcoding 53.
+    extras = (
+        "xowue2ios_guest_fps_cap",
+        "video_mode_width", "video_mode_height",
+        "vulkan_reuse_transient_texture_descriptors",
+        "vulkan_reuse_unchanged_draw_bindings",
+        "vulkan_skip_inert_no_pixel_draws",
+    )
+    extra_count = sum(elements.count(name) for name in extras)
+    if expected != 52 + extra_count or any(elements.count(name)>1 for name in extras):
         raise RuntimeError(
-            f"SimpleSettings: unexpected optional-cvar list with {expected} entries"
+            f"SimpleSettings: invalid Wolverine video CVar list size {expected}"
         )
-    has_fps = elements.count("xowue2ios_guest_fps_cap")
-    if expected != 52 + has_fps or has_fps > 1:
-        raise RuntimeError("SimpleSettings: invalid/duplicated Wolverine FPS entry")
     declared = int(match.group("count"))
     if declared != expected:
-        if declared not in (52, 53):
+        if declared not in (52, 53, 58):
             raise RuntimeError(
                 f"SimpleSettings: unknown array declaration size {declared}"
             )
@@ -669,8 +677,26 @@ bool UseGuestFrameCap() {
             ),
         ],
     )
-    # Catch stale 52-entry cached SDK arrays before any compiler is invoked.
-    # This is idempotent for both clean SDK (52) and patched SDK (53).
+    # The default simple-settings serializer does not persist arbitrary CVars:
+    # store both guest video dimensions and the reversible Vulkan A/B switches.
+    # Without this whitelist the menu appeared to work but reverted on launch.
+    edit(
+        sdk,
+        "src/ui/overlay/simple_settings_overlay.cpp",
+        [
+            (
+                '    "xowue2ios_guest_fps_cap"};',
+                '    "xowue2ios_guest_fps_cap",\n'
+                '    "video_mode_width",\n'
+                '    "video_mode_height",\n'
+                '    "vulkan_reuse_transient_texture_descriptors",\n'
+                '    "vulkan_reuse_unchanged_draw_bindings",\n'
+                '    "vulkan_skip_inert_no_pixel_draws"};',
+                '"vulkan_skip_inert_no_pixel_draws"};',
+            ),
+        ],
+    )
+    # Recompute exact list size: clean SDK 52 -> fps 53 -> video profile 58.
     repair_simple_settings_array(sdk)
     return 0
 

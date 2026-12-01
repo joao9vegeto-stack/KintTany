@@ -94,6 +94,12 @@ std::vector<std::string> BuildIOSArguments() {
       // Cap the iPhone pipeline workers to protect peak GPU/RAM use.
       "--vulkan_pipeline_creation_threads=2",
       "--vulkan_allow_inexact_rt_transfers=false",
+      // Build 47 A/B: camera-corruption frames reused Vulkan bindings and
+      // transient descriptors. Default to correctness first, with the
+      // faster strategy accessible as an EXPERIMENTAL in-app option.
+      "--vulkan_reuse_transient_texture_descriptors=false",
+      "--vulkan_reuse_unchanged_draw_bindings=false",
+      "--vulkan_skip_inert_no_pixel_draws=false",
       "--resolution_scale=1",
       "--draw_resolution_scale_x=1",
       "--draw_resolution_scale_y=1",
