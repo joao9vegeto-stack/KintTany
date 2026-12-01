@@ -9,14 +9,19 @@ EXPECTED_SDK_COMMIT = "68d11470a0500f6b15f7426d90999ee73aba7b6c"
 
 
 def replace_all(path: Path, source: str, old: str, new: str, marker: str) -> str:
-    # Cached ReXGlue checkouts already contain older patches. The old anchor
-    # can remain *inside* a previous replacement; check the marker first
-    # to avoid inserting the same C++ definition or function twice.
+    # An exact replacement in the SDK means the operation is already done.
+    # Test this FIRST: many replacements include their old anchor.
+    if new in source:
+        return source
+    # Do not let an unrelated patch's marker suppress a pending replacement.
+    if old in source:
+        return source.replace(old, new)
+    # Older cached SDKs may have a slightly different applied replacement.
     if marker in source:
         return source
-    if old not in source:
-        raise RuntimeError(f"{path}: patch anchor missing: {old[:100]!r}")
-    return source.replace(old, new)
+    raise RuntimeError(
+        f"{path}: neither old anchor nor applied marker found: {old[:100]!r}"
+    )
 
 
 def edit(sdk: Path, relative: str, operations: list[tuple[str, str, str]]) -> None:
@@ -61,6 +66,21 @@ def preflight_host_fps_cap(sdk: Path) -> None:
     print("Wolverine FPS CVar: promoted cached declaration to host definition")
 
 
+
+def check_replace_all_contract() -> None:
+    """Verify the patcher is idempotent on clean and cached SDK content."""
+    path = Path("touch_input_driver.cpp")
+    old = "fire_menu = existing;\\n  f = {};"
+    new = "fire_menu = fixed;\\n  tap_count = 2;\\n  f = {};"
+    marker = "tap_count = 2;"
+    assert replace_all(path, old, old, new, marker) == new
+    assert replace_all(path, new, old, new, marker) == new
+    # The marker can occur in a different patch. The old anchor still
+    # has to be transformed in that case.
+    partial = old + "\\n" + marker
+    assert replace_all(path, partial, old, new, marker) == new + "\\n" + marker
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", required=True, type=Path)
@@ -78,6 +98,7 @@ def main() -> int:
         raise RuntimeError(
             f"pinned SDK mismatch: expected {EXPECTED_SDK_COMMIT}, got {commit}"
         )
+    check_replace_all_contract()
     if args.host_preflight:
         preflight_host_fps_cap(sdk)
         return 0
@@ -504,7 +525,7 @@ bool UseGuestFrameCap() {
               }
             }
             f = {};""",
-                "g_tap_latches[size_t(layout[f.control].id)] = true;",
+                "g_tap_latches[size_t(layout[f.control].id)] = 2;",
             ),
             (
                 "TouchVisualState Sample() {",
@@ -527,7 +548,7 @@ bool UseGuestFrameCap() {
                 "    }\n"
                 "  }\n"
                 "  for (const Finger& f : g_fingers) {",
-                "if (consume_tap_latches) g_tap_latches[i] = false;",
+                "if (consume_tap_latches) --g_tap_latches[i];",
             ),
             (
                 "    float dx = (f.x - c.centre_x) * aspect / travel;",
