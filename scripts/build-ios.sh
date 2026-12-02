@@ -47,7 +47,8 @@ python3 -m py_compile \
   "$ROOT/tools/patch_wolverine_stability.py" \
   "$ROOT/tools/patch_wolverine_haptics.py" \
   "$ROOT/tools/patch_wolverine_performance.py" \
-  "$ROOT/tools/patch_wolverine_frame_pipeline.py"
+  "$ROOT/tools/patch_wolverine_frame_pipeline.py" \
+  "$ROOT/tools/patch_wolverine_input_perf.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
@@ -55,6 +56,12 @@ fi
 # Fail fast on independent iOS native modules BEFORE host codegen or MoltenVK.
 # Use the real iPhoneOS SDK, Apple clang and the same ARC / fmt / logging flags
 # as the final CMake target. No proprietary game code is needed for this check.
+echo "Preflight: touch edge FIFO unit tests (host)"
+TOUCH_TEST="$(mktemp -t xowue2ios-touch)"
+xcrun clang++ -std=c++23 -O2 -I"$ROOT/src" "$ROOT/tests/touch_edge_buffer_test.cpp" -o "$TOUCH_TEST"
+"$TOUCH_TEST"
+rm -f "$TOUCH_TEST"
+echo "Preflight: touch edge FIFO passed"
 echo "Preflight: native display and haptics syntax (iPhoneOS arm64)"
 IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 for module in wolverine_display wolverine_haptics; do
@@ -90,6 +97,7 @@ python3 "$ROOT/tools/patch_wolverine_stability.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_haptics.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_performance.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_frame_pipeline.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_input_perf.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"

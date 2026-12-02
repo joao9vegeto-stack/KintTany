@@ -2231,13 +2231,17 @@ void PreparePersistentWolverineShaderCache(
 // Process-lifetime UIKit observers: LiveContainer can send UIKit lifecycle
 // notifications independently of SDL's window events.
 static std::atomic<bool> g_wolverine_gpu_foreground{true};
+static std::atomic<uint64_t> g_wolverine_lifecycle_epoch{0};
+extern "C" void xowue2ios_clear_touch_input();
 static void InstallWolverineLifecycleObservers() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     dispatch_async(dispatch_get_main_queue(), ^{
       NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
       auto update = [](bool active) {
-        g_wolverine_gpu_foreground.store(active, std::memory_order_release);
+        if (g_wolverine_gpu_foreground.exchange(active, std::memory_order_acq_rel) != active)
+          g_wolverine_lifecycle_epoch.fetch_add(1, std::memory_order_release);
+        if (!active) xowue2ios_clear_touch_input();
         rex::graphics::SetAppForeground(active);
         xowue2ios_haptics_active(active);
       };
@@ -2254,6 +2258,9 @@ static void InstallWolverineLifecycleObservers() {
       }];
     });
   });
+}
+extern "C" uint64_t xowue2ios_lifecycle_epoch() {
+  return g_wolverine_lifecycle_epoch.load(std::memory_order_acquire);
 }
 extern "C" bool xowue2ios_gpu_foreground() {
   return g_wolverine_gpu_foreground.load(std::memory_order_acquire);
