@@ -44,7 +44,8 @@ python3 -m py_compile \
   "$ROOT/tools/patch_wolverine_sdk.py" \
   "$ROOT/tools/patch_sdk_ios_paths.py" \
   "$ROOT/tools/patch_sdk_execution_fixes.py" \
-  "$ROOT/tools/patch_wolverine_stability.py"
+  "$ROOT/tools/patch_wolverine_stability.py" \
+  "$ROOT/tools/patch_wolverine_haptics.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
@@ -68,6 +69,7 @@ python3 "$ROOT/tools/patch_wolverine_sdk.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_shader_preload.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_save_diagnostics.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_stability.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_haptics.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"

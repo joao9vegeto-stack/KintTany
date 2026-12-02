@@ -58,6 +58,9 @@ REXCVAR_DECLARE(bool, menu_compact);
 // both the host AOT code generator and the native iOS build link its storage.
 REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 
+extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
+extern "C" void xowue2ios_haptics_active(bool);
+
 namespace {
 
 __attribute__((constructor)) static void ConfigureSupportedOrientations() {
@@ -1462,7 +1465,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       const float tab_h = std::min(54.0f * scale,
                                    (screen.y - tabs_y - margin) / 4.0f);
       static constexpr const char* kTabs[] = {
-          "VÍDEO", "CONTROLES", "ÁUDIO", "SESSÃO"};
+          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO"};
       for (int i = 0; i < 4; ++i) {
         const ImVec2 pos(margin, tabs_y + float(i) * (tab_h + 6.0f * scale));
         if (DrawButton(draw, TabId(i), kTabs[i], pos,
@@ -1480,7 +1483,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       const float tab_width =
           (screen.x - margin * 2.0f - tab_gap * 3.0f) / 4.0f;
       static constexpr const char* kTabs[] = {
-          "VÍDEO", "CONTROLES", "ÁUDIO", "SESSÃO"};
+          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO"};
       for (int i = 0; i < 4; ++i) {
         const ImVec2 pos(margin + float(i) * (tab_width + tab_gap), tabs_y);
         if (DrawButton(draw, TabId(i), kTabs[i], pos,
@@ -1704,11 +1707,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                 ImU32 card, ImU32 card_hover, ImU32 line, ImU32 muted,
                 ImU32 white, ImU32 gold, ImU32 red) {
     static constexpr const char* kTitles[] = {
-        "IMAGEM E DESEMPENHO", "CONTROLES TÁTEIS", "ÁUDIO", "SESSÃO"};
+        "IMAGEM E DESEMPENHO", "CONTROLES TÁTEIS", "ÁUDIO E VIBRAÇÃO", "SESSÃO"};
     static constexpr const char* kDescriptions[] = {
         "Ajuste a resolução interna e o limite de quadros.",
         "Configure os controles que aparecem sobre o jogo.",
-        "Ajuste a saída de áudio para esta sessão.",
+        "Configure áudio, vibração e destino dos efeitos.",
         "Salve as preferências, continue ou encerre o jogo."};
     DrawLabel(draw, imgui_drawer()->ui_font_bold(), 15.0f * scale,
               content_min, white, kTitles[page_]);
@@ -1716,7 +1719,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 2 : 3;
+    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : 3;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1962,6 +1965,28 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                     std::to_string(values[index]));
           },
           card, line, muted, white, gold, has_audio_frames);
+      const bool rumble = rex::cvar::Query<bool>("hid_rumble_enabled");
+      DrawToggle(draw, row_pos(2), content_width, row_height, scale,
+          "##rumble_enabled", "Vibração do jogo", "Ativa os efeitos enviados pelo Wolverine.",
+          rumble, true, [this, rumble] {
+            if (SetBool("hid_rumble_enabled", !rumble) && rumble)
+              xowue2ios_phone_rumble(0, 0);
+          }, card, line, muted, white, gold);
+      const int route = std::clamp(rex::cvar::Query<int32_t>("xowue2ios_rumble_route"), 0, 2);
+      static constexpr const char* routes[] = {"Automático", "iPhone", "Controle"};
+      DrawStepper(draw, row_pos(3), content_width, row_height, scale, "rumble_route",
+          "Destino da vibração", "Auto: controle com motor; senão iPhone. Sem controle: iPhone.",
+          routes[route], [this, route](int direction) {
+            int next = std::clamp(route + direction, 0, 2);
+            if (next != route && SetCvar("xowue2ios_rumble_route", std::to_string(next)))
+              xowue2ios_phone_rumble(0, 0);
+          }, card, line, muted, white, gold);
+      const int strength = int(rex::cvar::Query<uint32_t>("hid_rumble_scale"));
+      DrawStepper(draw, row_pos(4), content_width, row_height, scale, "rumble_strength",
+          "Intensidade", "Ajuste de 25% a 100% do efeito original.",
+          std::to_string(strength) + "%", [this, strength](int direction) {
+            SetCvar("hid_rumble_scale", std::to_string(std::clamp(strength + 25 * direction, 25, 100)));
+          }, card, line, muted, white, gold);
       return;
     }
 
@@ -2182,6 +2207,7 @@ static void InstallWolverineLifecycleObservers() {
       auto update = [](bool active) {
         g_wolverine_gpu_foreground.store(active, std::memory_order_release);
         rex::graphics::SetAppForeground(active);
+        xowue2ios_haptics_active(active);
       };
       update(UIApplication.sharedApplication.applicationState != UIApplicationStateBackground);
       [center addObserverForName:UIApplicationWillResignActiveNotification object:nil
@@ -2453,6 +2479,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   return std::nullopt;
 }
 void WolverineApp::OnShutdown() {
+  xowue2ios_haptics_active(false);
   if (g_wolverine_report_timer) {
     dispatch_source_cancel(g_wolverine_report_timer);
 #if !OS_OBJECT_USE_OBJC

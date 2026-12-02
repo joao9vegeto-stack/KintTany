@@ -52,6 +52,7 @@ endif()
 add_executable(xowue2ios
     src/main.cpp
     src/wolverine_app.mm
+    src/wolverine_haptics.mm
     ${GENERATED_SOURCES}
 )
 target_include_directories(xowue2ios PRIVATE
@@ -65,7 +66,8 @@ rexglue_configure_target(xowue2ios)
 
 # Preserve registration-only translation units in the static runtime archive.
 target_link_options(xowue2ios PRIVATE "LINKER:-force_load,$<TARGET_FILE:rexruntime>")
-target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation")
+set_source_files_properties(src/wolverine_haptics.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation" "-framework CoreHaptics")
 target_compile_definitions(xowue2ios PRIVATE
     XOWUE2IOS_EXPECTED_XEX_SHA256="${XOWUE2IOS_EXPECTED_XEX_SHA256}"
 )

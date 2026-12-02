@@ -73,6 +73,7 @@ OPTIONAL_SETTINGS_EXTRAS = (
     "vulkan_reuse_unchanged_draw_bindings",
     "vulkan_skip_inert_no_pixel_draws",
     "present_effect",
+    "xowue2ios_rumble_route",
 )
 
 
@@ -95,7 +96,7 @@ def normalize_simple_settings_array(source: str) -> str:
         raise RuntimeError("SimpleSettings: duplicate optional CVar")
     if len([name for name in elements if name not in OPTIONAL_SETTINGS_EXTRAS]) != 52:
         raise RuntimeError("SimpleSettings: unexpected upstream optional CVar inventory")
-    if int(match.group("count")) not in range(52, 60):
+    if int(match.group("count")) not in range(52, 61):
         raise RuntimeError("SimpleSettings: unexpected declared array size")
     missing = [name for name in OPTIONAL_SETTINGS_EXTRAS if name not in elements]
     if missing:
@@ -115,20 +116,20 @@ def repair_simple_settings_array(sdk: Path) -> None:
     normalized = normalize_simple_settings_array(source)
     if normalized != source:
         path.write_text(normalized, encoding="utf-8")
-    print("Wolverine SimpleSettings: 59 optional settings validated")
+    print(f"Wolverine SimpleSettings: {52 + len(OPTIONAL_SETTINGS_EXTRAS)} optional settings validated")
 
 
 def check_simple_settings_contract() -> None:
     """Exercise clean, historical, current and interrupted cached SDK states."""
     base = tuple(f"upstream_{i}" for i in range(52))
-    for number in range(8):
+    for number in range(len(OPTIONAL_SETTINGS_EXTRAS) + 1):
         entries = base + OPTIONAL_SETTINGS_EXTRAS[:number]
-        for declared in (52, 53, 58, 59, len(entries)):
+        for declared in (52, 53, 58, 59, 60, len(entries)):
             source = (f"constexpr std::array<std::string_view, {declared}> "
                       "kOptionalSimpleSettingsCvars = {\n" +
                       ",\n".join(f'    "{name}"' for name in entries) + "};\n")
             result = normalize_simple_settings_array(source)
-            assert "std::array<std::string_view, 59>" in result
+            assert f"std::array<std::string_view, {52 + len(OPTIONAL_SETTINGS_EXTRAS)}>" in result
             assert all(result.count(f'"{name}"') == 1 for name in OPTIONAL_SETTINGS_EXTRAS)
             assert normalize_simple_settings_array(result) == result
 
