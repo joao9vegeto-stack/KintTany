@@ -62,6 +62,7 @@ extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
 extern "C" void xowue2ios_haptics_active(bool);
 extern "C" void xowue2ios_haptics_prepare();
 extern "C" void xowue2ios_display_start();
+extern "C" void xowue2ios_metal_probe();
 extern "C" void xowue2ios_display_stop();
 #if XOWUE2IOS_PGO_TRAINING
 extern "C" void __llvm_profile_set_filename(const char*);
@@ -2461,6 +2462,10 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
               REXLOG_INFO(
                   "Wolverine game clockwise landscape orientation confirmed={}", rotated);
               xowue2ios_display_start();
+              // Explicit opt-in offscreen validation. Never touch a Vulkan
+              // image or run an extra scaler on the normal gameplay path.
+              if (std::filesystem::exists(DocumentsDirectory()/"user"/"metal_probe"))
+                xowue2ios_metal_probe();
 #if XOWUE2IOS_PGO_TRAINING
               static const std::string profile_path =
                   (DocumentsDirectory() / "XOWUE2iOS-%p.profraw").string();

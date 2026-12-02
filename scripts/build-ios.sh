@@ -48,7 +48,8 @@ python3 -m py_compile \
   "$ROOT/tools/patch_wolverine_haptics.py" \
   "$ROOT/tools/patch_wolverine_performance.py" \
   "$ROOT/tools/patch_wolverine_frame_pipeline.py" \
-  "$ROOT/tools/patch_wolverine_input_perf.py"
+  "$ROOT/tools/patch_wolverine_input_perf.py" \
+  "$ROOT/tools/patch_wolverine_pass_uploads.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
@@ -62,9 +63,15 @@ xcrun clang++ -std=c++23 -O2 -I"$ROOT/src" "$ROOT/tests/touch_edge_buffer_test.c
 "$TOUCH_TEST"
 rm -f "$TOUCH_TEST"
 echo "Preflight: touch edge FIFO passed"
+PASS_TEST="$(mktemp -t xowue2ios-pass)"
+xcrun clang++ -std=c++23 -O2 -I"$ROOT/src" "$ROOT/tests/pass_access_test.cpp" -o "$PASS_TEST"
+"$PASS_TEST"
+rm -f "$PASS_TEST"
+echo "Preflight: pass dependency tests passed"
+python3 "$ROOT/tools/patch_wolverine_leaf_args.py"
 echo "Preflight: native display and haptics syntax (iPhoneOS arm64)"
 IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
-for module in wolverine_display wolverine_haptics; do
+for module in wolverine_display wolverine_haptics wolverine_metal_spatial; do
   xcrun --sdk iphoneos clang++ -fsyntax-only -x objective-c++ \
     -std=gnu++23 -arch arm64 -isysroot "$IOS_SYSROOT" \
     -miphoneos-version-min="$IOS_DEPLOYMENT_TARGET" -fobjc-arc -DNDEBUG \
@@ -84,6 +91,7 @@ python3 "$ROOT/tools/patch_wolverine_sdk.py" --sdk "$SDK_DIR" --host-preflight
 python3 "$ROOT/tools/patch_wolverine_save_diagnostics.py" --sdk "$SDK_DIR" --check-only
 # Catch SDK anchor drift before expensive recompilation.
 python3 "$ROOT/tools/patch_wolverine_input_perf.py" --sdk "$SDK_DIR" --check-only
+python3 "$ROOT/tools/patch_wolverine_pass_uploads.py" --sdk "$SDK_DIR" --check-only
 python3 "$ROOT/tools/codegen_macos.py"
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py" --generated "$ROOT/generated/default"
 if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then
@@ -100,6 +108,7 @@ python3 "$ROOT/tools/patch_wolverine_haptics.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_performance.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_frame_pipeline.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_input_perf.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_pass_uploads.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"
@@ -136,6 +145,7 @@ echo "Preflight: configured app object targets"
 ninja -C "$BUILD_DIR" -j "$BUILD_JOBS" \
   CMakeFiles/xowue2ios.dir/src/wolverine_display.mm.o \
   CMakeFiles/xowue2ios.dir/src/wolverine_haptics.mm.o \
+  CMakeFiles/xowue2ios.dir/src/wolverine_metal_spatial.mm.o \
   CMakeFiles/xowue2ios.dir/src/wolverine_app.mm.o
 cmake --build "$BUILD_DIR" --target xowue2ios --parallel "$BUILD_JOBS"
 ccache --show-stats

@@ -46,6 +46,12 @@ def main() -> int:
     )
     if tiling.returncode:
         return tiling.returncode
+    import os
+    leaf_args=[sys.executable,str(ROOT/"tools/patch_wolverine_leaf_args.py")]
+    if os.environ.get("XOWUE2IOS_LEAF_ARGS","0")=="1":
+        leaf_args.append("--apply")
+    run=subprocess.run(leaf_args+[str(p) for p in sources],cwd=ROOT,check=False)
+    if run.returncode:return run.returncode
     print(f"fontes AOT preparadas: {len(sources)} arquivos; geração local preservada")
     return 0
 

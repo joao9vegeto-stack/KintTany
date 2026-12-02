@@ -54,6 +54,7 @@ add_executable(xowue2ios
     src/wolverine_app.mm
     src/wolverine_haptics.mm
     src/wolverine_display.mm
+    src/wolverine_metal_spatial.mm
     ${GENERATED_SOURCES}
 )
 target_include_directories(xowue2ios PRIVATE
@@ -67,8 +68,8 @@ rexglue_configure_target(xowue2ios)
 
 # Preserve registration-only translation units in the static runtime archive.
 target_link_options(xowue2ios PRIVATE "LINKER:-force_load,$<TARGET_FILE:rexruntime>")
-set_source_files_properties(src/wolverine_haptics.mm src/wolverine_display.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation" "-framework CoreHaptics" "-framework QuartzCore")
+set_source_files_properties(src/wolverine_haptics.mm src/wolverine_display.mm src/wolverine_metal_spatial.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation" "-framework CoreHaptics" "-framework QuartzCore" "-framework Metal" "-framework MetalFX")
 # Optional PGO training/use are mutually exclusive. Instrument only AOT
 # sources; normal release builds remain uninstrumented.
 option(XOWUE2IOS_PGO_GENERATE "Collect a real device PGO profile" OFF)
@@ -85,7 +86,7 @@ elseif(XOWUE2IOS_PGO_PROFILE)
         message(FATAL_ERROR "PGO profile missing")
     endif()
     set_property(SOURCE ${GENERATED_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
-        "-fprofile-instr-use=${XOWUE2IOS_PGO_PROFILE}" "-Werror=profile-instr-out-of-date")
+        "-fprofile-instr-use=${XOWUE2IOS_PGO_PROFILE}" "-Werror=profile-instr-out-of-date" "-Werror=profile-instr-unprofiled")
 endif()
 
 target_compile_definitions(xowue2ios PRIVATE

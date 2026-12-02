@@ -30,6 +30,9 @@ jobs:
       XOWUE2IOS_XEX_DRIVE_FILE_ID: ${{ vars.XOWUE2IOS_XEX_DRIVE_FILE_ID }}
       XOWUE2IOS_IOS_DEPLOYMENT_TARGET: 26.0
       XOWUE2IOS_BUILD_JOBS: 2
+      XOWUE2IOS_PGO_GENERATE: ${{ vars.XOWUE2IOS_PGO_GENERATE || 'OFF' }}
+      XOWUE2IOS_LEAF_ARGS: ${{ vars.XOWUE2IOS_LEAF_ARGS || '0' }}
+      XOWUE2IOS_PGO_RAW_DRIVE_FILE_ID: ${{ vars.XOWUE2IOS_PGO_RAW_DRIVE_FILE_ID }}
     steps:
       - name: Checkout triggering XOWUE2iOS commit
         uses: actions/checkout@v6
@@ -78,6 +81,23 @@ jobs:
             --output game/default.xex
           python3 tools/verify_xex.py game/default.xex
 
+      - name: Prepare optional private PGO profile
+        if: env.XOWUE2IOS_PGO_RAW_DRIVE_FILE_ID != ''
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$XOWUE2IOS_PGO_GENERATE" == "ON" ]]; then
+            echo "Choose PGO training or optimization, not both" >&2
+            exit 1
+          fi
+          umask 077
+          python3 tools/download_drive_file.py --file-id "$XOWUE2IOS_PGO_RAW_DRIVE_FILE_ID" --output "$RUNNER_TEMP/wolverine.profraw"
+          xcrun llvm-profdata merge -o "$RUNNER_TEMP/wolverine.profdata" "$RUNNER_TEMP/wolverine.profraw"
+          xcrun llvm-profdata show --counts "$RUNNER_TEMP/wolverine.profdata" | head -n 8
+          echo "XOWUE2IOS_PGO_PROFILE=$RUNNER_TEMP/wolverine.profdata" >> "$GITHUB_ENV"
+
       - name: Install ccache
         shell: bash
         run: |
@@ -114,7 +134,7 @@ jobs:
       - name: Remove XEX from runner workspace
         if: always()
         shell: bash
-        run: rm -f game/default.xex
+        run: rm -f game/default.xex "$RUNNER_TEMP/wolverine.profraw" "$RUNNER_TEMP/wolverine.profdata"
 
       - name: Save pinned macOS build cache
         if: always() && steps.xowue2ios-cache.outputs.cache-hit != 'true'
