@@ -74,7 +74,7 @@ __attribute__((constructor)) static void ConfigureSupportedOrientations() {
   // SDL reads this hint during initialization to publish the orientations the
   // application supports to UIKit. UIKit's scene geometry API below performs
   // the actual launcher-to-game rotation.
-  SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft");
+  SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
 }
 
 bool IsSceneOrientation(UIWindowScene* scene,
@@ -114,6 +114,20 @@ void WaitForSceneOrientation(UIWindowScene* scene,
       });
 }
 
+// Change SDL's live orientation mask, then invalidate UIKit's cached mask.
+void SetWolverineOrientationMask(UIWindowScene* scene, const char* orientations) {
+  const bool ok = SDL_SetHint(SDL_HINT_ORIENTATIONS, orientations);
+  if (scene) {
+    for (UIWindow* window in scene.windows) {
+      for (UIViewController* controller = window.rootViewController; controller;
+           controller = controller.presentedViewController) {
+        [controller setNeedsUpdateOfSupportedInterfaceOrientations];
+      }
+    }
+  }
+  REXLOG_INFO("Wolverine orientation policy: {} SDL_hint_ok={}", orientations, ok);
+}
+
 void RequestSceneOrientation(UIInterfaceOrientationMask requested,
                              std::function<void(bool)> completion) {
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -129,6 +143,8 @@ void RequestSceneOrientation(UIInterfaceOrientationMask requested,
       }
     }
     if (!window_scene) {
+      if (requested == UIInterfaceOrientationMaskLandscapeLeft)
+        SetWolverineOrientationMask(nil, "LandscapeLeft LandscapeRight");
       if (completion) completion(false);
       return;
     }
@@ -142,6 +158,8 @@ void RequestSceneOrientation(UIInterfaceOrientationMask requested,
       }
     };
 
+    SetWolverineOrientationMask(window_scene,
+        requested == UIInterfaceOrientationMaskPortrait ? "Portrait" : "LandscapeLeft");
     UIWindowSceneGeometryPreferencesIOS* preferences =
         [[UIWindowSceneGeometryPreferencesIOS alloc]
             initWithInterfaceOrientations:requested];
@@ -154,7 +172,14 @@ void RequestSceneOrientation(UIInterfaceOrientationMask requested,
                                           ? error.localizedDescription.UTF8String
                                           : "unknown error");
                                 }];
-    WaitForSceneOrientation(window_scene, requested, 50, finish);
+    WaitForSceneOrientation(window_scene, requested, 50,
+        [window_scene, requested, finish](bool rotated) {
+          // Force clockwise only for the initial request. The system is
+          // free to follow physical rotation (and its rotation lock) later.
+          if (requested == UIInterfaceOrientationMaskLandscapeLeft)
+            SetWolverineOrientationMask(window_scene, "LandscapeLeft LandscapeRight");
+          finish(rotated);
+        });
   });
 }
 

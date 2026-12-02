@@ -15,12 +15,13 @@ struct Command { uint32_t value; int64_t timestamp_us; };
 std::mutex commands_mutex;
 std::deque<Command> commands;
 uint32_t last_queued = 0;
+bool last_queued_valid = false;
 bool scheduled = false;
 std::atomic<bool> foreground{true};
 std::atomic<bool> wanted{false};
 CHHapticEngine* engine = nil;
 id<CHHapticAdvancedPatternPlayer> continuous = nil;
-id<CHHapticPatternPlayer> impacts[3] = {nil,nil,nil};
+id<CHHapticPatternPlayer> impacts[6] = {nil,nil,nil,nil,nil,nil};
 bool playing = false, unsupported = false;
 uint32_t applied = 0;
 uint64_t generation = 0;
@@ -44,6 +45,10 @@ void StopContinuous() {
 }
 void Reset(bool stop_engine) {
   ++generation;
+  {
+    std::lock_guard lock(commands_mutex);
+    last_queued_valid = false;
+  }
   StopContinuous();
   for (auto& p : impacts) {
     if (p) [p stopAtTime:CHHapticTimeImmediate error:nullptr];
@@ -109,14 +114,16 @@ bool Prepare() {
   if (!continuous) { ReportError("continuous player", error); return false; }
   continuous.loopEnabled = YES;
   continuous.loopEnd = 1.0;
-  const float levels[] = {0.42f,0.68f,0.92f};
-  for (int n=0;n<3;++n) {
-    CHHapticPattern* pattern = Pattern(true, levels[n], 0.72f, &error);
+  // Two textures: heavy/soft low motor and sharp high motor. Each has
+  // three strength steps, avoiding a sharp full-strength click on soft rumble.
+  const float levels[] = {0.22f,0.48f,0.83f};
+  for (int n=0;n<6;++n) {
+    CHHapticPattern* pattern = Pattern(true, levels[n % 3], n < 3 ? 0.22f : 0.76f, &error);
     if (!pattern) { ReportError("impact pattern", error); return false; }
     impacts[n] = [engine createPlayerWithPattern:pattern error:&error];
     if (!impacts[n]) { ReportError("impact player", error); return false; }
   }
-  REXLOG_INFO("Wolverine haptics: engine and four players prepared");
+  REXLOG_INFO("Wolverine haptics: engine and seven players prepared");
   return true;
 }
 void Apply(Command command) {
@@ -130,18 +137,25 @@ void Apply(Command command) {
   const auto now = NowUs();
   // Sharp transients represent sudden motor changes; the continuous bed
   // tracks the original motors and remains active until the game sends zero.
-  if ((high - old_high >= 0.16f || low - old_low >= 0.35f) &&
-      now - last_impact_us >= 45000) {
-    const float magnitude = std::max(low,high);
-    const int tier = magnitude > 0.75f ? 2 : magnitude > 0.45f ? 1 : 0;
+  const float high_rise = high - old_high;
+  const float low_rise = low - old_low;
+  if ((high_rise >= 0.13f || low_rise >= 0.25f) &&
+      now - last_impact_us >= 28000) {
+    const float magnitude = std::max(high_rise, low_rise);
+    const int tier = (high_rise >= low_rise ? 3 : 0) +
+                     (magnitude > 0.68f ? 2 : magnitude > 0.32f ? 1 : 0);
     NSError* error = nil;
     if (![impacts[tier] startAtTime:CHHapticTimeImmediate error:&error]) {
       ReportError("impact", error); return;
     }
     last_impact_us = now;
   }
-  const float intensity = std::clamp(0.78f*low + 0.55f*high, 0.0f, 1.0f);
-  const float sharpness = std::clamp(0.55f*high - 0.25f*low, -0.3f, 0.7f);
+  // Preserve low-amplitude effects and avoid early saturation when both
+  // motors run. Sharpness is driven by the ratio, not only absolute strength.
+  const float intensity = std::clamp(std::sqrt(0.70f*low*low + 0.30f*high*high) +
+      0.15f*std::max(low,high), 0.0f, 1.0f);
+  const float sharpness = std::clamp((high - low) / std::max(0.1f, high + low) *
+      0.43f + 0.12f, -0.3f, 0.7f);
   NSError* error = nil;
   if (!playing) {
     if (![continuous startAtTime:CHHapticTimeImmediate error:&error]) {
@@ -190,8 +204,9 @@ extern "C" void xowue2ios_phone_rumble(uint16_t left, uint16_t right) {
   bool kick = false;
   {
     std::lock_guard lock(commands_mutex);
-    if (last_queued == value) return;
+    if (last_queued_valid && last_queued == value) return;
     last_queued = value;
+    last_queued_valid = true;
     if (commands.size() >= 64) commands.pop_front();
     commands.push_back({value,NowUs()});
     if (!scheduled) { scheduled=true; kick=true; }
@@ -203,7 +218,7 @@ extern "C" void xowue2ios_haptics_active(bool active) {
   if (!active) {
     {
       std::lock_guard lock(commands_mutex);
-      commands.clear(); last_queued=0;
+      commands.clear(); last_queued=0; last_queued_valid=false;
     }
     dispatch_async(Queue(), ^{ @autoreleasepool { Reset(true); } });
   } else if (wanted.load()) {
