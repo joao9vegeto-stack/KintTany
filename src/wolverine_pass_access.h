@@ -1,13 +1,12 @@
 #pragma once
 #include <array>
-#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
 
 namespace wolverine {
-// Track at host page granularity; never trust a fetch address or an
-// unchanged descriptor as evidence of unchanged guest contents.
+// Exact host-page dependency tracking. Word masks avoid a per-page loop,
+// while a sparse reset avoids clearing all 16 KiB for a small render pass.
 class PassAccess {
  public:
   static constexpr uint32_t kBytes = 1u << 29;
@@ -22,9 +21,7 @@ class PassAccess {
   void BeginPass(bool ordinary) {
     pass_active_=ordinary && draw_active_ && !draw_unknown_;
     if (!pass_active_) return;
-    touched_.reset();
-    // Requests for the FIRST draw normally precede render-pass entry.
-    // Losing them would permit a later upload to overwrite that draw's data.
+    ResetTouched();
     for(size_t i=0;i<draw_count_;++i) Mark(draw_[i].first,draw_[i].second);
   }
   void EndPass() { pass_active_=false; }
@@ -41,15 +38,34 @@ class PassAccess {
   bool CanUpload(uint32_t start,uint32_t length) const {
     if (!pass_active_ || !draw_active_ || draw_unknown_ || !length ||
         start>=kBytes || length>kBytes-start) return false;
-    for(uint32_t p=start/kUnit;p<=(start+length-1)/kUnit;++p)
-      if(touched_.test(p)) return false;
+    const uint32_t first=start/kUnit,last=(start+length-1)/kUnit;
+    for(uint32_t word=first/64;word<=last/64;++word)
+      if(touched_[word] & RangeMask(word,first,last)) return false;
     return true;
   }
  private:
-  void Mark(uint32_t start,uint32_t length) {
-    for(uint32_t p=start/kUnit;p<=(start+length-1)/kUnit;++p) touched_.set(p);
+  static constexpr size_t kWords=kBytes/kUnit/64;
+  static_assert(kWords<=UINT16_MAX);
+  static uint64_t RangeMask(uint32_t word,uint32_t first,uint32_t last) {
+    const uint64_t low=word==first/64 ? (UINT64_MAX<<(first%64)) : UINT64_MAX;
+    const uint64_t high=word==last/64 ? (UINT64_MAX>>(63-last%64)) : UINT64_MAX;
+    return low&high;
   }
-  std::bitset<kBytes/kUnit> touched_{};
+  void ResetTouched() {
+    if(dirty_count_>kWords/8) touched_.fill(0);
+    else for(size_t i=0;i<dirty_count_;++i) touched_[dirty_[i]]=0;
+    dirty_count_=0;
+  }
+  void Mark(uint32_t start,uint32_t length) {
+    const uint32_t first=start/kUnit,last=(start+length-1)/kUnit;
+    for(uint32_t word=first/64;word<=last/64;++word) {
+      if(!touched_[word]) dirty_[dirty_count_++]=static_cast<uint16_t>(word);
+      touched_[word]|=RangeMask(word,first,last);
+    }
+  }
+  std::array<uint64_t,kWords> touched_{};
+  std::array<uint16_t,kWords> dirty_{};
+  size_t dirty_count_=0;
   std::array<std::pair<uint32_t,uint32_t>,512> draw_{};
   size_t draw_count_=0;
   bool draw_active_=false,pass_active_=false,draw_unknown_=false;
