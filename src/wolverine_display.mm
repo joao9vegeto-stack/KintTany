@@ -7,7 +7,7 @@
 
 namespace {
 std::atomic<double> stamp{0.0}, period{0.0};
-CADisplayLink* link = nil;
+CADisplayLink* g_wolverine_display_link = nil;
 }
 @interface WolverineDisplayClock : NSObject
 - (void)tick:(CADisplayLink*)sender;
@@ -29,19 +29,19 @@ CADisplayLink* link = nil;
 @end
 extern "C" void xowue2ios_display_start() {
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (link) return;
+    if (g_wolverine_display_link) return;
     WolverineDisplayClock* target = [[WolverineDisplayClock alloc] init];
-    link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
-    link.preferredFrameRateRange = CAFrameRateRangeMake(60,60,60);
-    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    g_wolverine_display_link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    g_wolverine_display_link.preferredFrameRateRange = CAFrameRateRangeMake(60,60,60);
+    [g_wolverine_display_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     REXLOG_INFO("Wolverine display: requested 60 Hz for 30/60 FPS modes");
   });
 }
 extern "C" void xowue2ios_display_stop() {
   stamp.store(0.0, std::memory_order_release);
   dispatch_async(dispatch_get_main_queue(), ^{
-    [link invalidate];
-    link = nil;
+    [g_wolverine_display_link invalidate];
+    g_wolverine_display_link = nil;
     stamp.store(0.0, std::memory_order_release);
   });
 }

@@ -52,6 +52,22 @@ python3 -m py_compile \
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
 fi
+# Fail fast on independent iOS native modules BEFORE host codegen or MoltenVK.
+# Use the real iPhoneOS SDK, Apple clang and the same ARC / fmt / logging flags
+# as the final CMake target. No proprietary game code is needed for this check.
+echo "Preflight: native display and haptics syntax (iPhoneOS arm64)"
+IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+for module in wolverine_display wolverine_haptics; do
+  xcrun --sdk iphoneos clang++ -fsyntax-only -x objective-c++ \
+    -std=gnu++23 -arch arm64 -isysroot "$IOS_SYSROOT" \
+    -miphoneos-version-min="$IOS_DEPLOYMENT_TARGET" -fobjc-arc -DNDEBUG \
+    -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL \
+    -I"$SDK_DIR/include" \
+    -I"$SDK_DIR/thirdparty/fmt/include" \
+    -I"$SDK_DIR/thirdparty/spdlog/include" \
+    "$ROOT/src/$module.mm"
+done
+echo "Preflight: native iOS modules passed"
 python3 "$ROOT/tools/patch_xowue2ios_codegen.py" --sdk "$SDK_DIR"
 # The cached Vulkan SDK may reference the Wolverine frame-cap CVar during
 # host ARM64 codegen. Repair its storage BEFORE the host binary is linked.
@@ -104,6 +120,13 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DXOWUE2IOS_PGO_GENERATE="${XOWUE2IOS_PGO_GENERATE:-OFF}" \
   -DXOWUE2IOS_PGO_PROFILE="${XOWUE2IOS_PGO_PROFILE:-}" \
   -DXOWUE_IOS_BUNDLE_ID=com.joaovegeto.xowue2ios
+# Compile the hand-written app modules first, using actual configured Ninja
+# targets. Catch app-side errors before rebuilding the bulk AOT objects.
+echo "Preflight: configured app object targets"
+ninja -C "$BUILD_DIR" -j "$BUILD_JOBS" \
+  CMakeFiles/xowue2ios.dir/src/wolverine_display.mm.o \
+  CMakeFiles/xowue2ios.dir/src/wolverine_haptics.mm.o \
+  CMakeFiles/xowue2ios.dir/src/wolverine_app.mm.o
 cmake --build "$BUILD_DIR" --target xowue2ios --parallel "$BUILD_JOBS"
 ccache --show-stats
 
