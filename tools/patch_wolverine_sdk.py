@@ -79,6 +79,7 @@ OPTIONAL_SETTINGS_EXTRAS = (
     "vulkan_skip_inert_no_pixel_draws",
     "present_effect",
     "xowue2ios_rumble_route",
+    "xowue2ios_batch_pass_uploads",
 )
 
 
@@ -101,7 +102,7 @@ def normalize_simple_settings_array(source: str) -> str:
         raise RuntimeError("SimpleSettings: duplicate optional CVar")
     if len([name for name in elements if name not in OPTIONAL_SETTINGS_EXTRAS]) != 52:
         raise RuntimeError("SimpleSettings: unexpected upstream optional CVar inventory")
-    if int(match.group("count")) not in range(52, 61):
+    if int(match.group("count")) not in range(52, 53 + len(OPTIONAL_SETTINGS_EXTRAS)):
         raise RuntimeError("SimpleSettings: unexpected declared array size")
     missing = [name for name in OPTIONAL_SETTINGS_EXTRAS if name not in elements]
     if missing:
@@ -129,7 +130,7 @@ def check_simple_settings_contract() -> None:
     base = tuple(f"upstream_{i}" for i in range(52))
     for number in range(len(OPTIONAL_SETTINGS_EXTRAS) + 1):
         entries = base + OPTIONAL_SETTINGS_EXTRAS[:number]
-        for declared in (52, 53, 58, 59, 60, len(entries)):
+        for declared in (52, 53, 58, 59, 60, 61, len(entries)):
             source = (f"constexpr std::array<std::string_view, {declared}> "
                       "kOptionalSimpleSettingsCvars = {\n" +
                       ",\n".join(f'    "{name}"' for name in entries) + "};\n")

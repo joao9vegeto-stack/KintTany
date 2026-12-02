@@ -14,3 +14,6 @@ https://github.com/ramonDias07/XMOW-nx/blob/main/tools/codegen/patch_local_regs.
 https://github.com/ElGuslml/NativeXRenderer/blob/main/docs/architecture.md
 https://developer.apple.com/documentation/metalfx/mtlfxspatialscaler
 https://llvm.org/docs/CommandGuide/llvm-profdata.html
+
+## Launcher integration (Build 65)
+Open Ajustes → Avançado before starting gameplay. The transfer batching toggle saves the registered CVar in the existing TOML settings; no ios_args.txt edits required. It is locked during gameplay to prevent changing dependency tracking mid-pass. The MetalFX diagnostic is a direct button, with GPU completion/readback result shown on screen; it does not require a marker file. Restore safe mode disables batching and the three older Vulkan acceleration flags, without changing saves. FASTARGS and PGO are compile-time features; the full native renderer and real dynamic resolution do not yet have a functional implementation, so no fake switches are exposed.

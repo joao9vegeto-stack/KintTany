@@ -63,6 +63,8 @@ extern "C" void xowue2ios_haptics_active(bool);
 extern "C" void xowue2ios_haptics_prepare();
 extern "C" void xowue2ios_display_start();
 extern "C" void xowue2ios_metal_probe();
+extern "C" int xowue2ios_metal_probe_status();
+extern "C" double xowue2ios_metal_probe_gpu_ms();
 extern "C" void xowue2ios_display_stop();
 #if XOWUE2IOS_PGO_TRAINING
 extern "C" void __llvm_profile_set_filename(const char*);
@@ -70,6 +72,10 @@ extern "C" int __llvm_profile_write_file();
 #endif
 
 namespace {
+
+// Written and read on the UI thread only. Restart-only controls must never
+// change dependency tracking in the middle of an open render pass.
+bool g_wolverine_guest_started = false;
 
 __attribute__((constructor)) static void ConfigureSupportedOrientations() {
   // SDL reads this hint during initialization to publish the orientations the
@@ -1495,11 +1501,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       const float nav_width = std::clamp(screen.x * 0.18f, 116.0f * scale,
                                          158.0f * scale);
       const float tabs_y = margin + header_h + 15.0f * scale;
-      const float tab_h = std::min(54.0f * scale,
-                                   (screen.y - tabs_y - margin) / 4.0f);
+      const float tab_h = std::max(24.0f * scale, std::min(46.0f * scale,
+          (screen.y - tabs_y - margin - 24.0f * scale) / 5.0f));
       static constexpr const char* kTabs[] = {
-          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO"};
-      for (int i = 0; i < 4; ++i) {
+          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO", "AVANÇADO"};
+      for (int i = 0; i < 5; ++i) {
         const ImVec2 pos(margin, tabs_y + float(i) * (tab_h + 6.0f * scale));
         if (DrawButton(draw, TabId(i), kTabs[i], pos,
                        ImVec2(nav_width, tab_h), scale, page_ == i, false,
@@ -1514,18 +1520,21 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       const float tabs_y = margin + header_h + 11.0f * scale;
       const float tab_gap = 5.0f * scale;
       const float tab_width =
-          (screen.x - margin * 2.0f - tab_gap * 3.0f) / 4.0f;
+          (screen.x - margin * 2.0f - tab_gap * 2.0f) / 3.0f;
+      const float tab_height = 32.0f * scale;
       static constexpr const char* kTabs[] = {
-          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO"};
-      for (int i = 0; i < 4; ++i) {
-        const ImVec2 pos(margin + float(i) * (tab_width + tab_gap), tabs_y);
+          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO", "AVANÇADO"};
+      for (int i = 0; i < 5; ++i) {
+        const bool lower = i >= 3;
+        const float width = lower ? (screen.x - margin*2.0f-tab_gap)/2.0f : tab_width;
+        const int column = lower ? i-3 : i;
+        const ImVec2 pos(margin + float(column)*(width+tab_gap),
+                         tabs_y + (lower ? tab_height+tab_gap : 0.0f));
         if (DrawButton(draw, TabId(i), kTabs[i], pos,
-                       ImVec2(tab_width, 40.0f * scale), scale, page_ == i,
-                       false, true)) {
-          page_ = i;
-        }
+                       ImVec2(width, tab_height), scale, page_ == i,
+                       false, true)) page_ = i;
       }
-      content_min = ImVec2(margin, tabs_y + 50.0f * scale);
+      content_min = ImVec2(margin, tabs_y + 2.0f*tab_height+tab_gap+10.0f*scale);
       content_width = screen.x - margin * 2.0f;
     }
 
@@ -1545,8 +1554,9 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
   static const char* TabId(int index) {
     static constexpr const char* ids[] = {
         "##wolverine_tab_video", "##wolverine_tab_controls",
-        "##wolverine_tab_audio", "##wolverine_tab_session"};
-    return ids[std::clamp(index, 0, 3)];
+        "##wolverine_tab_audio", "##wolverine_tab_session",
+        "##wolverine_tab_advanced"};
+    return ids[std::clamp(index, 0, 4)];
   }
 
   bool HasCvar(const char* name) const {
@@ -1740,19 +1750,21 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                 ImU32 card, ImU32 card_hover, ImU32 line, ImU32 muted,
                 ImU32 white, ImU32 gold, ImU32 red) {
     static constexpr const char* kTitles[] = {
-        "IMAGEM E DESEMPENHO", "CONTROLES TÁTEIS", "ÁUDIO E VIBRAÇÃO", "SESSÃO"};
+        "IMAGEM E DESEMPENHO", "CONTROLES TÁTEIS", "ÁUDIO E VIBRAÇÃO", "SESSÃO",
+        "OTIMIZAÇÕES AVANÇADAS"};
     static constexpr const char* kDescriptions[] = {
         "Ajuste a resolução interna e o limite de quadros.",
         "Configure os controles que aparecem sobre o jogo.",
         "Configure áudio, vibração e destino dos efeitos.",
-        "Salve as preferências, continue ou encerre o jogo."};
+        "Salve as preferências, continue ou encerre o jogo.",
+        "Teste individualmente. Nenhuma opção altera seus saves."};
     DrawLabel(draw, imgui_drawer()->ui_font_bold(), 15.0f * scale,
               content_min, white, kTitles[page_]);
     DrawLabel(draw, imgui_drawer()->ui_font(), 9.5f * scale,
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : 3;
+    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : page_ == 4 ? 3 : 3;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1885,6 +1897,63 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             SetBool("vulkan_skip_inert_no_pixel_draws", enable);
             REXLOG_INFO("Wolverine Vulkan optimizations enabled={}", enable);
           }, card, line, muted, white, gold);
+      return;
+    }
+
+    if (page_ == 4) {
+      constexpr const char* kBatch = "xowue2ios_batch_pass_uploads";
+      const bool available = HasCvar(kBatch);
+      const bool enabled = available && rex::cvar::Query<bool>(kBatch);
+      const bool before_game = !g_wolverine_guest_started;
+      DrawToggle(draw,row_pos(0),content_width,row_height,scale,
+          "##wolverine_batch_uploads", "Transferências por passe",
+          before_game ? "Experimental: agrupa uploads sem cortar o passe."
+                      : "Encerre e reabra o app para mudar esta opção.",
+          enabled, available && before_game,
+          [this,enabled] {
+            if (g_wolverine_guest_started) return;
+            if (SetBool("xowue2ios_batch_pass_uploads",!enabled))
+              notice_ = !enabled ? "Teste ativo na próxima sessão de jogo."
+                                 : "Caminho seguro restaurado.";
+          },card,line,muted,white,gold);
+
+      const int status=xowue2ios_metal_probe_status();
+      std::string probe_desc;
+      switch(status) {
+        case 1: probe_desc="Executando teste isolado na GPU...";break;
+        case 2: probe_desc="Teste aprovado: "+
+            std::to_string(xowue2ios_metal_probe_gpu_ms()).substr(0,5)+" ms de GPU.";break;
+        case 3: probe_desc="Teste falhou. Consulte o log da sessão.";break;
+        default:probe_desc="320x180 -> 640x360. Teste, não upscaling do jogo.";break;
+      }
+      if (!before_game) probe_desc="Disponível antes de iniciar o jogo.";
+      DrawAction(draw,row_pos(1),content_width,row_height,scale,
+          "##wolverine_metal_probe","Testar MetalFX Spatial",
+          probe_desc.c_str(),false,
+          [this]{
+            if (g_wolverine_guest_started) {
+              notice_="Encerre e reabra o app para testar MetalFX.";
+              return;
+            }
+            if(xowue2ios_metal_probe_status()==1) return;
+            xowue2ios_metal_probe();
+            notice_="Teste MetalFX solicitado; resultado nesta tela e no log.";
+          },card,line,muted,white,gold,red);
+
+      DrawAction(draw,row_pos(2),content_width,row_height,scale,
+          "##wolverine_advanced_safe","Restaurar modo seguro",
+          "Desativa os uploads experimentais e a aceleração Vulkan.",false,
+          [this]{
+            if(g_wolverine_guest_started){
+              notice_="Encerre e reabra o app antes de restaurar.";
+              return;
+            }
+            bool ok=SetBool("xowue2ios_batch_pass_uploads",false);
+            ok=SetBool("vulkan_reuse_transient_texture_descriptors",false)&&ok;
+            ok=SetBool("vulkan_reuse_unchanged_draw_bindings",false)&&ok;
+            ok=SetBool("vulkan_skip_inert_no_pixel_draws",false)&&ok;
+            if(ok)notice_="Modo seguro salvo. Pode iniciar o jogo.";
+          },card,line,muted,white,gold,red);
       return;
     }
 
@@ -2455,6 +2524,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
 
   auto start_game =
       [this, resume = std::move(resume)](rex::PathConfig paths) mutable {
+        g_wolverine_guest_started = true;
         RequestSceneOrientation(
             UIInterfaceOrientationMaskLandscapeLeft,
             [this, resume = std::move(resume), paths = std::move(paths)](
@@ -2462,10 +2532,10 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
               REXLOG_INFO(
                   "Wolverine game clockwise landscape orientation confirmed={}", rotated);
               xowue2ios_display_start();
-              // Explicit opt-in offscreen validation. Never touch a Vulkan
-              // image or run an extra scaler on the normal gameplay path.
-              if (std::filesystem::exists(DocumentsDirectory()/"user"/"metal_probe"))
-                xowue2ios_metal_probe();
+              g_wolverine_guest_started = true;
+              REXLOG_INFO("Wolverine advanced session: batch_pass_uploads={} MetalFX_probe_status={}",
+                  rex::cvar::Query<bool>("xowue2ios_batch_pass_uploads"),
+                  xowue2ios_metal_probe_status());
 #if XOWUE2IOS_PGO_TRAINING
               static const std::string profile_path =
                   (DocumentsDirectory() / "XOWUE2iOS-%p.profraw").string();
