@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 import subprocess
+import tempfile
+import shutil
 
 def edit(root, relative, old, new):
     p = root / relative
@@ -13,16 +15,79 @@ def edit(root, relative, old, new):
         raise RuntimeError(f"{relative}: expected one Build61 anchor, found {s.count(old)}: {old[:100]}")
     p.write_text(s.replace(old, new, 1), encoding="utf-8")
 
+def migrate_touch_latches(root):
+    p = root / "src/input/touch/touch_input_driver.cpp"
+    source = p.read_text(encoding="utf-8")
+    if "Wolverine touch edge FIFO v2" in source:
+        if "g_tap_latches" in source or "consume_tap_latches" in source:
+            raise RuntimeError("mixed old/new touch input state")
+        return
+    if "g_tap_latches" not in source:
+        return
+    # Remove only the obsolete two-poll latch, preserving the aspect,
+    # relative sticks, controller gear hit testing and first-input log.
+    old = "TouchVisualState Sample(bool consume_tap_latches = false) {"
+    if source.count(old) != 1:
+        raise RuntimeError("unexpected legacy touch latch state (1)")
+    source = source.replace(old, "TouchVisualState Sample() {")
+    old = "// A quick finger tap can begin and end between guest input polls.\n// Keep each discrete button pressed until the next guest sample.\nstd::array<uint8_t, size_t(TouchControlId::kCount)> g_tap_latches{};\n"
+    if source.count(old) != 1:
+        raise RuntimeError("unexpected legacy touch latch state (2)")
+    source = source.replace(old, "")
+    old = "            if (e.type == SDL_EVENT_FINGER_UP && f.control >= 0 &&\n                !IsMenuControl(f.control)) {\n              size_t count = 0;\n              const TouchControl* layout = TouchLayout(&count);\n              if (size_t(f.control) < count && !layout[f.control].is_stick) {\n                g_tap_latches[size_t(layout[f.control].id)] = 2;\n              }\n            }\n"
+    if source.count(old) != 1:
+        raise RuntimeError("unexpected legacy touch latch state (3)")
+    source = source.replace(old, "")
+    old = "  for (size_t i = 0; i < g_tap_latches.size(); ++i) {\n    if (g_tap_latches[i]) {\n      out.pressed[i] = true;\n      if (consume_tap_latches) --g_tap_latches[i];\n    }\n  }\n"
+    if source.count(old) != 1:
+        raise RuntimeError("unexpected legacy touch latch state (4)")
+    source = source.replace(old, "")
+    old = "const TouchVisualState s = Sample(true);"
+    if source.count(old) != 1:
+        raise RuntimeError("unexpected legacy touch latch state (5)")
+    source = source.replace(old, "const TouchVisualState s = Sample();")
+    old = "    g_tap_latches.fill(false);\n"
+    if source.count(old) != 2:
+        raise RuntimeError("unexpected legacy touch latch state (6)")
+    source = source.replace(old, "")
+    if "g_tap_latches" in source or "consume_tap_latches" in source:
+        raise RuntimeError("legacy touch latch migration incomplete")
+    p.write_text(source, encoding="utf-8")
+    print("Wolverine touch: migrated legacy two-poll latch, preserved aspect and stick fixes")
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sdk", required=True, type=Path)
-    root = ap.parse_args().sdk.resolve()
+    ap.add_argument("--check-only", action="store_true")
+    args = ap.parse_args()
+    root = args.sdk.resolve()
     if subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip() != "68d11470a0500f6b15f7426d90999ee73aba7b6c":
         raise RuntimeError("Unexpected SDK revision")
+    if args.check_only:
+        # Check the actual restored SDK without modifying it before codegen.
+        with tempfile.TemporaryDirectory(prefix="wolverine-input-preflight-") as temp:
+            scratch = Path(temp)
+            relative_files = ("src/input/touch/touch_input_driver.cpp", "src/graphics/vulkan/command_processor.cpp", "src/ui/presenter.cpp")
+            for relative in relative_files:
+                destination = scratch / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / relative, destination)
+            apply(scratch)
+            first = {p: (scratch / p).read_bytes() for p in relative_files}
+            apply(scratch)
+            if any((scratch / p).read_bytes() != data for p, data in first.items()):
+                raise RuntimeError("input/performance patch is not idempotent")
+            print("Wolverine input/performance preflight: actual SDK anchors and reapply verified")
+        return
+    apply(root)
+
+
+def apply(root):
+    migrate_touch_latches(root)
     header = Path(__file__).resolve().parents[1] / "src/touch_edge_buffer.h"
     (root / "src/input/touch/wolverine_touch_edges.h").write_bytes(header.read_bytes())
     edit(root, "src/input/touch/touch_input_driver.cpp", "#include <rex/input/touch_input_driver.h>", "#include <rex/input/touch_input_driver.h>\n#include \"wolverine_touch_edges.h\"")
-    edit(root, "src/input/touch/touch_input_driver.cpp", "Finger g_fingers[kMaxFingers];", "Finger g_fingers[kMaxFingers];\nstd::array<wolverine::TouchEdges, size_t(TouchControlId::kCount)> g_touch_edges;\nvoid ClearTouchEdgesLocked() {\n  for (auto& f : g_fingers) f = {};\n  for (auto& edge : g_touch_edges) edge.Clear();\n}\nbool IsBufferedControl(TouchControlId id) {\n  return id != TouchControlId::kLeftStick && id != TouchControlId::kRightStick &&\n         id != TouchControlId::kMenu;\n}\nvoid UpdateTouchEdgesLocked(uint64_t now) {\n  std::array<bool,size_t(TouchControlId::kCount)> pressed{};\n  for (const auto& f : g_fingers) {\n    if (f.down && f.control >= 0 && size_t(f.control) < std::size(kLayout))\n      pressed[size_t(kLayout[f.control].id)] = true;\n  }\n  for (size_t i=0;i<pressed.size();++i) {\n    if (IsBufferedControl(static_cast<TouchControlId>(i)))\n      g_touch_edges[i].Push(pressed[i],now);\n  }\n}")
+    edit(root, "src/input/touch/touch_input_driver.cpp", "Finger g_fingers[kMaxFingers];", "Finger g_fingers[kMaxFingers];\n// Wolverine touch edge FIFO v2\nstd::array<wolverine::TouchEdges, size_t(TouchControlId::kCount)> g_touch_edges;\nvoid ClearTouchEdgesLocked() {\n  for (auto& f : g_fingers) f = {};\n  for (auto& edge : g_touch_edges) edge.Clear();\n}\nbool IsBufferedControl(TouchControlId id) {\n  return id != TouchControlId::kLeftStick && id != TouchControlId::kRightStick &&\n         id != TouchControlId::kMenu;\n}\nvoid UpdateTouchEdgesLocked(uint64_t now) {\n  std::array<bool,size_t(TouchControlId::kCount)> pressed{};\n  for (const auto& f : g_fingers) {\n    if (f.down && f.control >= 0 && size_t(f.control) < std::size(kLayout))\n      pressed[size_t(kLayout[f.control].id)] = true;\n  }\n  for (size_t i=0;i<pressed.size();++i) {\n    if (IsBufferedControl(static_cast<TouchControlId>(i)))\n      g_touch_edges[i].Push(pressed[i],now);\n  }\n}")
     edit(root, "src/input/touch/touch_input_driver.cpp", "            f = {};\n            break;\n          }\n        }\n        break;\n      }\n      default:\n        break;\n    }\n  }\n  if (fire_menu) {", "            f = {};\n            break;\n          }\n        }\n        break;\n      }\n      default:\n        break;\n    }\n    if (e.type == SDL_EVENT_FINGER_CANCELED) {\n      ClearTouchEdgesLocked();\n    } else if ((e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_UP) &&\n               TouchControlsActive()) {\n      UpdateTouchEdgesLocked(SDL_GetTicks());\n    }\n  }\n  if (fire_menu) {")
     edit(root, "src/input/touch/touch_input_driver.cpp", "TouchVisualState Sample() {", "TouchVisualState Sample(bool consume_edges = false) {")
     edit(root, "src/input/touch/touch_input_driver.cpp", "      out.right_y = dy;\n    }\n  }\n  return out;\n}\n\nint16_t ToAxis", "      out.right_y = dy;\n    }\n  }\n  // Only guest XInput polls consume edges. The visual HUD must never drain\n  // the FIFO, regardless of how frequently ImGui paints.\n  if (consume_edges) {\n    const uint64_t now = SDL_GetTicks();\n    for (size_t i=0;i<g_touch_edges.size();++i)\n      if (IsBufferedControl(static_cast<TouchControlId>(i)))\n        out.pressed[i] = g_touch_edges[i].Read(now);\n    static uint64_t report_at = 0, polls = 0, last_poll = 0, max_gap = 0;\n    if (last_poll && now >= last_poll) max_gap = std::max(max_gap, now-last_poll);\n    last_poll=now; ++polls;\n    if (!report_at) report_at=now;\n    if (now-report_at >= 5000) {\n      wolverine::TouchEdges::Stats total{};\n      const auto b=g_touch_edges[size_t(TouchControlId::kB)].stats;\n      for (auto& e : g_touch_edges) {\n        total.down+=e.stats.down; total.up+=e.stats.up;\n        total.delivered_down+=e.stats.delivered_down;\n        total.delivered_up+=e.stats.delivered_up;\n        total.overflow+=e.stats.overflow; total.expired+=e.stats.expired;\n        total.max_delay_ms=std::max(total.max_delay_ms,e.stats.max_delay_ms);\n        e.stats={};\n      }\n      if (total.down || total.up || total.overflow || total.expired)\n        REXLOG_INFO(\"Wolverine touch delivery: down={} up={} delivered_down={} delivered_up={} \"\n                    \"overflow={} expired={} max_delay_ms={} polls={} max_poll_gap_ms={} B_down={} B_delivered_down={}\",\n                    total.down,total.up,total.delivered_down,total.delivered_up,\n                    total.overflow,total.expired,total.max_delay_ms,polls,max_gap,b.down,b.delivered_down);\n      report_at=now; polls=max_gap=0;\n    }\n  }\n  return out;\n}\n\nint16_t ToAxis")

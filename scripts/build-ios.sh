@@ -82,6 +82,8 @@ python3 "$ROOT/tools/patch_wolverine_sdk.py" --sdk "$SDK_DIR" --host-preflight
 # Validate new save-hook signatures against the EXACT pinned SDK before
 # invoking any expensive macOS codegen or iOS builds (a 19-minute miss in 45).
 python3 "$ROOT/tools/patch_wolverine_save_diagnostics.py" --sdk "$SDK_DIR" --check-only
+# Catch SDK anchor drift before expensive recompilation.
+python3 "$ROOT/tools/patch_wolverine_input_perf.py" --sdk "$SDK_DIR" --check-only
 python3 "$ROOT/tools/codegen_macos.py"
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py" --generated "$ROOT/generated/default"
 if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then

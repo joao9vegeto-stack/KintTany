@@ -26,6 +26,11 @@ def edit(sdk: Path, relative: str, operations: list[tuple[str, str, str]]) -> No
     path = sdk / relative
     source = path.read_text(encoding="utf-8")
     original = source
+    # Build 62 replaces the legacy two-poll latch with a real edge FIFO.
+    # The new driver already contains the older aspect/stick/hit-test fixes;
+    # never reinstall the obsolete latch into a migrated cached SDK.
+    if relative == "src/input/touch/touch_input_driver.cpp" and "Wolverine touch edge FIFO v2" in source:
+        return
     for old, new, marker in operations:
         source = replace_all(path, source, old, new, marker)
     if source != original:
