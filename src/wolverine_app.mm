@@ -76,6 +76,7 @@ namespace {
 // Written and read on the UI thread only. Restart-only controls must never
 // change dependency tracking in the middle of an open render pass.
 bool g_wolverine_guest_started = false;
+std::string g_wolverine_startup_present_effect;
 
 __attribute__((constructor)) static void ConfigureSupportedOrientations() {
   // SDL reads this hint during initialization to publish the orientations the
@@ -1863,8 +1864,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       static constexpr const char* kUpscaleLabels[] = {"Bilinear", "CAS | Nitidez", "FSR 1 | Qualidade"};
       const auto upscale = rex::cvar::Query<std::string>("present_effect");
       int upscale_index = upscale == "cas" ? 1 : upscale == "fsr" ? 2 : 0;
+      const std::string effect_desc = "Ativo ao abrir: " + g_wolverine_startup_present_effect +
+          (upscale != g_wolverine_startup_present_effect
+              ? " | Reinicie o app para aplicar." : " | Preferência aplicada ao abrir.");
       DrawStepper(draw, row_pos(3), content_width, row_height, scale, "upscaling",
-          "Upscaling da imagem", "CAS leve ou FSR 1 espacial. Reinicie para aplicar.",
+          "Upscaling da imagem", effect_desc.c_str(),
           kUpscaleLabels[upscale_index],
           [this, upscale_index](int direction) {
             static constexpr const char* values[] = {"bilinear", "cas", "fsr"};
@@ -2393,6 +2397,7 @@ std::unique_ptr<rex::ui::WindowedApp> WolverineApp::Create(
 
 void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   InstallWolverineLifecycleObservers();
+  g_wolverine_startup_present_effect = rex::cvar::Query<std::string>("present_effect");
   const auto documents = DocumentsDirectory();
   if (documents.empty()) {
     return;

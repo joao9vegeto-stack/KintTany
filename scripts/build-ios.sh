@@ -49,7 +49,8 @@ python3 -m py_compile \
   "$ROOT/tools/patch_wolverine_performance.py" \
   "$ROOT/tools/patch_wolverine_frame_pipeline.py" \
   "$ROOT/tools/patch_wolverine_input_perf.py" \
-  "$ROOT/tools/patch_wolverine_pass_uploads.py"
+  "$ROOT/tools/patch_wolverine_pass_uploads.py" \
+  "$ROOT/tools/patch_wolverine_preferences.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
@@ -92,6 +93,7 @@ python3 "$ROOT/tools/patch_wolverine_save_diagnostics.py" --sdk "$SDK_DIR" --che
 # Catch SDK anchor drift before expensive recompilation.
 python3 "$ROOT/tools/patch_wolverine_input_perf.py" --sdk "$SDK_DIR" --check-only
 python3 "$ROOT/tools/patch_wolverine_pass_uploads.py" --sdk "$SDK_DIR" --check-only
+python3 "$ROOT/tools/patch_wolverine_preferences.py" --sdk "$SDK_DIR" --check-only
 python3 "$ROOT/tools/codegen_macos.py"
 python3 "$ROOT/tools/validate_xowue2_codegen_config.py" --generated "$ROOT/generated/default"
 if [[ ! -f "$FREETYPE_SOURCE_DIR/CMakeLists.txt" ]]; then
@@ -109,6 +111,7 @@ python3 "$ROOT/tools/patch_wolverine_performance.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_frame_pipeline.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_input_perf.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_pass_uploads.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_preferences.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"

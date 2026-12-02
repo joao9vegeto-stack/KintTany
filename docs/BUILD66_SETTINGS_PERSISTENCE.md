@@ -1,0 +1,6 @@
+# Build 66: launcher preference persistence
+
+Build 65 log, December 2: at 15:29:40 the saved snapshot contained fsr; subsequent launcher writes succeeded and at 15:29:50 the saved snapshot still contained fsr. Runtime::Setup loads the TOML and then the SDK replays its synthetic CLI arguments, including present_effect=cas. At 15:31:32 the final save contained cas. SaveConfigValues also erased bilinear because it is the registry default. The supplied final TOML confirmed cas and batch_pass_uploads=true.
+
+Fix: on iOS, the 12 specifically listed launcher preferences take precedence over synthetic CLI values (including any legacy ios_args entry for those keys); valid saved values remain explicit even when equal to SDK defaults. All other CLI flags, safety invariants and environment overrides retain their existing precedence. Fresh installs without a preference still use CAS. Presenter initialization now logs the effect used; the menu distinguishes startup effect from a pending selection. No graphics pipeline or shader-cache format changes. Validate FSR, bilinear, CAS across app relaunch and normal exit, inspect the actual presenter log, not just config snapshot. MetalFX probe remains isolated, not a gameplay upscaler.
+
