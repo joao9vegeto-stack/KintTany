@@ -66,6 +66,10 @@ std::vector<std::string> BuildIOSArguments() {
       "--log_flush_interval=2",
       "--log_flush_level=error",
       "--gpu_idle_spin_iterations=32",
+      "--vblank_host_clock_pacing=true",
+      "--vblank_precise_sleep_margin_us=1000",
+      "--vblank_precise_spin_us=80",
+      "--store_shaders=true",
       "--log_level=info",
       "--presenter_present_cadence_log=true",
       "--present_effect=cas",
@@ -139,6 +143,29 @@ std::vector<std::string> BuildIOSArguments() {
       ++it;
     }
   }
+  // Old ios_args.txt files can replace defaults. Reassert invariants from
+  // the known-good graphics path; user quality choices remain untouched.
+  auto require_arg = [&](const std::string& arg) {
+    const auto key = arg.substr(0, arg.find('='));
+    for (auto it = result.begin(); it != result.end();) {
+      if (it->substr(0, it->find('=')) == key) {
+        if (*it != arg)
+          std::fprintf(stderr, "Wolverine migrated legacy argument: %s -> %s\n",
+                       it->c_str(), arg.c_str());
+        it = result.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    result.push_back(arg);
+  };
+  require_arg("--store_shaders=true");
+  require_arg("--vulkan_alias_guest_shared_memory=false");
+  require_arg("--render_target_path_vulkan=fbo");
+  require_arg("--skate3_native_render_scene=false");
+  require_arg("--native_render_suppress_emulated_draws=false");
+  require_arg("--native_render_suppress_mode=0");
+  require_arg("--vblank_host_clock_pacing=true");
   return result;
 }
 '''

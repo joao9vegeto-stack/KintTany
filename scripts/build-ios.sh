@@ -46,7 +46,8 @@ python3 -m py_compile \
   "$ROOT/tools/patch_sdk_execution_fixes.py" \
   "$ROOT/tools/patch_wolverine_stability.py" \
   "$ROOT/tools/patch_wolverine_haptics.py" \
-  "$ROOT/tools/patch_wolverine_performance.py"
+  "$ROOT/tools/patch_wolverine_performance.py" \
+  "$ROOT/tools/patch_wolverine_frame_pipeline.py"
 
 if [[ ! -d "$SDK_DIR/.git" ]]; then
   "$ROOT/scripts/prepare-sdk-ios.sh"
@@ -72,6 +73,7 @@ python3 "$ROOT/tools/patch_wolverine_save_diagnostics.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_stability.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_haptics.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_performance.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_wolverine_frame_pipeline.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"
@@ -99,6 +101,8 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_C_COMPILER_LAUNCHER=ccache \
   -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
   -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache \
+  -DXOWUE2IOS_PGO_GENERATE="${XOWUE2IOS_PGO_GENERATE:-OFF}" \
+  -DXOWUE2IOS_PGO_PROFILE="${XOWUE2IOS_PGO_PROFILE:-}" \
   -DXOWUE_IOS_BUNDLE_ID=com.joaovegeto.xowue2ios
 cmake --build "$BUILD_DIR" --target xowue2ios --parallel "$BUILD_JOBS"
 ccache --show-stats

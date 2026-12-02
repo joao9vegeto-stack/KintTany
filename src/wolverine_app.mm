@@ -61,6 +61,12 @@ REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
 extern "C" void xowue2ios_haptics_active(bool);
 extern "C" void xowue2ios_haptics_prepare();
+extern "C" void xowue2ios_display_start();
+extern "C" void xowue2ios_display_stop();
+#if XOWUE2IOS_PGO_TRAINING
+extern "C" void __llvm_profile_set_filename(const char*);
+extern "C" int __llvm_profile_write_file();
+#endif
 
 namespace {
 
@@ -2422,6 +2428,13 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                 bool rotated) mutable {
               REXLOG_INFO(
                   "Wolverine game clockwise landscape orientation confirmed={}", rotated);
+              xowue2ios_display_start();
+#if XOWUE2IOS_PGO_TRAINING
+              static const std::string profile_path =
+                  (DocumentsDirectory() / "XOWUE2iOS-%p.profraw").string();
+              __llvm_profile_set_filename(profile_path.c_str());
+              REXLOG_INFO("Wolverine PGO training active: {}", profile_path);
+#endif
               if (rex::cvar::Query<bool>("hid_rumble_enabled")) xowue2ios_haptics_prepare();
               auto* hud = new WolverineTouchHudDialog(
                   imgui_drawer(), touch_layout_needs_viewport_fit_,
@@ -2481,6 +2494,10 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   return std::nullopt;
 }
 void WolverineApp::OnShutdown() {
+  xowue2ios_display_stop();
+#if XOWUE2IOS_PGO_TRAINING
+  REXLOG_INFO("Wolverine PGO profile write result={}", __llvm_profile_write_file());
+#endif
   xowue2ios_haptics_active(false);
   if (g_wolverine_report_timer) {
     dispatch_source_cancel(g_wolverine_report_timer);
