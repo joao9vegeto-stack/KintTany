@@ -60,6 +60,7 @@ REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 
 extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
 extern "C" void xowue2ios_haptics_active(bool);
+extern "C" void xowue2ios_haptics_prepare();
 
 namespace {
 
@@ -67,7 +68,7 @@ __attribute__((constructor)) static void ConfigureSupportedOrientations() {
   // SDL reads this hint during initialization to publish the orientations the
   // application supports to UIKit. UIKit's scene geometry API below performs
   // the actual launcher-to-game rotation.
-  SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
+  SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft");
 }
 
 bool IsSceneOrientation(UIWindowScene* scene,
@@ -2416,11 +2417,12 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   auto start_game =
       [this, resume = std::move(resume)](rex::PathConfig paths) mutable {
         RequestSceneOrientation(
-            UIInterfaceOrientationMaskLandscape,
+            UIInterfaceOrientationMaskLandscapeLeft,
             [this, resume = std::move(resume), paths = std::move(paths)](
                 bool rotated) mutable {
               REXLOG_INFO(
-                  "Wolverine game landscape orientation confirmed={}", rotated);
+                  "Wolverine game clockwise landscape orientation confirmed={}", rotated);
+              if (rex::cvar::Query<bool>("hid_rumble_enabled")) xowue2ios_haptics_prepare();
               auto* hud = new WolverineTouchHudDialog(
                   imgui_drawer(), touch_layout_needs_viewport_fit_,
                   [this] { return settings_visible_; });

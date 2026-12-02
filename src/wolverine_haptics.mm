@@ -5,137 +5,208 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include <rex/logging.h>
 
 namespace {
 using Clock = std::chrono::steady_clock;
-std::atomic<uint32_t> desired{0};
-std::atomic<int64_t> last_command_ms{0};
-std::atomic<bool> foreground{true}, scheduled{false};
+struct Command { uint32_t value; int64_t timestamp_us; };
+std::mutex commands_mutex;
+std::deque<Command> commands;
+uint32_t last_queued = 0;
+bool scheduled = false;
+std::atomic<bool> foreground{true};
+std::atomic<bool> wanted{false};
 CHHapticEngine* engine = nil;
-id<CHHapticAdvancedPatternPlayer> player = nil;
+id<CHHapticAdvancedPatternPlayer> continuous = nil;
+id<CHHapticPatternPlayer> impacts[3] = {nil,nil,nil};
+bool playing = false, unsupported = false;
 uint32_t applied = 0;
-int64_t last_failure_ms = -10000;
-bool unsupported = false;
-int64_t NowMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
+uint64_t generation = 0;
+int64_t last_failure_us = -10000000, last_impact_us = -1000000;
+uint64_t event_count = 0, delay_total_us = 0, delay_max_us = 0;
+int64_t last_report_us = 0;
+int64_t NowUs() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
       Clock::now().time_since_epoch()).count();
 }
 dispatch_queue_t Queue() {
-  static dispatch_queue_t queue = dispatch_queue_create(
-      "com.joaovegeto.xowue2ios.haptics", DISPATCH_QUEUE_SERIAL);
-  return queue;
+  static dispatch_queue_t q = dispatch_queue_create_with_target(
+      "com.joaovegeto.xowue2ios.haptics", DISPATCH_QUEUE_SERIAL,
+      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+  return q;
 }
-void Stop() {
-  if (player) [player stopAtTime:CHHapticTimeImmediate error:nullptr];
-  player = nil;
+void StopContinuous() {
+  if (playing && continuous) [continuous stopAtTime:CHHapticTimeImmediate error:nullptr];
+  playing = false;
   applied = 0;
 }
-void ReportError(const char* stage, NSError* error) {
-  const auto now = NowMs();
-  if (now - last_failure_ms >= 2000) {
-    REXLOG_WARN("Wolverine iPhone haptics: {} failed code={}", stage,
-                error ? long(error.code) : 0L);
-    last_failure_ms = now;
+void Reset(bool stop_engine) {
+  ++generation;
+  StopContinuous();
+  for (auto& p : impacts) {
+    if (p) [p stopAtTime:CHHapticTimeImmediate error:nullptr];
+    p = nil;
   }
-  Stop();
+  continuous = nil;
+  if (stop_engine && engine) [engine stopWithCompletionHandler:nil];
   engine = nil;
 }
-bool Start() {
-  if (unsupported || !foreground.load()) return false;
+void ReportError(const char* stage, NSError* error) {
+  const auto now = NowUs();
+  if (now - last_failure_us >= 1000000)
+    REXLOG_WARN("Wolverine haptics: {} failed code={}", stage, error ? long(error.code) : 0L);
+  last_failure_us = now;
+  Reset(true);
+}
+CHHapticPattern* Pattern(bool transient, float intensity, float sharpness, NSError** error) {
+  auto* a = [[CHHapticEventParameter alloc]
+      initWithParameterID:CHHapticEventParameterIDHapticIntensity value:intensity];
+  auto* b = [[CHHapticEventParameter alloc]
+      initWithParameterID:CHHapticEventParameterIDHapticSharpness value:sharpness];
+  CHHapticEvent* event;
+  if (transient)
+    event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticTransient
+        parameters:@[a,b] relativeTime:0];
+  else
+    event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous
+        parameters:@[a,b] relativeTime:0 duration:1.0];
+  return [[CHHapticPattern alloc] initWithEvents:@[event] parameters:@[] error:error];
+}
+bool Prepare() {
+  if (!foreground.load() || unsupported) return false;
+  if (engine && continuous) return true;
+  if (NowUs() - last_failure_us < 1000000) return false;
+  if (![CHHapticEngine capabilitiesForHardware].supportsHaptics) {
+    unsupported = true;
+    REXLOG_WARN("Wolverine haptics: iPhone hardware unsupported");
+    return false;
+  }
   NSError* error = nil;
-  if (!engine) {
-    if (![CHHapticEngine capabilitiesForHardware].supportsHaptics) {
-      unsupported = true;
-      REXLOG_WARN("Wolverine iPhone haptics: hardware reports unsupported");
-      return false;
-    }
-    engine = [[CHHapticEngine alloc] initAndReturnError:&error];
-    if (!engine) { ReportError("engine", error); return false; }
-    engine.playsHapticsOnly = YES;
-    engine.autoShutdownEnabled = YES;
-    engine.resetHandler = ^{
-      dispatch_async(Queue(), ^{ Stop(); engine = nil; });
-    };
+  engine = [[CHHapticEngine alloc] initAndReturnError:&error];
+  if (!engine) { ReportError("engine", error); return false; }
+  engine.playsHapticsOnly = YES;
+  engine.autoShutdownEnabled = NO;
+  const auto token = ++generation;
+  engine.resetHandler = ^{
+    dispatch_async(Queue(), ^{
+      if (generation == token) Reset(false);
+    });
+  };
+  engine.stoppedHandler = ^(CHHapticEngineStoppedReason reason) {
+    dispatch_async(Queue(), ^{
+      if (generation == token) {
+        REXLOG_INFO("Wolverine haptics: engine stopped reason={}", int(reason));
+        Reset(false);
+      }
+    });
+  };
+  if (![engine startAndReturnError:&error]) { ReportError("start", error); return false; }
+  CHHapticPattern* bed = Pattern(false, 1.0f, 0.3f, &error);
+  if (!bed) { ReportError("continuous pattern", error); return false; }
+  continuous = [engine createAdvancedPlayerWithPattern:bed error:&error];
+  if (!continuous) { ReportError("continuous player", error); return false; }
+  continuous.loopEnabled = YES;
+  continuous.loopEnd = 1.0;
+  const float levels[] = {0.42f,0.68f,0.92f};
+  for (int n=0;n<3;++n) {
+    CHHapticPattern* pattern = Pattern(true, levels[n], 0.72f, &error);
+    if (!pattern) { ReportError("impact pattern", error); return false; }
+    impacts[n] = [engine createPlayerWithPattern:pattern error:&error];
+    if (!impacts[n]) { ReportError("impact player", error); return false; }
   }
-  if (![engine startAndReturnError:&error]) {
-    ReportError("start", error); return false;
-  }
-  CHHapticEventParameter* intensity = [[CHHapticEventParameter alloc]
-      initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1.0f];
-  CHHapticEventParameter* sharpness = [[CHHapticEventParameter alloc]
-      initWithParameterID:CHHapticEventParameterIDHapticSharpness value:0.5f];
-  CHHapticEvent* event = [[CHHapticEvent alloc]
-      initWithEventType:CHHapticEventTypeHapticContinuous
-      parameters:@[intensity, sharpness] relativeTime:0 duration:0.5];
-  CHHapticPattern* pattern = [[CHHapticPattern alloc]
-      initWithEvents:@[event] parameters:@[] error:&error];
-  if (!pattern) { ReportError("pattern", error); return false; }
-  player = [engine createAdvancedPlayerWithPattern:pattern error:&error];
-  if (!player) { ReportError("player", error); return false; }
-  player.loopEnabled = YES;
-  player.loopEnd = 0.5;
-  if (![player startAtTime:CHHapticTimeImmediate error:&error]) {
-    ReportError("play", error); return false;
-  }
-  applied = 0;
-  static bool reported = false;
-  if (!reported) {
-    reported = true;
-    REXLOG_INFO("Wolverine iPhone haptics: Core Haptics player active");
-  }
+  REXLOG_INFO("Wolverine haptics: engine and four players prepared");
   return true;
 }
-void Apply(uint32_t value) {
-  if (!player && !Start()) return;
-  if (applied == value) return;
-  const float low = float(value & 0xFFFFu) / 65535.0f;
+void Apply(Command command) {
+  const uint32_t value = command.value;
+  if (!foreground.load() || !value) { StopContinuous(); return; }
+  if (!Prepare()) return;
+  const float low = float(value & 0xffffu) / 65535.0f;
   const float high = float(value >> 16) / 65535.0f;
-  const float intensity = std::max(low, high);
-  const float sharpness = std::clamp(0.65f * (high - low), -0.5f, 0.5f);
-  CHHapticDynamicParameter* i = [[CHHapticDynamicParameter alloc]
-      initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl
-      value:intensity relativeTime:0];
-  CHHapticDynamicParameter* s = [[CHHapticDynamicParameter alloc]
-      initWithParameterID:CHHapticDynamicParameterIDHapticSharpnessControl
-      value:sharpness relativeTime:0];
+  const float old_low = float(applied & 0xffffu) / 65535.0f;
+  const float old_high = float(applied >> 16) / 65535.0f;
+  const auto now = NowUs();
+  // Sharp transients represent sudden motor changes; the continuous bed
+  // tracks the original motors and remains active until the game sends zero.
+  if ((high - old_high >= 0.16f || low - old_low >= 0.35f) &&
+      now - last_impact_us >= 45000) {
+    const float magnitude = std::max(low,high);
+    const int tier = magnitude > 0.75f ? 2 : magnitude > 0.45f ? 1 : 0;
+    NSError* error = nil;
+    if (![impacts[tier] startAtTime:CHHapticTimeImmediate error:&error]) {
+      ReportError("impact", error); return;
+    }
+    last_impact_us = now;
+  }
+  const float intensity = std::clamp(0.78f*low + 0.55f*high, 0.0f, 1.0f);
+  const float sharpness = std::clamp(0.55f*high - 0.25f*low, -0.3f, 0.7f);
   NSError* error = nil;
-  if (![player sendParameters:@[i,s] atTime:CHHapticTimeImmediate error:&error]) {
-    ReportError("parameters", error); return;
+  if (!playing) {
+    if (![continuous startAtTime:CHHapticTimeImmediate error:&error]) {
+      ReportError("continuous start", error); return;
+    }
+    playing = true;
+  }
+  auto* i = [[CHHapticDynamicParameter alloc]
+      initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl value:intensity relativeTime:0];
+  auto* s = [[CHHapticDynamicParameter alloc]
+      initWithParameterID:CHHapticDynamicParameterIDHapticSharpnessControl value:sharpness relativeTime:0];
+  if (![continuous sendParameters:@[i,s] atTime:CHHapticTimeImmediate error:&error]) {
+    ReportError("continuous update", error); return;
   }
   applied = value;
+  uint64_t delay = uint64_t(std::max<int64_t>(0, NowUs()-command.timestamp_us));
+  ++event_count; delay_total_us += delay; delay_max_us = std::max(delay_max_us, delay);
+  if (now-last_report_us >= 5000000) {
+    REXLOG_INFO("Wolverine haptics timing: events={} dispatch_apply_avg_us={} max_us={}",
+                event_count, delay_total_us/event_count, delay_max_us);
+    event_count=delay_total_us=delay_max_us=0;
+    last_report_us=now;
+  }
 }
-void Pump();
-void Kick() {
-  if (!scheduled.exchange(true, std::memory_order_acq_rel))
-    dispatch_async(Queue(), ^{ Pump(); });
-}
-void Pump() {
+void Drain() {
   @autoreleasepool {
-    const auto now = NowMs();
-    uint32_t value = desired.load(std::memory_order_acquire);
-    if (!foreground.load() || now - last_command_ms.load() > 350) value = 0;
-    if (value && !unsupported) {
-      if (now - last_failure_ms >= 2000) Apply(value);
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC),
-                     Queue(), ^{ Pump(); });
-      return;
+    while (true) {
+      Command c;
+      {
+        std::lock_guard lock(commands_mutex);
+        if (commands.empty()) { scheduled = false; return; }
+        c=commands.front(); commands.pop_front();
+      }
+      if (foreground.load()) Apply(c);
     }
-    Stop();
-    scheduled.store(false, std::memory_order_release);
-    if (!unsupported && foreground.load() && desired.load() &&
-        NowMs() - last_command_ms.load() <= 350) Kick();
   }
 }
 }
+extern "C" void xowue2ios_haptics_prepare() {
+  wanted.store(true);
+  dispatch_async(Queue(), ^{ @autoreleasepool { Prepare(); } });
+}
 extern "C" void xowue2ios_phone_rumble(uint16_t left, uint16_t right) {
-  if (!foreground.load(std::memory_order_relaxed)) left = right = 0;
-  const uint32_t value = uint32_t(left) | (uint32_t(right) << 16);
-  last_command_ms.store(NowMs(), std::memory_order_relaxed);
-  const auto previous = desired.exchange(value, std::memory_order_acq_rel);
-  if (value || previous) Kick();
+  if (!foreground.load()) return;
+  uint32_t value = uint32_t(left) | (uint32_t(right)<<16);
+  bool kick = false;
+  {
+    std::lock_guard lock(commands_mutex);
+    if (last_queued == value) return;
+    last_queued = value;
+    if (commands.size() >= 64) commands.pop_front();
+    commands.push_back({value,NowUs()});
+    if (!scheduled) { scheduled=true; kick=true; }
+  }
+  if (kick) dispatch_async(Queue(), ^{ Drain(); });
 }
 extern "C" void xowue2ios_haptics_active(bool active) {
-  foreground.store(active, std::memory_order_release);
-  if (!active) { desired.store(0, std::memory_order_release); Kick(); }
+  foreground.store(active);
+  if (!active) {
+    {
+      std::lock_guard lock(commands_mutex);
+      commands.clear(); last_queued=0;
+    }
+    dispatch_async(Queue(), ^{ @autoreleasepool { Reset(true); } });
+  } else if (wanted.load()) {
+    dispatch_async(Queue(), ^{ @autoreleasepool { Prepare(); } });
+  }
 }

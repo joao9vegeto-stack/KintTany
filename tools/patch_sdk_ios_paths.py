@@ -104,6 +104,8 @@ std::vector<std::string> BuildIOSArguments() {
       // Compile only persisted, known FBO pipelines before guest execution.
       // Cap the iPhone pipeline workers to protect peak GPU/RAM use.
       "--vulkan_pipeline_creation_threads=2",
+      "--async_shader_compilation=false",
+      "--vulkan_async_skip_incomplete_frames=false",
       "--vulkan_allow_inexact_rt_transfers=false",
       // Build 47 A/B: camera-corruption frames reused Vulkan bindings and
       // transient descriptors. Default to correctness first, with the
@@ -124,8 +126,20 @@ std::vector<std::string> BuildIOSArguments() {
   // The Wolverine app supplies game_data_root, user_data_root, cache_root,
   // and log_file through its ReXApp path hook. Do not inject Skate 3's
   // renderer, scene suppressor, pacing, or content-pack settings here.
-  return ApplyArgumentFileOverrides(std::move(args), documents / "user" / "ios_args.txt",
-                                    "ios_args");
+  auto result = ApplyArgumentFileOverrides(std::move(args), documents / "user" / "ios_args.txt",
+                                           "ios_args");
+  // Manual diagnostic overrides from older builds must not replace the
+  // automatic bounded capture. Do not modify the user's file.
+  for (auto it = result.begin(); it != result.end();) {
+    if (it->starts_with("--vulkan_debug_log_frame_summaries_remaining=") ||
+        it->starts_with("--vulkan_debug_frame_summary_interval_frames=")) {
+      std::fprintf(stderr, "Wolverine ignored obsolete manual diagnostic argument: %s\n", it->c_str());
+      it = result.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return result;
 }
 '''
 
@@ -276,24 +290,25 @@ REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining'''
 REXCVAR_DEFINE_INT32(vulkan_debug_log_team_profile_background_draws_remaining''',
         "Wolverine release resolve decision diagnostics",
     )
-    command_text = replace_once(
-        command_text,
-        "        uint64_t vfetch_bit = uint64_t(1) << (vfetch_index & 63);\n        if (vertex_buffers_in_sync_[vfetch_index >> 6] & vfetch_bit) {\n          continue;\n        }\n        xenos::xe_gpu_vertex_fetch_t vfetch_constant = regs.GetVertexFetch(vfetch_index);",
-        "        // XOWUE2iOS: consult shared-memory page validity on every referenced\n        // vertex range. A matching fetch register does not imply valid data.\n        xenos::xe_gpu_vertex_fetch_t vfetch_constant = regs.GetVertexFetch(vfetch_index);",
-        "Wolverine vertex residency/automatic GPU telemetry 1",
-    )
-    command_text = replace_once(
-        command_text,
-        "        VertexBufferState& state = vertex_buffer_states_[vfetch_index];\n        if (state.address == vfetch_constant.address && state.size == vfetch_constant.size) {\n          vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;\n          continue;\n        }\n        if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {",
-        "        // RequestRange has its own valid-page fast path. Never bypass it just\n        // because UE3 rewrites a dynamic buffer at the same address and size.\n        if (debug_log_frame && (debug_frame_draws_ % 128) == 1 && i == 0) {\n          REXGPU_INFO(\"Wolverine vertex sample: frame={} draw={} vs={:016X} ps={:016X} \"\n                      \"fetch={} address={:08X} bytes={} indices={} prim={}\",\n                      frame_current_, debug_frame_draws_, vertex_shader->ucode_data_hash(),\n                      pixel_shader ? pixel_shader->ucode_data_hash() : uint64_t(0),\n                      vfetch_index, vfetch_constant.address << 2, vfetch_constant.size << 2,\n                      index_count, uint32_t(prim_type));\n        }\n        if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {",
-        "Wolverine vertex residency/automatic GPU telemetry 2",
-    )
-    command_text = replace_once(
-        command_text,
-        "        state.address = vfetch_constant.address;\n        state.size = vfetch_constant.size;\n        vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;",
-        "        // Residency is owned by SharedMemory, not by the fetch-register cache.",
-        "Wolverine vertex residency/automatic GPU telemetry 3",
-    )
+    if "Wolverine batched vertex residency" not in command_text:
+        command_text = replace_once(
+            command_text,
+            "        uint64_t vfetch_bit = uint64_t(1) << (vfetch_index & 63);\n        if (vertex_buffers_in_sync_[vfetch_index >> 6] & vfetch_bit) {\n          continue;\n        }\n        xenos::xe_gpu_vertex_fetch_t vfetch_constant = regs.GetVertexFetch(vfetch_index);",
+            "        // XOWUE2iOS: consult shared-memory page validity on every referenced\n        // vertex range. A matching fetch register does not imply valid data.\n        xenos::xe_gpu_vertex_fetch_t vfetch_constant = regs.GetVertexFetch(vfetch_index);",
+            "Wolverine vertex residency/automatic GPU telemetry 1",
+        )
+        command_text = replace_once(
+            command_text,
+            "        VertexBufferState& state = vertex_buffer_states_[vfetch_index];\n        if (state.address == vfetch_constant.address && state.size == vfetch_constant.size) {\n          vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;\n          continue;\n        }\n        if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {",
+            "        // RequestRange has its own valid-page fast path. Never bypass it just\n        // because UE3 rewrites a dynamic buffer at the same address and size.\n        if (debug_log_frame && (debug_frame_draws_ % 128) == 1 && i == 0) {\n          REXGPU_INFO(\"Wolverine vertex sample: frame={} draw={} vs={:016X} ps={:016X} \"\n                      \"fetch={} address={:08X} bytes={} indices={} prim={}\",\n                      frame_current_, debug_frame_draws_, vertex_shader->ucode_data_hash(),\n                      pixel_shader ? pixel_shader->ucode_data_hash() : uint64_t(0),\n                      vfetch_index, vfetch_constant.address << 2, vfetch_constant.size << 2,\n                      index_count, uint32_t(prim_type));\n        }\n        if (!shared_memory_->RequestRange(vfetch_constant.address << 2, vfetch_constant.size << 2)) {",
+            "Wolverine vertex residency/automatic GPU telemetry 2",
+        )
+        command_text = replace_once(
+            command_text,
+            "        state.address = vfetch_constant.address;\n        state.size = vfetch_constant.size;\n        vertex_buffers_in_sync_[vfetch_index >> 6] |= vfetch_bit;",
+            "        // Residency is owned by SharedMemory, not by the fetch-register cache.",
+            "Wolverine vertex residency/automatic GPU telemetry 3",
+        )
     command_text = replace_once(
         command_text,
         "  const bool debug_log_frame = REXCVAR_GET(vulkan_debug_log_frame_summaries_remaining) > 0;",
