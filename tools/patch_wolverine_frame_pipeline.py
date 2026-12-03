@@ -4,10 +4,33 @@ import argparse
 from pathlib import Path
 import subprocess
 
+def upgrade_driver_cache_block(relative, new):
+    if relative not in ("include/rex/graphics/vulkan/pipeline_cache.h",
+                        "src/graphics/vulkan/pipeline_cache.cpp"):
+        return new
+    replacements = [
+        ("std::mutex wolverine_driver_cache_mutex_;", "std::shared_mutex wolverine_driver_cache_mutex_;"),
+        ("bool wolverine_driver_cache_dirty_ = false;", "std::atomic<bool> wolverine_driver_cache_dirty_{false};"),
+        ("  wolverine_driver_cache_saved_ms_ = 0;", "  wolverine_driver_cache_saved_ms_ = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(\n      std::chrono::steady_clock::now().time_since_epoch()).count());"),
+        ("    std::lock_guard lock(wolverine_driver_cache_mutex_);\n    if (!wolverine_driver_cache_ || !wolverine_driver_cache_dirty_ ||\n        (!force && now - wolverine_driver_cache_saved_ms_ < 60000)) return;", "    std::unique_lock<std::shared_mutex> lock(wolverine_driver_cache_mutex_, std::defer_lock);\n    if (force) lock.lock();\n    else if (!lock.try_lock()) return;\n    if (!wolverine_driver_cache_ || !wolverine_driver_cache_dirty_ ||\n        (!force && now - wolverine_driver_cache_saved_ms_ < 300000)) return;"),
+        ("    // Cache access and serialization must not race the creation workers.\n    std::lock_guard lock(wolverine_driver_cache_mutex_);", "    // VkPipelineCache created without EXTERNALLY_SYNCHRONIZED is internally\n    // synchronized. Allow parallel workers; serialization/destruction is exclusive.\n    std::shared_lock lock(wolverine_driver_cache_mutex_);"),
+    ]
+    for old, replacement in replacements:
+        if old in new:
+            new = new.replace(old, replacement, 1)
+    return new
+
 def edit(root, relative, old, new):
     p = root / relative
     s = p.read_text(encoding="utf-8")
+    legacy = new
+    new = upgrade_driver_cache_block(relative, new)
     if new in s:
+        return
+    if new != legacy and legacy in s:
+        if s.count(legacy) != 1:
+            raise RuntimeError(f"{relative}: ambiguous old driver cache block")
+        p.write_text(s.replace(legacy, new, 1), encoding="utf-8")
         return
     if s.count(old) != 1:
         raise RuntimeError(f"{relative}: expected one frame-pipeline anchor, found {s.count(old)}: {old[:80]}")
@@ -21,6 +44,7 @@ def main():
         raise RuntimeError("Unexpected SDK revision")
     edit(root, "src/graphics/graphics_system.cpp", "namespace rex::graphics {\n\nnamespace {", "#if REX_PLATFORM_IOS\nextern \"C\" double xowue2ios_display_phase(double guest_hz);\n#endif\nnamespace rex::graphics {\n\nnamespace {")
     edit(root, "src/graphics/graphics_system.cpp", "            if (vsync_enabled) {\n              PreciseWaitUntilHostTick(next_frame_host_tick, host_tick_frequency);", "            if (vsync_enabled) {\n#if REX_PLATFORM_IOS\n              // Steer the absolute guest grid gently toward the physical\n              // display phase. A missing or mismatched display sample leaves\n              // the original timer untouched. No guest clock-rate changes.\n              const double phase = xowue2ios_display_phase(refresh_rate_hz);\n              const uint64_t now = chrono::Clock::QueryHostTickCount();\n              if (phase >= 0.0 && next_frame_host_tick > now) {\n                const int64_t interval = int64_t(interval_host_ticks);\n                int64_t delta = int64_t(now + uint64_t(phase * host_tick_frequency)) -\n                                int64_t(next_frame_host_tick);\n                if (interval > 0) {\n                  delta %= interval;\n                  if (delta > interval / 2) delta -= interval;\n                  if (delta < -interval / 2) delta += interval;\n                  const int64_t step = std::max<int64_t>(1, host_tick_frequency / 4000);\n                  delta = std::clamp(delta, -step, step);\n                  next_frame_host_tick = uint64_t(std::max<int64_t>(\n                      int64_t(now), int64_t(next_frame_host_tick) + delta));\n                }\n              }\n#endif\n              PreciseWaitUntilHostTick(next_frame_host_tick, host_tick_frequency);")
+    edit(root, "include/rex/graphics/vulkan/pipeline_cache.h", "#include <mutex>", "#include <mutex>\n#include <shared_mutex>")
     edit(root, "include/rex/graphics/vulkan/pipeline_cache.h", "  // Currently open shader storage path.", "  // Device-local Vulkan cache: never share opaque blobs across drivers.\n  void OpenWolverineDriverCache(const std::filesystem::path& root, uint32_t title_id);\n  void SaveWolverineDriverCache(bool force);\n  void CloseWolverineDriverCache();\n  std::mutex wolverine_driver_cache_mutex_;\n  VkPipelineCache wolverine_driver_cache_ = VK_NULL_HANDLE;\n  std::filesystem::path wolverine_driver_cache_path_;\n  bool wolverine_driver_cache_dirty_ = false;\n  uint64_t wolverine_driver_cache_saved_ms_ = 0;\n\n  // Currently open shader storage path.")
     edit(root, "src/graphics/vulkan/pipeline_cache.cpp", "#include <cstring>", "#include <cstring>\n#include <chrono>\n#include <fstream>")
     edit(root, "src/graphics/vulkan/pipeline_cache.cpp", "  bool edram_fragment_shader_interlock =\n      render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;\n\n  // Initialize the pipeline storage stream", "#if REX_PLATFORM_IOS\n  OpenWolverineDriverCache(shader_storage_root, title_id);\n#endif\n  bool edram_fragment_shader_interlock =\n      render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock;\n\n  // Initialize the pipeline storage stream")

@@ -62,6 +62,7 @@ extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
 extern "C" void xowue2ios_haptics_active(bool);
 extern "C" void xowue2ios_haptics_prepare();
 extern "C" void xowue2ios_display_start();
+extern "C" void xowue2ios_display_set_paint_rate(double fps);
 extern "C" void xowue2ios_metal_probe();
 extern "C" int xowue2ios_metal_probe_status();
 extern "C" double xowue2ios_metal_probe_gpu_ms();
@@ -1766,7 +1767,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : page_ == 4 ? 3 : 3;
+    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : page_ == 4 ? 4 : 3;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1951,15 +1952,28 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             notice_="Teste MetalFX solicitado; resultado nesta tela e no log.";
           },card,line,muted,white,gold,red);
 
-      DrawAction(draw,row_pos(2),content_width,row_height,scale,
+      const bool clears_available = HasCvar("vulkan_deferred_resolve_clears");
+      const bool clears_enabled = clears_available &&
+          rex::cvar::Query<bool>("vulkan_deferred_resolve_clears");
+      DrawToggle(draw,row_pos(2),content_width,row_height,scale,
+          "##wolverine_deferred_clears", "Limpezas de render target agrupadas",
+          before_game ? "Experimental: evita passes separados quando seguro."
+                      : "Reabra o app para alterar.",
+          clears_enabled, clears_available && before_game,
+          [this,clears_enabled]{
+            if (!g_wolverine_guest_started)
+              SetBool("vulkan_deferred_resolve_clears",!clears_enabled);
+          },card,line,muted,white,gold);
+      DrawAction(draw,row_pos(3),content_width,row_height,scale,
           "##wolverine_advanced_safe","Restaurar modo seguro",
-          "Desativa os uploads experimentais e a aceleração Vulkan.",false,
+          "Desativa uploads, limpezas agrupadas e aceleração Vulkan.",false,
           [this]{
             if(g_wolverine_guest_started){
               notice_="Encerre e reabra o app antes de restaurar.";
               return;
             }
             bool ok=SetBool("xowue2ios_batch_pass_uploads",false);
+            ok=SetBool("vulkan_deferred_resolve_clears",false)&&ok;
             ok=SetBool("vulkan_reuse_transient_texture_descriptors",false)&&ok;
             ok=SetBool("vulkan_reuse_unchanged_draw_bindings",false)&&ok;
             ok=SetBool("vulkan_skip_inert_no_pixel_draws",false)&&ok;
@@ -2388,8 +2402,10 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
                   state, requested, effective, thermal_cap);
     }
   }
-  return thermal_cap > 0.0 ? (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap)
-                           : requested;
+  const double effective = thermal_cap > 0.0 ?
+      (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap) : requested;
+  xowue2ios_display_set_paint_rate(effective);
+  return effective;
 }
 
 extern "C" const char* xowue2ios_documents_directory() {

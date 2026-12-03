@@ -1,13 +1,42 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Foundation/Foundation.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <dispatch/dispatch.h>
 #include <rex/logging.h>
 
+extern "C" bool xowue2ios_post_paint_event(uint32_t window_id);
 namespace {
 std::atomic<double> stamp{0.0}, period{0.0};
+std::atomic<double> paint_rate{60.0};
+std::atomic<bool> paint_clock_active{false};
+std::atomic<uint32_t> pending_window{0};
 CADisplayLink* g_wolverine_display_link = nil;
+// Only accessed on the main thread.
+double last_paint_tick = 0.0;
+}
+// Called by the SDL window's original paint request path, from any thread.
+// Coalesce only while the native clock is demonstrably alive. No Window*
+// is retained, and a stale/background clock falls back to SDL immediately.
+extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
+  if (!window_id || !paint_clock_active.load(std::memory_order_acquire)) return false;
+  const double age = CACurrentMediaTime() - stamp.load(std::memory_order_acquire);
+  if (age < 0.0 || age > 0.15) return false;
+  uint32_t expected = 0;
+  if (!pending_window.compare_exchange_strong(expected, window_id,
+                                              std::memory_order_acq_rel) &&
+      expected != window_id) return false;
+  if (!paint_clock_active.load(std::memory_order_acquire)) {
+    expected = window_id;
+    pending_window.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+    return false;
+  }
+  return true;
+}
+extern "C" void xowue2ios_display_set_paint_rate(double fps) {
+  paint_rate.store(fps >= 1.0 ? std::min(60.0, fps) : 60.0, std::memory_order_relaxed);
 }
 @interface WolverineDisplayClock : NSObject
 - (void)tick:(CADisplayLink*)sender;
@@ -18,6 +47,24 @@ CADisplayLink* g_wolverine_display_link = nil;
   if (p <= 0.0) return;
   period.store(p, std::memory_order_relaxed);
   stamp.store(sender.timestamp, std::memory_order_release);
+  // Keep the display phase clock at 60 Hz, but submit UI/FSR work at the
+  // actual effective frame target. Do not redraw the same scene at 60 Hz
+  // while the guest is capped at 30. Keep HUD responsive even if guest stalls.
+  if (paint_clock_active.load(std::memory_order_acquire)) {
+    const double target = sender.targetTimestamp;
+    const double interval = 1.0 / paint_rate.load(std::memory_order_relaxed);
+    if (last_paint_tick == 0.0 || target - last_paint_tick >= interval - p * 0.25) {
+      const uint32_t window = pending_window.exchange(0, std::memory_order_acq_rel);
+      if (window) {
+        if (xowue2ios_post_paint_event(window)) {
+          last_paint_tick = target;
+        } else {
+          uint32_t expected = 0;
+          pending_window.compare_exchange_strong(expected, window, std::memory_order_acq_rel);
+        }
+      }
+    }
+  }
   static int last = 0, candidate = 0, samples = 0;
   const int hz = int(std::lround(1.0 / p));
   if (hz != candidate) { candidate = hz; samples = 0; }
@@ -33,13 +80,19 @@ extern "C" void xowue2ios_display_start() {
     WolverineDisplayClock* target = [[WolverineDisplayClock alloc] init];
     g_wolverine_display_link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
     g_wolverine_display_link.preferredFrameRateRange = CAFrameRateRangeMake(60,60,60);
+    last_paint_tick = 0.0;
+    paint_clock_active.store(true, std::memory_order_release);
     [g_wolverine_display_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     REXLOG_INFO("Wolverine display: requested 60 Hz for 30/60 FPS modes");
   });
 }
 extern "C" void xowue2ios_display_stop() {
+  paint_clock_active.store(false, std::memory_order_release);
   stamp.store(0.0, std::memory_order_release);
+  const uint32_t pending = pending_window.exchange(0, std::memory_order_acq_rel);
+  if (pending) xowue2ios_post_paint_event(pending);
   dispatch_async(dispatch_get_main_queue(), ^{
+    paint_clock_active.store(false, std::memory_order_release);
     [g_wolverine_display_link invalidate];
     g_wolverine_display_link = nil;
     stamp.store(0.0, std::memory_order_release);

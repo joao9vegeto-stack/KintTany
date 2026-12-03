@@ -1,0 +1,12 @@
+# Build 69 — sustained energy and render-pass cost
+
+Build 68 session: 3,383 log lines. 30 FPS selected throughout; iOS thermal state 2. At 23:16:40 average 63.13ms (15.84 fps), p95 79.48ms, p99 92.90ms. GPU fence waits 50–69ms, UI submission waits repeatedly 110–150ms; 23:18:17 draw time 25,765ms of 30s (85.9%). In cutscenes only 2–3 draws per frame, 30fps. Major hitches 6,309ms and 3,912ms around 23:21. FSR configured; 1280x720 frontbuffer, 2622x1206 host swapchain. Cache writes repeatedly 35–42MB; 23:16:03.89 cache save near hitch cluster, correlation not proof. No device Instruments trace or power measurement.
+
+Changes:
+- Coalesce SDL paint requests through active CADisplayLink clock at effective target (30/60, or thermal cap). Existing 60Hz phase source stays intact. HUD keeps responding independently of guest swaps; no main-thread sleep; stale clock falls back to immediate SDL path, stop flushes pending request. No raw window pointer captured.
+- Driver pipeline cache: Vulkan cache is internally synchronized (flags zero), so creation uses shared locking and serialize/destroy exclusive. Nonforced checkpoints try-lock and at most every five minutes, avoiding a checkpoint during first minute; forced save on close preserved. Migration from Build68 cached patch. No cache format invalidation.
+- Expose pinned SDK deferred resolve clears as opt-in advanced setting, not enabled automatically due to prior visual corruption. Existing guards forbid deferral with ownership transfers; next pass replay and flush before EDRAM reads. Safe reset disables it.
+- Report actual FSR passes and dimensions once per changed flow, not every frame. FSR is output processing, not internal 3D scaling. Keep existing 1x/2x guest scaling, no assertion that 1080 video mode is native 1080p.
+- One branch only, one commit. No claim of device performance improvement until tested. Device temperatures should be allowed to return to nominal/fair before another test.
+
+Sources: https://developer.apple.com/documentation/metal/tailor-your-apps-for-apple-gpus-and-tile-based-deferred-rendering ; https://developer.apple.com/documentation/metal/improving-your-games-graphics-performance-and-settings ; https://docs.vulkan.org/refpages/latest/refpages/source/vkCreatePipelineCache.html ; https://xenia.jp/updates/2021/04/27/leaving-no-pixel-behind-new-render-target-cache-3x3-resolution-scaling.html ; pinned ReXGlue fork, exact source anchors.
