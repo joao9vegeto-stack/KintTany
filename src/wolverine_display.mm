@@ -22,6 +22,10 @@ double last_paint_tick = 0.0;
 // is retained, and a stale/background clock falls back to SDL immediately.
 extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
   if (!window_id || !paint_clock_active.load(std::memory_order_acquire)) return false;
+  // Build69 forced 60-Hz paints through an additional display-link event.
+  // At 60 FPS use the original immediate SDL request path, avoiding a
+  // second timing gate on top of FIFO. Retain coalescing only at <=30 FPS.
+  if (paint_rate.load(std::memory_order_relaxed) > 30.0) return false;
   const double age = CACurrentMediaTime() - stamp.load(std::memory_order_acquire);
   if (age < 0.0 || age > 0.15) return false;
   uint32_t expected = 0;

@@ -82,6 +82,7 @@ OPTIONAL_SETTINGS_EXTRAS = (
     "xowue2ios_batch_pass_uploads",
     "xowue2ios_fsr_output_limit",
     "vulkan_deferred_resolve_clears",
+    "vulkan_push_constants_descriptors",
 )
 
 

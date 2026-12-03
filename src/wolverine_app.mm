@@ -1767,7 +1767,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
               kDescriptions[page_]);
 
-    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : page_ == 4 ? 4 : 3;
+    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : page_ == 4 ? 5 : 3;
     const float rows_y = content_min.y + 45.0f * scale;
     const float footer_space = 30.0f * scale;
     const float available =
@@ -1964,9 +1964,21 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             if (!g_wolverine_guest_started)
               SetBool("vulkan_deferred_resolve_clears",!clears_enabled);
           },card,line,muted,white,gold);
-      DrawAction(draw,row_pos(3),content_width,row_height,scale,
+      const bool push_available = HasCvar("vulkan_push_constants_descriptors");
+      const bool push_enabled = push_available &&
+          rex::cvar::Query<bool>("vulkan_push_constants_descriptors");
+      DrawToggle(draw,row_pos(3),content_width,row_height,scale,
+          "##wolverine_push_descriptors", "Descritores de constantes diretos",
+          before_game ? "Reduz alocação por draw; requer suporte do driver."
+                      : "Reabra o app para alterar.",
+          push_enabled, push_available && before_game,
+          [this,push_enabled] {
+            if (!g_wolverine_guest_started)
+              SetBool("vulkan_push_constants_descriptors",!push_enabled);
+          },card,line,muted,white,gold);
+      DrawAction(draw,row_pos(4),content_width,row_height,scale,
           "##wolverine_advanced_safe","Restaurar modo seguro",
-          "Desativa uploads, limpezas agrupadas e aceleração Vulkan.",false,
+          "Desativa uploads, limpezas agrupadas e descritores diretos.",false,
           [this]{
             if(g_wolverine_guest_started){
               notice_="Encerre e reabra o app antes de restaurar.";
@@ -1974,6 +1986,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             }
             bool ok=SetBool("xowue2ios_batch_pass_uploads",false);
             ok=SetBool("vulkan_deferred_resolve_clears",false)&&ok;
+            ok=SetBool("vulkan_push_constants_descriptors",false)&&ok;
             ok=SetBool("vulkan_reuse_transient_texture_descriptors",false)&&ok;
             ok=SetBool("vulkan_reuse_unchanged_draw_bindings",false)&&ok;
             ok=SetBool("vulkan_skip_inert_no_pixel_draws",false)&&ok;
