@@ -77,6 +77,7 @@ namespace {
 // change dependency tracking in the middle of an open render pass.
 bool g_wolverine_guest_started = false;
 std::string g_wolverine_startup_present_effect;
+int32_t g_wolverine_startup_fsr_limit = 1080;
 
 __attribute__((constructor)) static void ConfigureSupportedOrientations() {
   // SDL reads this hint during initialization to publish the orientations the
@@ -1846,7 +1847,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       DrawStepper(
           draw, row_pos(2), content_width, row_height, scale, "fps",
           "Limite de FPS",
-          "30 reduz o consumo; 60 deixa o movimento mais fluido.",
+          "30 estável; 60 quando possível. Calor sério limita a 30.",
           kCapLabels[cap_index],
           [this](int direction) {
             const double current =
@@ -1860,19 +1861,25 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           card, line, muted, white, gold);
 
 
-      static constexpr const char* kUpscaleValues[] = {"bilinear", "cas", "fsr"};
-      static constexpr const char* kUpscaleLabels[] = {"Bilinear", "CAS | Nitidez", "FSR 1 | Qualidade"};
+      static constexpr const char* kUpscaleLabels[] = {
+          "Bilinear | Rápido", "CAS | Nitidez", "FSR 1 | 1080p", "FSR 1 | Tela nativa"};
       const auto upscale = rex::cvar::Query<std::string>("present_effect");
-      int upscale_index = upscale == "cas" ? 1 : upscale == "fsr" ? 2 : 0;
+      const int32_t fsr_limit = rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit");
+      int upscale_index = upscale == "cas" ? 1 : upscale == "fsr" ? (fsr_limit ? 2 : 3) : 0;
+      const bool pending = upscale != g_wolverine_startup_present_effect ||
+          (upscale == "fsr" && fsr_limit != g_wolverine_startup_fsr_limit);
       const std::string effect_desc = "Ativo ao abrir: " + g_wolverine_startup_present_effect +
-          (upscale != g_wolverine_startup_present_effect
-              ? " | Reinicie o app para aplicar." : " | Preferência aplicada ao abrir.");
+          (g_wolverine_startup_present_effect == "fsr" ?
+            (g_wolverine_startup_fsr_limit ? " 1080p" : " tela nativa") : "") +
+          (pending ? " | Reinicie o app." : " | Saída, não resolução 3D.");
       DrawStepper(draw, row_pos(3), content_width, row_height, scale, "upscaling",
           "Upscaling da imagem", effect_desc.c_str(),
           kUpscaleLabels[upscale_index],
           [this, upscale_index](int direction) {
-            static constexpr const char* values[] = {"bilinear", "cas", "fsr"};
-            int index = std::clamp(upscale_index + direction, 0, 2);
+            static constexpr const char* values[] = {"bilinear", "cas", "fsr", "fsr"};
+            int index = std::clamp(upscale_index + direction, 0, 3);
+            if (index == upscale_index) return;
+            if (index >= 2 && !SetCvar("xowue2ios_fsr_output_limit", index == 3 ? "0" : "1080")) return;
             if (SetCvar("present_effect", values[index]))
               notice_ = "Upscaling salvo. Reinicie o app.";
           }, card, line, muted, white, gold);
@@ -2361,15 +2368,15 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
       cool_since = {};
     } else if (state >= int(NSProcessInfoThermalStateSerious)) {
       if (serious_since == Clock::time_point{}) serious_since = now;
-      // Avoid the old abrupt 60 -> 30 lock. Recover from critical as soon as
-      // the OS reports serious again; step down only for sustained heat.
-      thermal_cap = now - serious_since >= std::chrono::seconds(20) ? 45.0 : 50.0;
+      // 45/50 FPS cannot divide a 60 Hz FIFO display evenly. Use a
+      // sustainable 30 FPS target in serious heat, then recover after cooldown.
+      thermal_cap = 30.0;
       cool_since = {};
     } else {
       serious_since = {};
       if (thermal_cap > 0.0) {
         if (cool_since == Clock::time_point{}) cool_since = now;
-        if (now - cool_since >= std::chrono::seconds(10)) thermal_cap = 0.0;
+        if (now - cool_since >= std::chrono::seconds(20)) thermal_cap = 0.0;
       }
     }
     if (state != previous || thermal_cap != previous_cap ||
@@ -2398,6 +2405,7 @@ std::unique_ptr<rex::ui::WindowedApp> WolverineApp::Create(
 void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   InstallWolverineLifecycleObservers();
   g_wolverine_startup_present_effect = rex::cvar::Query<std::string>("present_effect");
+  g_wolverine_startup_fsr_limit = rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit");
   const auto documents = DocumentsDirectory();
   if (documents.empty()) {
     return;

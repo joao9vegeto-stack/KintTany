@@ -80,6 +80,7 @@ OPTIONAL_SETTINGS_EXTRAS = (
     "present_effect",
     "xowue2ios_rumble_route",
     "xowue2ios_batch_pass_uploads",
+    "xowue2ios_fsr_output_limit",
 )
 
 
