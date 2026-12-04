@@ -2,6 +2,7 @@
 """Read one base, one update and DLC NSPs from Drive/winx."""
 from __future__ import annotations
 import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -34,6 +35,21 @@ def sha256(path):
             digest.update(chunk)
     return digest.hexdigest()
 
+def validate_required_keys(path):
+    """Check the known required key name locally, without logging any key values."""
+    required = "key_area_key_application_16"
+    found = False
+    for line in Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name.strip().casefold() == required:
+            found = bool(re.fullmatch(r"[0-9a-fA-F]{32}", value.strip()))
+            break
+    if not found:
+        fail("prod.keys missing a valid key_area_key_application_16. Place an updated "
+             "prod.keys from your own console in Drive/winx/prod.keys; "
+             "existing NSP files and cached Linux tools will be preserved.")
+    print("[Winx2iOS] Required key entry present; actual content validation follows.", flush=True)
+
 def prepare_source(api, drive_folder_id, runtime_root):
     parents = list_children(api, drive_folder_id)
     folders = [x for x in parents if x.get("id") == GAME_FOLDER_ID
@@ -58,6 +74,7 @@ def prepare_source(api, drive_folder_id, runtime_root):
     root = Path(runtime_root)
     key_path = root / "keys" / "prod.keys"
     download_drive_file(api, keys[0], key_path)
+    validate_required_keys(key_path)
     nsp_dir = root / "input-packages"
     nsp_dir.mkdir(parents=True, exist_ok=True)
     records, hashes = {}, set()
