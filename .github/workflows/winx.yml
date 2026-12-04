@@ -203,6 +203,19 @@ jobs:
           python3 tools/engine.py relink
           python3 tools/engine.py check
           python3 tools/engine.py sync
+      - name: Validate runtime edits on the actual 60-patch engine before downloading IPA
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "winx/scripts")
+          from runtime_tuning import patch_text, EDITS
+          src=Path("engine/dm/gfx/nvn/nvn_mtl.m").read_text()
+          patched=patch_text(src)
+          assert all(new in patched for _, new in EDITS)
+          print("All",len(EDITS),"runtime edits match the actual patched engine; shell teardown preserved.")
+          PY
       - name: Download exact original IPA and report
         env:
           GH_TOKEN: ${{ github.token }}

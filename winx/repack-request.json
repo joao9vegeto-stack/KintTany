@@ -2,5 +2,6 @@
   "source_run_id": 47330325359,
   "game_shaders_recompiled": false,
   "guest_modules_rewritten": false,
-  "method": "host-only relink + Shell original icon"
+  "method": "host-only relink + Shell original icon",
+  "revision": "runtime-patch-teardown-compatible-v2"
 }
