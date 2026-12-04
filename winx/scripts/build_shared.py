@@ -302,6 +302,8 @@ def main() -> None:
             "DM_FRAMEWORK_ONLY": str(fw_root), "IOS_PULL": "1",
         })
         ipa_env["DM_ICON"] = str(icon)
+        from runtime_tuning import apply_runtime_tuning
+        apply_runtime_tuning(engine)
         print("[Winx2iOS] Building Winx Club framework without RomFS/NSP/keys...")
         run(["bash", str(engine / "dm/ios/tools/build_ipa.sh")], cwd=engine, env=ipa_env)
         framework_name = f"DmGame{TITLE_ID}.framework"
@@ -402,6 +404,10 @@ def main() -> None:
             launcher_entry = f"Payload/DmShell.app/Frameworks/{framework_name}/dm/launcher.json"
             launcher_config = json.loads(archive.read(launcher_entry).decode("utf-8"))
             rate_rows = [row for row in launcher_config.get("settings", []) if row.get("env") == "DM_FPS_TARGET"]
+            settings = {row["env"]: row for row in launcher_config["settings"]}
+            for key, value in {"DM_PRESENT_INTERVAL": "display", "DM_PSO_PREBUILD": "0", "DM_PSO_PREPARE_THREADS": "2"}.items():
+                if settings.get(key, {}).get("default") != value:
+                    fail("missing Winx runtime setting " + key)
             if (launcher_config.get("game") != TITLE_ID or len(rate_rows) != 1 or
                     rate_rows[0].get("default") != "30" or
                     [opt[0] for opt in rate_rows[0].get("options", [])] != ["30", "60"] or
@@ -447,6 +453,8 @@ def main() -> None:
             "github_sha": os.getenv("GITHUB_SHA"), "run_id": os.getenv("GITHUB_RUN_ID"),
             "ios_deployment_target": "26.0",
             "app_icon": icon_report,
+            "winx_runtime_revision": "storage-guard-display-cap-v1",
+            "runtime_validation": {"fps_cap": "display interval; simulation speed requires device validation", "bulk_prebuild_default": False, "archive_floor_gib": 2, "bulk_prebuild_floor_gib": 5},
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},

@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/Winx2iOS"
           test "$(cat .upstream-ref)" = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
-          python3 -m py_compile winx/colab/romfs_identity.py winx/scripts/launcher_settings.py
+          python3 -m py_compile winx/colab/romfs_identity.py winx/scripts/launcher_settings.py winx/scripts/runtime_tuning.py
           python3 -m py_compile winx/port_stages.py winx/scripts/mac_capture.py winx/drive_chunks.py winx/colab/source_archive.py winx/colab/prepare_linux.py winx/colab/run_colab.py winx/scripts/prepare_actions.py winx/scripts/build_shared.py winx/colab/archive_ingest.py
           python3 -m unittest discover -s winx/tests -p "test_*.py" -v
           python3 - <<'PY'
