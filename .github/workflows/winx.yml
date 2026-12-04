@@ -2,15 +2,16 @@ name: Winx2iOS - Winx Club iOS 26
 on:
   push:
     branches: [Winx2iOS]
-    paths: ['winx/handoff.json']
+    paths: ['winx/handoff.json', 'winx/repack-request.json']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: winx-build-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    if: github.ref == 'refs/heads/Winx2iOS'
+    if: github.ref == 'refs/heads/Winx2iOS' && !contains(github.event.head_commit.message, '[repack]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -174,3 +175,62 @@ jobs:
             ${{ runner.temp }}/winx-output/build-report.json
           if-no-files-found: warn
           retention-days: 14
+  repack:
+    if: github.ref == 'refs/heads/Winx2iOS' && contains(github.event.head_commit.message, '[repack]')
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Verify repack scripts and request
+        run: |
+          set -euo pipefail
+          python3 -m py_compile winx/scripts/repack_host.py winx/scripts/repack_workspace.py winx/scripts/runtime_tuning.py
+          python3 -m unittest discover -s winx/tests -p test_launcher_settings.py -v
+          python3 -c 'import json; d=json.load(open("winx/repack-request.json")); assert d["source_run_id"]==47330325359 and not d["game_shaders_recompiled"] and not d["guest_modules_rewritten"]'
+      - name: Install only native host and Shell tools
+        run: |
+          set -euo pipefail
+          brew install xcodegen zstd
+          python3 -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd
+          python3 tools/engine.py relink
+          python3 tools/engine.py check
+          python3 tools/engine.py sync
+      - name: Download exact original IPA and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/winx-repack-input"
+          gh run download 47330325359 -R joao9vegeto-stack/KintTany -n Winx2iOS-WinxClub-1 -D "$RUNNER_TEMP/winx-repack-input"
+      - name: Retrieve original profile and game icon only from prepared workspace
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python3 winx/scripts/repack_workspace.py winx/handoff.json "$RUNNER_TEMP/winx-repack-work"
+      - name: Relink native host only and rebuild Shell icon, reuse original compiled Metal and guest code
+        run: |
+          set -euo pipefail
+          python3 winx/scripts/repack_host.py --source-ipa "$RUNNER_TEMP/winx-repack-input/Winx2iOS-WinxClub.ipa" --source-report "$RUNNER_TEMP/winx-repack-input/build-report.json" --nx2apple-root "$GITHUB_WORKSPACE" --workspace "$RUNNER_TEMP/winx-repack-work/work" --output "$RUNNER_TEMP/winx-repack-output"
+      - name: Publish repacked IPA and report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Winx2iOS-WinxClub-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/winx-repack-output/Winx2iOS-WinxClub.ipa
+            ${{ runner.temp }}/winx-repack-output/build-report.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve repack logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Winx2iOS-repack-failure-${{ github.run_number }}
+          path: ${{ runner.temp }}/winx-repack-output/*.log
+          if-no-files-found: warn
