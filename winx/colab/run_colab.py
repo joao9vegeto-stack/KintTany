@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Drive -> Colab/Linux -> Drive -> Nier2iOS GitHub handoff."""
+"""Google Drive -> Colab/Linux -> Drive -> Winx2iOS GitHub handoff."""
 from __future__ import annotations
 
 import argparse
@@ -19,15 +19,15 @@ import uuid
 from pathlib import Path
 
 REPO = "joao9vegeto-stack/KintTany"
-BRANCH = "Nier2iOS"
-TITLE_ID = "010056B015FE8000"
-NX2APPLE_REF = "Nier2iOS"
+BRANCH = "Winx2iOS"
+TITLE_ID = "010052002750A000"
+NX2APPLE_REF = "Winx2iOS"
 ENGINE_PIN = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
 CHUNK = 64 * 1024 * 1024
 
 
 def fail(message: str) -> None:
-    raise SystemExit("[Nier2iOS] ERROR: " + message)
+    raise SystemExit("[Winx2iOS] ERROR: " + message)
 
 
 def drive_api(credentials=None):
@@ -100,7 +100,7 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
     from googleapiclient.http import MediaFileUpload
     started = time.monotonic()
     size = path.stat().st_size
-    print(f"[Nier2iOS] Enviando {name}: {size:,} bytes ({size / 1024**3:.2f} GiB)...", flush=True)
+    print(f"[Winx2iOS] Enviando {name}: {size:,} bytes ({size / 1024**3:.2f} GiB)...", flush=True)
     media = MediaFileUpload(str(path), mimetype="application/octet-stream",
                             chunksize=CHUNK, resumable=True)
     request = api.files().create(
@@ -114,7 +114,7 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
         status, result = request.next_chunk()
         if status:
             print(
-                f"[Nier2iOS] Upload {name}: {status.progress() * 100:.1f}%",
+                f"[Winx2iOS] Upload {name}: {status.progress() * 100:.1f}%",
                 flush=True,
             )
     size = path.stat().st_size
@@ -122,7 +122,7 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
         fail(f"Drive upload size mismatch for {name}")
     elapsed = max(time.monotonic() - started, 0.001)
     print(
-        f"[Nier2iOS] Upload verificado: {name} — {size:,} bytes em {elapsed:.1f}s "
+        f"[Winx2iOS] Upload verificado: {name} — {size:,} bytes em {elapsed:.1f}s "
         f"({size / elapsed / 1024**2:.1f} MiB/s).",
         flush=True,
     )
@@ -159,7 +159,7 @@ def build_work_archive(work: Path, destination: Path) -> None:
 
 
 def install_linux_dependencies(root: Path) -> None:
-    print("[Nier2iOS] Verificando dependências locais do Colab...")
+    print("[Winx2iOS] Verificando dependências locais do Colab...")
 
     # On Ubuntu/Colab the executable is `ninja`, but the APT package is
     # `ninja-build`. Passing `ninja` to apt-get fails with exit status 100.
@@ -189,7 +189,7 @@ def install_linux_dependencies(root: Path) -> None:
     missing_packages = [name for name in apt_packages if not apt_package_installed(name)]
     missing_apt = list(dict.fromkeys([*missing_commands, *missing_packages]))
     if missing_apt:
-        print("[Nier2iOS] Instalando pacotes ausentes:", ", ".join(missing_apt))
+        print("[Winx2iOS] Instalando pacotes ausentes:", ", ".join(missing_apt))
         subprocess.run(["apt-get", "update", "-qq"], check=True)
         subprocess.run([
             "apt-get", "install", "-y", "--no-install-recommends", *missing_apt,
@@ -201,7 +201,7 @@ def install_linux_dependencies(root: Path) -> None:
             fail("APT completed but required executables are still missing: "
                  + ", ".join(missing_after_install))
     else:
-        print("[Nier2iOS] Dependências APT já instaladas; pulando apt-get update/install.")
+        print("[Winx2iOS] Dependências APT já instaladas; pulando apt-get update/install.")
 
     python_modules = (
         ("lz4.block", "lz4"),
@@ -222,12 +222,12 @@ def install_linux_dependencies(root: Path) -> None:
             missing_pip.append(package_name)
     if missing_pip:
         packages = list(dict.fromkeys(missing_pip))
-        print("[Nier2iOS] Instalando módulos Python ausentes:", ", ".join(packages))
+        print("[Winx2iOS] Instalando módulos Python ausentes:", ", ".join(packages))
         subprocess.run([
             sys.executable, "-m", "pip", "install", "-q", *packages,
         ], check=True)
     else:
-        print("[Nier2iOS] Módulos Python já instalados; pulando pip install.")
+        print("[Winx2iOS] Módulos Python já instalados; pulando pip install.")
 
     dotnet_root = Path("/content/dotnet").resolve()
     dotnet = dotnet_root / "dotnet"
@@ -266,7 +266,7 @@ def install_linux_dependencies(root: Path) -> None:
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True,
         ).stdout
     else:
-        print("[Nier2iOS] .NET 10 já instalado; pulando download/instalação.")
+        print("[Winx2iOS] .NET 10 já instalado; pulando download/instalação.")
 
     if not dotnet.is_file():
         fail(f".NET 10 não encontrado após a instalação: {dotnet}")
@@ -281,7 +281,7 @@ def install_linux_dependencies(root: Path) -> None:
         "DOTNET_HOST_PATH": str(dotnet),
         "PATH": str(dotnet_root) + os.pathsep + os.environ.get("PATH", ""),
     })
-    print("[Nier2iOS] .NET 10 validado para apphost x64:")
+    print("[Winx2iOS] .NET 10 validado para apphost x64:")
     print(runtimes.strip())
 
 
@@ -291,20 +291,20 @@ def prepare(args, api=None) -> dict:
     # NSP downloads before checking the exact source of the handoff stages.
     checkout = Path(__file__).resolve().parents[2]
     code = [
-        checkout / "nier/port_stages.py",
-        checkout / "nier/colab/prepare_linux.py",
-        checkout / "nier/colab/fast_shader_split.py",
-        checkout / "nier/colab/source_archive.py",
-        checkout / "nier/drive_chunks.py",
-        checkout / "nier/scripts/mac_capture.py",
-        checkout / "nier/scripts/build_shared.py",
-        checkout / "nier/scripts/prepare_actions.py",
+        checkout / "winx/port_stages.py",
+        checkout / "winx/colab/prepare_linux.py",
+        checkout / "winx/colab/fast_shader_split.py",
+        checkout / "winx/colab/source_archive.py",
+        checkout / "winx/drive_chunks.py",
+        checkout / "winx/scripts/mac_capture.py",
+        checkout / "winx/scripts/build_shared.py",
+        checkout / "winx/scripts/prepare_actions.py",
     ]
     subprocess.run([sys.executable, "-m", "py_compile", *map(str, code)], check=True)
     subprocess.run([sys.executable, "-m", "unittest", "discover",
-                    "-s", str(checkout / "nier/tests"),
+                    "-s", str(checkout / "winx/tests"),
                     "-p", "test_port_stages.py", "-v"], check=True)
-    print("[Nier2iOS] Source and Linux/Mac handoff regressions verified "
+    print("[Winx2iOS] Source and Linux/Mac handoff regressions verified "
           "before NSP download.", flush=True)
     for module_name, name in (("googleapiclient.discovery", "google-api-python-client"),
                               ("google.auth", "google-auth"), ("requests", "requests")):
@@ -323,11 +323,11 @@ def prepare(args, api=None) -> dict:
     run_preparation = prepare_linux.run_preparation
     from source_archive import prepare_source
     api = api or drive_api()
-    root = Path("/content/nier")
+    root = Path("/content/winx")
     root.mkdir(parents=True, exist_ok=True)
     source = prepare_source(api, args.drive_folder_id, root)
     if source["package_count"] < 3 or source["update_nsp_count"] != 1 or source["dlc_nsp_count"] < 1:
-        fail("NieR:Automata requires one base XCI, one update NSP and DLC NSP(s)")
+        fail("Winx Club requires one base NSP, one update NSP and DLC NSP(s)")
     install_linux_dependencies(root)
     nx = root / "NX2Apple"
     checkout_ready = ((nx / ".git").exists()
@@ -336,17 +336,17 @@ def prepare(args, api=None) -> dict:
     if checkout_ready and (nx / ".upstream-ref").read_text().strip() != ENGINE_PIN:
         # Only the engine checkout is re-cloned: never remove input-packages,
         # keys, prepared work/, existing RomFS or Drive checkpoints.
-        print("[Nier2iOS] Pin changed; replacing only the stale engine checkout.", flush=True)
+        print("[Winx2iOS] Pin changed; replacing only the stale engine checkout.", flush=True)
         shutil.rmtree(nx)
         checkout_ready = False
     if not checkout_ready:
         if nx.exists():
             shutil.rmtree(nx)
-        print("[Nier2iOS] Cloning the fork's pinned engine/patch sources...", flush=True)
+        print("[Winx2iOS] Cloning the fork's pinned engine/patch sources...", flush=True)
         subprocess.run(["git", "clone", "--depth", "1", "--branch", BRANCH,
                         f"https://github.com/{REPO}.git", str(nx)], check=True)
     else:
-        # A resumed Colab may have the game cache from an older Nier2iOS commit.
+        # A resumed Colab may have the game cache from an older Winx2iOS commit.
         # Refresh only the source checkout, preserving input NSPs, keys and work/.
         subprocess.run(["git", "-C", str(nx), "fetch", "--depth", "1",
                         "origin", BRANCH], check=True)
@@ -355,11 +355,11 @@ def prepare(args, api=None) -> dict:
         remote_head = subprocess.check_output(
             ["git", "-C", str(nx), "rev-parse", "FETCH_HEAD"], text=True).strip()
         if cached_head != remote_head:
-            print(f"[Nier2iOS] Refreshing source {cached_head[:12]} -> {remote_head[:12]} "
+            print(f"[Winx2iOS] Refreshing source {cached_head[:12]} -> {remote_head[:12]} "
                   "without deleting source game cache.", flush=True)
             subprocess.run(["git", "-C", str(nx), "reset", "--hard", "FETCH_HEAD"], check=True)
     if (nx / ".upstream-ref").read_text().strip() != ENGINE_PIN:
-        fail("Nier2iOS checkout points to another NXNative commit")
+        fail("Winx2iOS checkout points to another NXNative commit")
 
     # engine.py check builds an extra scratch worktree before materialization.
     # On the Colab Python 3.13/Linux runtime it can return 1 with no engine/
@@ -369,7 +369,7 @@ def prepare(args, api=None) -> dict:
     engine_tool = nx / "tools" / "engine.py"
     def engine_command(command: str, *options: str, accepted=(0,)) -> int:
         argv = [sys.executable, str(engine_tool), command, *options]
-        print("[Nier2iOS] +", " ".join(argv), flush=True)
+        print("[Winx2iOS] +", " ".join(argv), flush=True)
         result = subprocess.run(argv, cwd=nx, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True,
                                 encoding="utf-8", errors="replace", check=False)
@@ -385,11 +385,11 @@ def prepare(args, api=None) -> dict:
         return result.returncode
 
     if engine_command("stale", accepted=(0, 1)) == 1:
-        print("[Nier2iOS] Engine not yet materialized or stale: "
+        print("[Winx2iOS] Engine not yet materialized or stale: "
               "syncing all fork patches now, without touching game input cache.", flush=True)
         engine_command("sync")
     else:
-        print("[Nier2iOS] Exact NXNative engine + fork patch queue already materialized; reusing.", flush=True)
+        print("[Winx2iOS] Exact NXNative engine + fork patch queue already materialized; reusing.", flush=True)
     engine_command("stale")
     required_builder_files = (
         nx / "engine" / "scripts" / "build_ipa_from_nsp.py",
@@ -400,9 +400,9 @@ def prepare(args, api=None) -> dict:
         # A stale stamp alone is not sufficient after a partial checkout,
         # interrupted disk write, or manual cleanup. Retry only engine/;
         # preserve the NSP, extracted game files, keys and work cache.
-        print("[Nier2iOS] Engine stamp exists, but builder files are absent: "
+        print("[Winx2iOS] Engine stamp exists, but builder files are absent: "
               + ", ".join(map(str, missing_builder_files)), flush=True)
-        print("[Nier2iOS] Repairing materialized engine with sync --force ...", flush=True)
+        print("[Winx2iOS] Repairing materialized engine with sync --force ...", flush=True)
         engine_command("sync", "--force")
         engine_command("stale")
         missing_builder_files = [p for p in required_builder_files if not p.is_file()]
@@ -410,14 +410,14 @@ def prepare(args, api=None) -> dict:
             fail("NXNative builder is still missing after forced sync: "
                  + ", ".join(map(str, missing_builder_files))
                  + ". See " + str(root / "engine-sync-force.log"))
-    print("[Nier2iOS] Engine materialized and verified: "
+    print("[Winx2iOS] Engine materialized and verified: "
           + str(required_builder_files[0]), flush=True)
     work = root / "work"
     prep = run_preparation(argparse.Namespace(nx2apple_root=nx, nsp_dir=Path(source["package_dir"]),
-        keys=Path(source["keys_path"]), work_dir=work, translation_zip=Path(source["translation_zip"])))
+        keys=Path(source["keys_path"]), work_dir=work))
     if (prep["title_id"] != TITLE_ID
             or not re.fullmatch(r"v[1-9][0-9]*", prep["package_version"])
-            or prep.get("input_package_count") != source["package_count"] or prep.get("input_update_count") != 1 or prep.get("input_dlc_nsp_count") != source["dlc_nsp_count"] or prep.get("input_dlc_count", 0) < 1 or not prep.get("translation", {}).get("file_count")):
+            or prep.get("input_package_count") != source["package_count"] or prep.get("input_update_count") != 1 or prep.get("input_dlc_nsp_count") != source["dlc_nsp_count"] or prep.get("input_dlc_count", 0) < 1):
         fail("NXNative did not extract the correct game and update")
     romfs = work / prep["romfs_relative_path"]
     if not romfs.is_file() or romfs.stat().st_size == 0:
@@ -427,10 +427,10 @@ def prepare(args, api=None) -> dict:
     if sorted(item["name"] for item in aoc_entries) != aoc_actual:
         fail("NXNative AOC inventory changed since Linux preparation")
     request_id = str(uuid.uuid4())
-    output_id = create_folder(api, f"Nier2iOS_NieRAutomata_{request_id[:8]}", source["game_folder_id"])
+    output_id = create_folder(api, f"Winx2iOS_WinxClub_{request_id[:8]}", source["game_folder_id"])
     pipeline_id = create_folder(api, "pipeline", output_id)
     game_id = create_folder(api, TITLE_ID, create_folder(api, "games", output_id))
-    print("[Nier2iOS] Enviando RomFS externa (a IPA não a incorporará).")
+    print("[Winx2iOS] Enviando RomFS externa (a IPA não a incorporará).")
     romfs_record = upload_drive_file(api, romfs, game_id, "romfs.img")
     # NXNative may require shader content from more than one program version.
     # Keep *every* needed merged image available to the Mac host, without
@@ -454,11 +454,11 @@ def prepare(args, api=None) -> dict:
             if not aoc_image.is_file() or aoc_image.stat().st_size != item["size"]:
                 fail(f"AOC image differs from Linux provenance: {item['name']}")
             aoc_records.append(upload_drive_file(api, aoc_image, aoc_folder_id, item["name"]))
-    archive = root / "nier-work.tar.zst"
+    archive = root / "winx-work.tar.zst"
     build_work_archive(work, archive)
     archive_record = upload_drive_file(api, archive, pipeline_id, archive.name)
     handoff = {
-        "format": 1, "project": "Nier2iOS", "branch": BRANCH,
+        "format": 1, "project": "Winx2iOS", "branch": BRANCH,
         "request_id": request_id, "title_id": TITLE_ID,
         "package_version": prep["package_version"], "source_ref": NX2APPLE_REF,
         "source_files": source["source_files"],
@@ -474,14 +474,14 @@ def prepare(args, api=None) -> dict:
         },
         "prepared": prep, "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
-    path = Path("/content/nier-handoff.json")
+    path = Path("/content/winx-handoff.json")
     path.write_text(json.dumps(handoff, indent=2) + "\n", encoding="utf-8")
     upload_drive_file(api, path, output_id, "handoff.json")
-    print("[Nier2iOS] PREPARAÇÃO E UPLOAD VERIFICADOS.")
+    print("[Winx2iOS] PREPARAÇÃO E UPLOAD VERIFICADOS.")
     print("Title ID:", TITLE_ID, "| graphics:", prep["graphics"], "| provisional:", prep["provisional"])
     print("Linux shader stage:", prep["shader_split_stage"],
           "| Native-only Mac stages:", ", ".join(prep["mac_host_stages"]) or "none")
-    print("[Nier2iOS] Extract/merge/rewrite already saved on Drive; "
+    print("[Winx2iOS] Extract/merge/rewrite already saved on Drive; "
           "the Mac runner will handle only required native capture/Metal/Xcode.", flush=True)
     print("RomFS:", romfs_record["size"], "bytes")
     print("Additional shader-version RomFS images:", len(shader_romfs),
@@ -496,19 +496,19 @@ def recover(args, api=None) -> dict | None:
     from googleapiclient.http import MediaIoBaseDownload
     api = api or drive_api()
     game_folders = [x for x in list_children(api, args.drive_folder_id)
-                    if x["name"].casefold() == "nier"
+                    if x["name"].casefold() == "winx"
                     and x.get("mimeType") == "application/vnd.google-apps.folder"]
     if len(game_folders) != 1:
-        fail("A pasta nier não foi encontrada na pasta compartilhada.")
+        fail("A pasta winx não foi encontrada na pasta compartilhada.")
     run_folders = [x for x in list_children(api, game_folders[0]["id"])
                    if x.get("mimeType") == "application/vnd.google-apps.folder"
-                   and x["name"].startswith("Nier2iOS_NieRAutomata_")]
+                   and x["name"].startswith("Winx2iOS_WinxClub_")]
     run_folders.sort(key=lambda x: x.get("modifiedTime", ""), reverse=True)
     for folder in run_folders:
         items = [x for x in list_children(api, folder["id"]) if x["name"] == "handoff.json"]
         if len(items) != 1:
             continue
-        path = Path("/content/nier-handoff.json")
+        path = Path("/content/winx-handoff.json")
         # Handoff recovery uses the same chunk/MD5-verified transfer.
         download_drive_file(api, items[0], path)
         try:
@@ -517,12 +517,10 @@ def recover(args, api=None) -> dict | None:
             path.unlink(missing_ok=True)
             continue
         p = d.get("prepared", {})
-        if not (d.get("project") == "Nier2iOS" and d.get("branch") == BRANCH
+        if not (d.get("project") == "Winx2iOS" and d.get("branch") == BRANCH
                 and d.get("title_id") == TITLE_ID and d.get("package_version") == p.get("package_version")
-                and d.get("package_version") == "v131072"
-                and p.get("translation", {}).get("zip_sha256") == d.get("source_files", {}).get("translation", {}).get("sha256")
-                and p.get("translation", {}).get("sha256") == d.get("game_data", {}).get("romfs", {}).get("sha256")
-                and p.get("input_package_count", 0) >= 3 and p.get("input_update_count") == 1 and p.get("input_dlc_count", 0) > 0 and p.get("translation", {}).get("file_count", 0) > 0
+                and re.fullmatch(r"v[1-9][0-9]*", d.get("package_version", ""))
+                and p.get("input_package_count", 0) >= 3 and p.get("input_update_count") == 1 and p.get("input_dlc_count", 0) > 0
                  and all(re.fullmatch(r"[0-9a-f]{64}", d.get("source_files", {}).get(k, {}).get("sha256", ""))
                          for k in ("base", "update"))
                 and len(d.get("source_files", {}).get("dlcs", [])) == p.get("input_dlc_nsp_count")
@@ -533,9 +531,9 @@ def recover(args, api=None) -> dict | None:
                 and p.get("graphics") in ("nvn", "gl", "vulkan")):
             path.unlink(missing_ok=True)
             continue
-        print("[Nier2iOS] Recuperado sem baixar NSP nem refazer a preparação:", d["request_id"])
+        print("[Winx2iOS] Recuperado sem baixar NSP nem refazer a preparação:", d["request_id"])
         return d
-    print("[Nier2iOS] Nenhuma preparação verificada foi encontrada. Execute a primeira preparação.")
+    print("[Winx2iOS] Nenhuma preparação verificada foi encontrada. Execute a primeira preparação.")
     return None
 
 
@@ -545,15 +543,15 @@ def dispatch(args) -> None:
     if not path.is_file():
         fail(f"Handoff ausente: {path}")
     d = json.loads(path.read_text())
-    if d.get("project") != "Nier2iOS" or d.get("branch") != BRANCH or d.get("title_id") != TITLE_ID:
+    if d.get("project") != "Winx2iOS" or d.get("branch") != BRANCH or d.get("title_id") != TITLE_ID:
         fail("Handoff pertence a outro projeto ou jogo")
     # Colab notebook getpass must execute in the notebook kernel, not a child process.
-    token = os.environ.get("NIER_GITHUB_TOKEN", "").strip()
+    token = os.environ.get("WINX_GITHUB_TOKEN", "").strip()
     if not token:
         token = getpass.getpass("Fine-grained GitHub PAT (Contents: Read and write; KintTany): ").strip()
     if not token:
         fail("GitHub token vazio")
-    url = f"https://api.github.com/repos/{REPO}/contents/nier/handoff.json"
+    url = f"https://api.github.com/repos/{REPO}/contents/winx/handoff.json"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28"}
     old = requests.get(url, headers=headers, params={"ref": BRANCH}, timeout=30)
@@ -564,7 +562,7 @@ def dispatch(args) -> None:
         prior = json.loads(_b64.b64decode(old.json()["content"]).decode())
         if prior.get("request_id") == d["request_id"]:
             fail("Este request_id já foi enviado. Não crie outro commit/workflow para o mesmo handoff.")
-    body = {"message": f"Nier2iOS NieR:Automata: build request {d['request_id'][:8]}",
+    body = {"message": f"Winx2iOS Winx Club: build request {d['request_id'][:8]}",
             "content": base64.b64encode((json.dumps(d, indent=2) + "\n").encode()).decode(),
             "branch": BRANCH}
     if old.status_code == 200:
@@ -572,20 +570,20 @@ def dispatch(args) -> None:
     response = requests.put(url, headers=headers, json=body, timeout=60)
     if response.status_code not in (200, 201):
         fail(f"GitHub PUT falhou: {response.status_code} {response.text[:300]}")
-    print("[Nier2iOS] One handoff commit triggers only one Nier2iOS workflow.")
+    print("[Winx2iOS] One handoff commit triggers only one Winx2iOS workflow.")
     print("Commit:", response.json().get("commit", {}).get("html_url"))
     print("Actions:", f"https://github.com/{REPO}/actions")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Nier2iOS NieR:Automata - Colab to Drive to Actions")
+    parser = argparse.ArgumentParser(description="Winx2iOS Winx Club - Colab to Drive to Actions")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in (("prepare", prepare), ("recover", recover)):
         p = sub.add_parser(name)
         p.add_argument("--drive-folder-id", default="19HXEJCK-26NfBVKeUP3wqFxMFpoF3ykm")
         p.set_defaults(func=handler)
     p = sub.add_parser("dispatch")
-    p.add_argument("--handoff", type=Path, default=Path("/content/nier-handoff.json"))
+    p.add_argument("--handoff", type=Path, default=Path("/content/winx-handoff.json"))
     p.set_defaults(func=dispatch)
     args = parser.parse_args()
     args.func(args)

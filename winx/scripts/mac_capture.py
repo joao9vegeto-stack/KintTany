@@ -15,7 +15,7 @@ from port_stages import source_flags, deferred_mac_stages, require_valid_stage_l
 
 
 def fail(reason: str):
-    raise RuntimeError("[Nier2iOS Mac shader capture] " + reason)
+    raise RuntimeError("[Winx2iOS Mac shader capture] " + reason)
 
 
 def complete(builder, engine: Path, version: Path, patched: Path,
@@ -50,24 +50,24 @@ def complete(builder, engine: Path, version: Path, patched: Path,
             stamp = d / "ue_shaders/stamp"
             if not stamp.is_file() or stamp.read_text() != builder.ue_stamp(d):
                 fail(f"Linux-decoded UE shader archive changed or vanished for {marker}")
-        print("[Nier2iOS] UE shader decoding completed on Linux; no Mac decoder needed.", flush=True)
+        print("[Winx2iOS] UE shader decoding completed on Linux; no Mac decoder needed.", flush=True)
 
     observed_glslc = None
     capture_root = None
     if "glslc_capture" in stages:
-        print("[Nier2iOS] Mac host: authentic game-generated GLSLC shader capture.", flush=True)
+        print("[Winx2iOS] Mac host: authentic game-generated GLSLC shader capture.", flush=True)
         observed_glslc = builder.capture_glslc(
             engine, dirs, prep["package_version"], patched, work, env, logs, profile)
     if "ue_decode" in stages:
-        print("[Nier2iOS] Mac host: game Oodle/IoStore shader decoder.", flush=True)
+        print("[Winx2iOS] Mac host: game Oodle/IoStore shader decoder.", flush=True)
         builder.decode_ue_shaders(
             engine, dirs, prep["package_version"], patched, work, env, logs, profile)
     if "vk_capture" in stages:
-        print("[Nier2iOS] Mac host: Vulkan runtime capture with game-derived inputs.", flush=True)
+        print("[Winx2iOS] Mac host: Vulkan runtime capture with game-derived inputs.", flush=True)
         capture_root = builder.capture_shaders(
             engine, version, patched, work, env, logs, profile, "vk")
     if "gl_capture" in stages:
-        print("[Nier2iOS] Mac host: OpenGL runtime shader capture.", flush=True)
+        print("[Winx2iOS] Mac host: OpenGL runtime shader capture.", flush=True)
         capture_root = builder.capture_shaders(
             engine, version, patched, work, env, logs, profile, "gl")
 
@@ -75,7 +75,7 @@ def complete(builder, engine: Path, version: Path, patched: Path,
     if prep["graphics"] == "nvn":
         split_stage = prep.get("shader_split_stage")
         if split_stage == "linux_complete":
-            print("[Nier2iOS] Reusing Linux shader split; no expensive Mac re-split.", flush=True)
+            print("[Winx2iOS] Reusing Linux shader split; no expensive Mac re-split.", flush=True)
         elif split_stage == "mac_pending":
             required_before_split = set(stages) - {"jit_capture"}
             if not required_before_split:
@@ -87,7 +87,7 @@ def complete(builder, engine: Path, version: Path, patched: Path,
                         engine, work / "tools/dmhost", env, logs, profile)),
                     "DM_OODLE_MODULES": str(patched),
                 }
-            print("[Nier2iOS] Mac NVN split: required native shader inputs now exist; "
+            print("[Winx2iOS] Mac NVN split: required native shader inputs now exist; "
                   "the preceding Linux extraction and rewrite are reused.", flush=True)
             key = builder.split_shaders(
                 py, engine,
@@ -114,7 +114,7 @@ def finish_jit_if_needed(builder, engine, version, patched, work, env, logs,
         return
     if "jit_capture" not in require_valid_stage_list(prep.get("mac_host_stages")):
         fail("JIT capture flagged in Linux without a host operation in the manifest")
-    print("[Nier2iOS] Mac host: capturing real nn::jit output, after shader preparation.", flush=True)
+    print("[Winx2iOS] Mac host: capturing real nn::jit output, after shader preparation.", flush=True)
     result = builder.capture_jit(py, engine, version, patched, work, env, logs, profile)
     if not Path(result).is_dir() or not any(Path(result).rglob("*")):
         fail("game's JIT image was not produced")

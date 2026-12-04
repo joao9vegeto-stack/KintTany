@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux/Colab preparation for the NieR:Automata Nier2iOS Route C pipeline."""
+"""Linux/Colab preparation for the Winx Club Winx2iOS Route C pipeline."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-TITLE_ID = "010056B015FE8000"
+TITLE_ID = "010052002750A000"
 ENGINE_PIN = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
 
 
@@ -25,7 +25,7 @@ class PreparedBoundary(Exception):
 
 def require(ok: bool, message: str) -> None:
     if not ok:
-        raise SystemExit("[Nier2iOS] ERROR: " + message)
+        raise SystemExit("[Winx2iOS] ERROR: " + message)
 
 
 def load_builder(engine: Path):
@@ -33,7 +33,7 @@ def load_builder(engine: Path):
     require(script.is_file(), f"NXNative builder not found: {script}")
     for path in (engine / "dm/tools", engine / "dm/games", engine / "scripts"):
         sys.path.insert(0, str(path))
-    spec = importlib.util.spec_from_file_location("nier_nxnative_builder", script)
+    spec = importlib.util.spec_from_file_location("winx_nxnative_builder", script)
     require(spec is not None and spec.loader is not None, "could not load NXNative builder")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -81,7 +81,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
         return status.returncode == 0 and status.stdout.strip() == expected_sha
 
     if check_extractor(target):
-        print(f"[Nier2iOS] Reusing verified Linux nx_extract: {target}", flush=True)
+        print(f"[Winx2iOS] Reusing verified Linux nx_extract: {target}", flush=True)
         return target
 
     require(shutil.which("dotnet") is not None, "dotnet 10 SDK is missing")
@@ -99,7 +99,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
         "--artifacts-path", str(target_dir / "artifacts"),
         "--output", str(output_dir),
     ]
-    print(f"[Nier2iOS] Building real NXNative LibHac nx_extract as Linux NativeAOT "
+    print(f"[Winx2iOS] Building real NXNative LibHac nx_extract as Linux NativeAOT "
           f"({runtime_id}, source {expected_sha}); keeping the macOS binary intact.", flush=True)
     log_file = target_dir / "dotnet-publish.log"
     with log_file.open("w", encoding="utf-8") as log:
@@ -119,7 +119,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
     import os
     os.replace(built, target)
     require(check_extractor(target), f"installed Linux nx_extract is invalid: {target}")
-    print(f"[Nier2iOS] Linux nx_extract passed --source-sha: {expected_sha}", flush=True)
+    print(f"[Winx2iOS] Linux nx_extract passed --source-sha: {expected_sha}", flush=True)
     return target
 
 
@@ -142,8 +142,8 @@ def run_preparation(args) -> dict:
     # The committed universal macOS executable remains untouched for Actions.
     module.NX_EXTRACT = str(linux_nx_extract)
     files = module.files_with_suffix(nsp_dir, ".nsp", ".xci")
-    require(len(files) >= 3 and sum(x.suffix.lower() == ".xci" for x in files) == 1 and all(module.is_package(x) for x in files),
-            f"expected one base XCI, update NSP and DLC NSP(s), found {[x.name for x in files]}")
+    require(len(files) >= 3 and all(x.suffix.lower() == ".nsp" for x in files) and all(module.is_package(x) for x in files),
+            f"expected one base NSP, update NSP and DLC NSP(s), found {[x.name for x in files]}")
     # Verify both content metas using the real NXNative/LibHac extractor.
     with module.package_reader(engine, keys, module.tool_env()) as packages:
         app, family = module.scan_nsps(nsp_dir, packages.contents, int(TITLE_ID, 16))
@@ -156,21 +156,14 @@ def run_preparation(args) -> dict:
     require(isinstance(update_version, int) and update_version > 0 and update_path != family["base"],
             "update NSP content metadata is invalid")
     package_version = f"v{update_version}"
-    require(package_version == "v131072", "Expected registered 1.0.3 update v131072")
-    from translation import apply_translation, ensure_identity
-    translation_zip = Path(args.translation_zip).resolve()
-    require(translation_zip.is_file(), "PT-BR translation ZIP missing")
+    from romfs_identity import ensure_identity
     original_extract = module.extract
-    translation_report = {}
-    def extract_translated(*a, **kw):
+    def extract_verified(*a, **kw):
         directory = original_extract(*a, **kw)
-        if directory.name == package_version:
-            translation_report.update(apply_translation(directory, translation_zip, TITLE_ID, package_version))
-        else:
-            ensure_identity(directory,TITLE_ID,directory.name)
+        ensure_identity(directory, TITLE_ID, directory.name)
         return directory
-    module.extract = extract_translated
-    print(f"[Nier2iOS] Package metadata validated: base {TITLE_ID} v0 + update {package_version}", flush=True)
+    module.extract = extract_verified
+    print(f"[Winx2iOS] Package metadata validated: base {TITLE_ID} v0 + update {package_version}", flush=True)
     import game as game_profiles
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from port_stages import source_flags, deferred_mac_stages
@@ -190,13 +183,13 @@ def run_preparation(args) -> dict:
     def intercepted_run(command, log=None, *extra, **kw):
         parts = [str(x) for x in command] if isinstance(command, (tuple, list)) else [str(command)]
         if any(x.replace("\\", "/").endswith("dm/ios/tools/build_ipa.sh") for x in parts):
-            print("[Nier2iOS] Preparação Linux concluída; compilação Xcode reservada ao Actions.")
+            print("[Winx2iOS] Preparação Linux concluída; compilação Xcode reservada ao Actions.")
             raise FinishedLinux()
         if len(parts) >= 2 and parts[1].replace("\\", "/").endswith("/dm/gfx/tools/shader_split.py"):
             wrapper = Path(__file__).resolve().with_name("fast_shader_split.py")
             require(wrapper.is_file(), "Native shader splitter wrapper missing")
             command = [command[0], str(wrapper), *command[1:]]
-            print("[Nier2iOS] Using native CRILAYLA accelerated full split (no skipped archives).", flush=True)
+            print("[Winx2iOS] Using native CRILAYLA accelerated full split (no skipped archives).", flush=True)
         return original_run(command, log, *extra, **kw)
     def split_record(*a, **kw):
         oodle = kw.get("oodle", a[9] if len(a) > 9 else None)
@@ -208,7 +201,7 @@ def run_preparation(args) -> dict:
     def defer_metal(*a, **kw):
         out = work / "shader" / "ios"
         out.mkdir(parents=True, exist_ok=True)
-        print("[Nier2iOS] Tradução Metal/iOS adiada para Actions.")
+        print("[Winx2iOS] Tradução Metal/iOS adiada para Actions.")
         return out
     def need_mac(stage):
         def capture(*a, **kw):
@@ -229,7 +222,7 @@ def run_preparation(args) -> dict:
             target = game_dir / "ue_shaders"
             stamp = module.ue_stamp(game_dir)
             if (target / "stamp").is_file() and (target / "stamp").read_text() == stamp:
-                print(f"[Nier2iOS] UE shaders {version}: Linux decoder cache reused.", flush=True)
+                print(f"[Winx2iOS] UE shaders {version}: Linux decoder cache reused.", flush=True)
                 continue
             rom = module.rfs.source(game_dir)
             if uepak.io_shader_tocs(str(rom)):
@@ -243,7 +236,7 @@ def run_preparation(args) -> dict:
             if not listing:
                 raise module.BuildError("Unreal paks contain no shader code archive; refusing an empty shader build")
             if n_oodle:
-                print(f"[Nier2iOS] Parsed UE shader archives on Linux; "
+                print(f"[Winx2iOS] Parsed UE shader archives on Linux; "
                       f"{n_oodle:,} shaders need the game's Oodle decoder on Mac.", flush=True)
                 raise NeedsMacHost("ue_decode")
             out = game_dir / "ue_shaders.partial"
@@ -252,7 +245,7 @@ def run_preparation(args) -> dict:
             (out / "stamp").write_text(stamp)
             module.swap_in(out, target)
             module.rmtree(job)
-            print(f"[Nier2iOS] Real UE LZ4/zlib decode on Linux: "
+            print(f"[Winx2iOS] Real UE LZ4/zlib decode on Linux: "
                   f"{sum(x['shaders'] for x in listing):,} shaders ({version}).", flush=True)
         ue_linux["completed"] = True
 
@@ -314,29 +307,29 @@ def run_preparation(args) -> dict:
                     st = log.stat()
                     reports.append(f"{log.name}={st.st_size:,}B, "
                                    f"updated {int(now - st.st_mtime)}s ago")
-                print(f"[Nier2iOS] Rewrite heartbeat: {completed}/{total} "
+                print(f"[Winx2iOS] Rewrite heartbeat: {completed}/{total} "
                       "modules finished. The counter moves only when a whole "
                       "module finishes.", flush=True)
                 for line in active[:12]:
-                    print("[Nier2iOS] Active rewrite:", line, flush=True)
+                    print("[Winx2iOS] Active rewrite:", line, flush=True)
                 if not active:
-                    print("[Nier2iOS] No patch_nso.py process found at this "
+                    print("[Winx2iOS] No patch_nso.py process found at this "
                           "snapshot; check for a finished/failed worker.", flush=True)
                 if reports:
-                    print("[Nier2iOS] Rewrite logs: "
+                    print("[Winx2iOS] Rewrite logs: "
                           + " | ".join(reports[-12:]), flush=True)
             except (OSError, subprocess.SubprocessError) as exc:
-                print("[Nier2iOS] Rewrite heartbeat unavailable: "
+                print("[Winx2iOS] Rewrite heartbeat unavailable: "
                       + type(exc).__name__, flush=True)
 
     heartbeat_thread = threading.Thread(target=rewrite_heartbeat, daemon=True)
     heartbeat_thread.start()
     try:
         module.main(parsed)
-        raise SystemExit("[Nier2iOS] builder ended without entering the Xcode-only boundary.")
+        raise SystemExit("[Winx2iOS] builder ended without entering the Xcode-only boundary.")
     except module.BuildError as exc:
         if "patch_nso.py exit code -9" in str(exc):
-            print("[Nier2iOS] SIGKILL in patch_nso.py. Possible cgroup "
+            print("[Winx2iOS] SIGKILL in patch_nso.py. Possible cgroup "
                   "OOM kill; inspecting memory events:", flush=True)
             for probe in ("/sys/fs/cgroup/memory.events",
                           "/sys/fs/cgroup/memory.peak",
@@ -344,12 +337,12 @@ def run_preparation(args) -> dict:
                           "/proc/meminfo"):
                 try:
                     data = Path(probe).read_text(errors="replace")
-                    print(f"[Nier2iOS] {probe}: "
+                    print(f"[Winx2iOS] {probe}: "
                           + (data[:650] if probe.endswith("meminfo") else data[:2000]),
                           flush=True)
                 except OSError:
                     pass
-            print("[Nier2iOS] Keep the existing /content/nier/work "
+            print("[Winx2iOS] Keep the existing /content/winx/work "
                   "and use the updated one-worker checkpointed rewrite. "
                   "If the main alone exceeds memory, select a Colab high-RAM "
                   "runtime; no other parallel worker can be removed.", flush=True)
@@ -358,7 +351,7 @@ def run_preparation(args) -> dict:
         pass
     except NeedsMacHost as pending:
         deferred["stage"] = pending.stage
-        print(f"[Nier2iOS] Checkpoint real: Linux extraiu/reescreveu os módulos. "
+        print(f"[Winx2iOS] Checkpoint real: Linux extraiu/reescreveu os módulos. "
               f"Apenas {pending.stage} depende de Apple Silicon; "
               "o trabalho foi preservado para o handoff.", flush=True)
     finally:
@@ -372,17 +365,17 @@ def run_preparation(args) -> dict:
     exefs = version_dir / "ExeFS"
     romfs, identity = version_dir / "RomFS.img", version_dir / "RomFS.img.id"
     patched = work / f"patched_{package_version}"
-    require(romfs.is_file() and romfs.stat().st_size > 0, "NieR:Automata RomFS was not extracted")
+    require(romfs.is_file() and romfs.stat().st_size > 0, "Winx Club RomFS was not extracted")
     require(identity.is_file(), "RomFS.img.id provenance is missing")
     require((exefs / "main").is_file() and (exefs / "main.npdm").is_file(),
-            "NieR:Automata ExeFS/main or main.npdm is absent")
+            "Winx Club ExeFS/main or main.npdm is absent")
     require((work / "profile" / TITLE_ID / "game.tsv").is_file()
             or game_profiles.by_title(int(TITLE_ID, 16)) is not None,
-            "neither provisional nor registered NieR:Automata profile was produced")
+            "neither provisional nor registered Winx Club profile was produced")
     profile = game_profiles.load(TITLE_ID)
     modules = profile.modules_in(exefs)
     require("main" in modules and (patched / "main.patched.bin").is_file(),
-            "rewritten NieR:Automata main was not produced")
+            "rewritten Winx Club main was not produced")
     for name in modules:
         require((patched / f"{name}.patched.bin").is_file()
                 and (patched / f"{name}.fixups.tsv").is_file(),
@@ -416,7 +409,7 @@ def run_preparation(args) -> dict:
     for ver in shader_versions:
         require((work / "extract" / ver / "ExeFS" / "main").is_file(),
                 f"required shader input version {ver} is not extracted")
-    print(f"[Nier2iOS] Linux: shader_stage={shader_stage}, "
+    print(f"[Winx2iOS] Linux: shader_stage={shader_stage}, "
           f"Mac-only={mac_stages}, source_flags={flags}, "
           f"shader_versions={shader_versions}", flush=True)
     # Record actual output DLC images. Some DLCs may be metadata-only, without AOC.
@@ -426,15 +419,13 @@ def run_preparation(args) -> dict:
                 and image.stat().st_size > 0, f"invalid NXNative AOC image: {image}")
         aoc_images.append({"name": image.name, "size": image.stat().st_size})
     require(len(aoc_images) <= len(family["dlc"]), "Too many AOC images")
-    require(translation_report.get("file_count", 0) > 0, "Translation not applied before shader discovery")
-    require(gfx == "nvn", "Registered NieR profile requires NVN")
     result = {
-        "format": 1, "project": "Nier2iOS", "branch": "Nier2iOS",
+        "format": 1, "project": "Winx2iOS", "branch": "Winx2iOS",
         "title_id": TITLE_ID, "package_version": package_version,
-        "source_ref": "Nier2iOS", "engine_pin": ENGINE_PIN,
-        "input_package_count": len(files), "input_nsp_count": len(files)-1, "input_xci_count": 1, "input_update_count": 1,
+        "source_ref": "Winx2iOS", "engine_pin": ENGINE_PIN,
+        "input_package_count": len(files), "input_nsp_count": len(files), "input_xci_count": 0, "input_update_count": 1,
         "base_content_version": 0, "update_content_version": update_version,
-        "input_dlc_count": len(family["dlc"]), "input_dlc_nsp_count": len(files)-2, "translation": translation_report, "provisional": (work / "profile" / TITLE_ID / "game.tsv").is_file(),
+        "input_dlc_count": len(family["dlc"]), "input_dlc_nsp_count": len(files)-2, "provisional": (work / "profile" / TITLE_ID / "game.tsv").is_file(),
         "profile_relative_dir": "profile",
         "graphics": gfx, "modules": modules,
         "shader_package_key": key, "shader_chain": module.chain_of(engine),
@@ -457,7 +448,7 @@ def run_preparation(args) -> dict:
             "shared_shell_xcode_build", "adhoc_sign_and_ipa_pack"],
         "limitations": ["provisional_heap_and_region_checks_skipped_on_linux"],
     }
-    (work / "nier-linux-prep.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    (work / "winx-linux-prep.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
     return result
 
@@ -468,7 +459,6 @@ def main() -> None:
     parser.add_argument("--nsp-dir", type=Path, required=True)
     parser.add_argument("--keys", type=Path, required=True)
     parser.add_argument("--work-dir", type=Path, required=True)
-    parser.add_argument("--translation-zip", type=Path, required=True)
     print(json.dumps(run_preparation(parser.parse_args()), indent=2))
 
 

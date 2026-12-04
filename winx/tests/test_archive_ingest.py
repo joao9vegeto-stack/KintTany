@@ -12,7 +12,7 @@ class ExtractTests(unittest.TestCase):
             p=Path(tmp)/"base.part1.rar";p.write_bytes(b"Rar!"+b"0"*100)
             with patch.object(arc,"_install_rar_reader") as install:
                 with self.assertRaisesRegex(RuntimeError,"base.part2.rar"):
-                    arc.extract_packages(p,Path(tmp)/"out",".xci",1)
+                    arc.extract_packages(p,Path(tmp)/"out",".nsp",1)
                 install.assert_not_called()
     def test_existing_unrar_preferred_and_xci_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -20,9 +20,9 @@ class ExtractTests(unittest.TestCase):
             for i in range(1,4): (root/f"base.part{i}.rar").write_bytes(b"Rar!"+b"0"*100)
             def run(command,directory,label):
                 self.assertEqual(command[0],"/usr/bin/unrar")
-                (directory/"base.xci").write_bytes(b"0"*256+b"HEAD")
+                (directory/"base.nsp").write_bytes(b"PFS0"+b"0"*256)
                 return 0,"OK"
             with patch.object(arc.shutil,"which",side_effect=lambda k:"/usr/bin/"+k if k in ("unrar","7z") else None), patch.object(arc,"_run_extractor",side_effect=run), patch.object(arc,"_install_rar_reader") as install:
-                files=arc.extract_packages(root/"base.part1.rar",root/"out",".xci",1)
+                files=arc.extract_packages(root/"base.part1.rar",root/"out",".nsp",1)
                 self.assertEqual(len(files),1)
                 install.assert_not_called()

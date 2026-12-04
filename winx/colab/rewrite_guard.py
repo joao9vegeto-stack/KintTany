@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Memory-bounded, per-module resumable NXNative rewrite for Nier2iOS Colab.
+"""Memory-bounded, per-module resumable NXNative rewrite for Winx2iOS Colab.
 
 Only monkeypatches NXNative's in-memory Python function, not engine source.
 Never changes patch_nso.py, its emitted bytes or the upstream fingerprint.
@@ -81,7 +81,7 @@ def _write_checkpoint(tmp: Path, name: str, source: Path, key: str) -> None:
         "format": 1, "module": name, "fingerprint": key,
         "source_sha256": digest, "files": output_hashes,
     })
-    print(f"[Nier2iOS] Durable module rewrite checkpoint: {name}, "
+    print(f"[Winx2iOS] Durable module rewrite checkpoint: {name}, "
           f"{len(output_hashes)} files verified.", flush=True)
 
 
@@ -141,7 +141,7 @@ def prepare_partial(tmp: Path, names: list[str], src: dict, key: str,
             legacy = _valid_build_tools(tmp, engine_tools)
 
     if tmp.is_dir() and not (state_matches or legacy):
-        print("[Nier2iOS] Stale/unknown rewrite partial discarded; "
+        print("[Winx2iOS] Stale/unknown rewrite partial discarded; "
               "game NSPs and extracted RomFS are untouched.", flush=True)
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True, exist_ok=True)
@@ -152,7 +152,7 @@ def prepare_partial(tmp: Path, names: list[str], src: dict, key: str,
         if not valid and legacy and _legacy_finished(tmp, logs, name, src[name]):
             _write_checkpoint(tmp, name, src[name], key)
             valid = True
-            print(f"[Nier2iOS] Salvaged previous completed module {name} "
+            print(f"[Winx2iOS] Salvaged previous completed module {name} "
                   "from the failed parallel rewrite.", flush=True)
         if valid:
             reused.add(name)
@@ -163,7 +163,7 @@ def prepare_partial(tmp: Path, names: list[str], src: dict, key: str,
                 if path.is_file():
                     path.unlink()
     _save(saved, {"format": 1, "fingerprint": key})
-    print(f"[Nier2iOS] Rewrite: {len(reused)}/{len(names)} modules "
+    print(f"[Winx2iOS] Rewrite: {len(reused)}/{len(names)} modules "
           f"checkpoint-verified; only missing modules will run, one at a time.",
           flush=True)
     return reused
@@ -218,6 +218,6 @@ def install(builder) -> None:
         "_bio_rewrite_saved": save_module,
     })
     exec(compile(source, builder.rewrite.__code__.co_filename, "exec"), builder.__dict__)
-    print("[Nier2iOS] Protected rewrite: ONE module process, "
+    print("[Winx2iOS] Protected rewrite: ONE module process, "
           "DM_REWRITE_J=1, SHA-256 checkpoints after each module, "
           "resuming valid previous .partial outputs.", flush=True)

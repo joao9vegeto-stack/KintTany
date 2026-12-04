@@ -12,7 +12,7 @@ static int get(Bits *b, unsigned n, unsigned *v) {
     return 1;
 }
 static uint32_t le(const uint8_t *p) { return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
-int nier_crilayla(const uint8_t *c,size_t cn,uint8_t *out,size_t on) {
+int winx_crilayla(const uint8_t *c,size_t cn,uint8_t *out,size_t on) {
     if(cn<272 || on<256 || memcmp(c,"CRILAYLA",8)) return 1;
     size_t us=le(c+8), cs=le(c+12);
     if(us!=on-256 || cs>cn-272) return 2;

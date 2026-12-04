@@ -1,11 +1,11 @@
-"""Retrieve only the latest successful Nier2iOS IPA, verify, and upload to Drive."""
+"""Retrieve only the latest successful Winx2iOS IPA, verify, and upload to Drive."""
 import hashlib, json, os, re, time, zipfile
 from pathlib import Path
 import requests
 from run_colab import drive_api, list_children, create_folder, upload_drive_file
 REPO="joao9vegeto-stack/KintTany"
-TITLE="010056B015FE8000"
-FOLDER="11udbko06i5QvX930AiwR-VQ8Lu0bP39E"
+TITLE="010052002750A000"
+FOLDER="1TpOgIKVs2CXgPuvjCQtZtHA2cvUkgmzF"
 CHUNK=64*1024*1024
 def sha(path):
     h=hashlib.sha256()
@@ -17,16 +17,16 @@ def transfer(token):
     api_url="https://api.github.com/repos/"+REPO
     def get(path,**kwargs):
         r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
-    runs=get("/actions/workflows/nier.yml/runs",params={"branch":"Nier2iOS","status":"success","per_page":100}).json()["workflow_runs"]
-    if not runs: raise RuntimeError("Ainda não existe build Nier2iOS bem-sucedido.")
+    runs=get("/actions/workflows/winx.yml/runs",params={"branch":"Winx2iOS","status":"success","per_page":100}).json()["workflow_runs"]
+    if not runs: raise RuntimeError("Ainda não existe build Winx2iOS bem-sucedido.")
     runs.sort(key=lambda x:(x["updated_at"],x["id"]),reverse=True)
     run=runs[0]
     arts=get(f"/actions/runs/{run['id']}/artifacts",params={"per_page":100}).json()["artifacts"]
-    valid=[a for a in arts if a["name"]==f"Nier2iOS-NieRAutomata-{run['run_number']}" and not a["expired"]]
+    valid=[a for a in arts if a["name"]==f"Winx2iOS-WinxClub-{run['run_number']}" and not a["expired"]]
     if len(valid)!=1: raise RuntimeError("O último build não tem exatamente um artefato IPA disponível.")
     art=valid[0]; size=art["size_in_bytes"]; digest=art.get("digest","")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}",digest): raise RuntimeError("GitHub não informou SHA-256 do artefato.")
-    work=Path("/content/nier-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
+    work=Path("/content/winx-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
     archive=work/"artifact.zip"; partial=work/"artifact.zip.part"
     if not archive.exists() or archive.stat().st_size!=size or sha(archive)!=digest[7:]:
         if partial.exists() and partial.stat().st_size>size: partial.unlink()
@@ -58,9 +58,8 @@ def transfer(token):
         reports=[n for n in names if Path(n).name=="build-report.json"]
         if len(ipas)!=1 or len(reports)!=1:raise RuntimeError("Artefato ambíguo")
         report=json.loads(z.read(reports[0]))
-        if (report.get("project"),report.get("title_id"),report.get("package_version"),report.get("github_sha"))!=("Nier2iOS",TITLE,"v131072",run["head_sha"]):raise RuntimeError("Proveniência incompatível")
-        if report.get("translation",{}).get("file_count",0)<1:raise RuntimeError("Tradução ausente")
-        ipa=work/"Nier2iOS-NieRAutomata.ipa"
+        if (report.get("project"),report.get("title_id"),report.get("github_sha"))!=("Winx2iOS",TITLE,run["head_sha"]) or not re.fullmatch(r"v[1-9][0-9]*",report.get("package_version","")):raise RuntimeError("Proveniência incompatível")
+        ipa=work/"Winx2iOS-WinxClub.ipa"
         with z.open(ipas[0]) as inp,ipa.open("wb") as out:
             for b in iter(lambda:inp.read(8<<20),b""):out.write(b)
     if ipa.stat().st_size!=report["ipa_size_bytes"] or sha(ipa)!=report["ipa_sha256"]:raise RuntimeError("IPA divergente do relatório")
@@ -72,14 +71,14 @@ def transfer(token):
         manifest=json.loads(z.read(prefix+"game.manifest.json"))
         assert manifest["title_id"].upper()==TITLE and prefix+manifest["framework_executable"] in names
         config=json.loads(z.read(prefix+"dm/launcher.json"))
-        assert any(s.get("env")=="DM_NIER_TRANSLATION" for s in config["settings"])
+        assert any(s.get("env")=="DM_FPS_TARGET" for s in config["settings"])
         assert not any(n.lower().endswith(("/romfs.img",".xci",".nsp","/prod.keys")) or "/aoc/" in n.lower() for n in names)
         assert z.testzip() is None
     drive=drive_api()
     dirs=[x for x in list_children(drive,FOLDER) if x["name"]=="ipa" and x.get("mimeType")=="application/vnd.google-apps.folder"]
     if len(dirs)>1:raise RuntimeError("Pasta ipa ambígua")
     folder=dirs[0]["id"] if dirs else create_folder(drive,"ipa",FOLDER)
-    name=f"Nier2iOS-run{run['id']}-{report['ipa_sha256'][:12]}.ipa"
+    name=f"Winx2iOS-run{run['id']}-{report['ipa_sha256'][:12]}.ipa"
     result=upload_drive_file(drive,ipa,folder,name)
     print("IPA verificada:",result,"\nRun:",run["id"],"Commit:",run["head_sha"],flush=True)
     return result

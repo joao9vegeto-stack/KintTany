@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from port_stages import (source_flags, deferred_mac_stages, require_valid_stage_list)
 
-spec = importlib.util.spec_from_file_location("nier_mac_capture", ROOT / "scripts/mac_capture.py")
+spec = importlib.util.spec_from_file_location("winx_mac_capture", ROOT / "scripts/mac_capture.py")
 assert spec and spec.loader
 mac = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mac)

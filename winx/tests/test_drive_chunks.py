@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline regression tests for the Nier2iOS shared Drive range downloader."""
+"""Offline regression tests for the Winx2iOS shared Drive range downloader."""
 from __future__ import annotations
 
 import hashlib

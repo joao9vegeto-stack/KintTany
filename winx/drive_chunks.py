@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verified 64-MiB HTTP Range transfers for the Nier2iOS Colab and Actions stages.
+"""Verified 64-MiB HTTP Range transfers for the Winx2iOS Colab and Actions stages.
 
 Adapted from KaKaRoTiOS/scripts/prepare_kakarot_actions.py.
 A response is never trusted solely because it has HTTP 200 or a matching byte count.
@@ -89,7 +89,7 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
     name = str(item.get("name") or item["id"])
     valid, reused_sha = _check_file(destination, expected_size, expected_sha, expected_md5)
     if valid:
-        print(f"[Nier2iOS] Drive cache verified: {name}, {expected_size:,} bytes, SHA-256 {reused_sha}", flush=True)
+        print(f"[Winx2iOS] Drive cache verified: {name}, {expected_size:,} bytes, SHA-256 {reused_sha}", flush=True)
         return {"id": item["id"], "name": name, "size": expected_size, "sha256": reused_sha}
 
     # The API uses google_auth_httplib2.AuthorizedHttp for both Colab OAuth
@@ -98,7 +98,7 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
         credentials = getattr(getattr(api, "_http", None), "credentials", None)
     use_ranges = expected_size >= RANGE_BYTES and credentials is not None
     if expected_size >= RANGE_BYTES and credentials is None:
-        print("[Nier2iOS] Authenticated Range session unavailable; "
+        print("[Winx2iOS] Authenticated Range session unavailable; "
               "using verified 32 MiB chunked API downloader.", flush=True)
 
     start_time = time.monotonic()
@@ -131,7 +131,7 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
                     raise RuntimeError(f"Drive returned an invalid Range probe for {name}: {actual!r}")
                 range_supported = True
             elif probe.status_code == 200:
-                print(f"[Nier2iOS] {name}: server ignored Range probe, using sequential chunks.", flush=True)
+                print(f"[Winx2iOS] {name}: server ignored Range probe, using sequential chunks.", flush=True)
             else:
                 probe.raise_for_status()
                 raise RuntimeError(f"Unexpected HTTP {probe.status_code} during Drive Range probe")
@@ -183,7 +183,7 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
                             if attempt >= 5:
                                 raise RuntimeError(f"Range {start}-{end} failed after 5 tries: {exc}") from exc
                             delay = min(2 ** (attempt - 1), 16)
-                            print(f"[Nier2iOS] {name}: retry {attempt}/5 of "
+                            print(f"[Winx2iOS] {name}: retry {attempt}/5 of "
                                   f"range {start}-{end} in {delay}s ({type(exc).__name__})", flush=True)
                             time.sleep(delay)
                     raise RuntimeError("unreachable exhausted Range retries")
@@ -197,7 +197,7 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
                             transferred += future.result()
                             if transferred >= report_next or transferred == expected_size:
                                 elapsed = max(time.monotonic() - start_time, 0.001)
-                                print(f"[Nier2iOS] Drive {name}: {transferred / expected_size:.1%} "
+                                print(f"[Winx2iOS] Drive {name}: {transferred / expected_size:.1%} "
                                       f"({transferred / 2**30:.2f}/{expected_size / 2**30:.2f} GiB), "
                                       f"{transferred / elapsed / 2**20:.1f} MiB/s, "
                                       f"{workers} workers × 64 MiB.", flush=True)
@@ -225,12 +225,12 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
                         raise RuntimeError(f"{name}: interrupted at {reader._progress}, "
                                            f"more than 10 retries: {exc}") from exc
                     delay = min(2 ** min(errors, 5), 30)
-                    print(f"[Nier2iOS] {name}: sequential chunk retry {errors}/10 "
+                    print(f"[Winx2iOS] {name}: sequential chunk retry {errors}/10 "
                           f"at {reader._progress} in {delay}s", flush=True)
                     time.sleep(delay)
                     continue
                 if status:
-                    print(f"[Nier2iOS] Drive {name}: {status.progress() * 100:.1f}% "
+                    print(f"[Winx2iOS] Drive {name}: {status.progress() * 100:.1f}% "
                           f"(32 MiB chunks)", flush=True)
 
     valid, actual_sha = _check_file(part, expected_size, expected_sha, expected_md5)
@@ -240,6 +240,6 @@ def download_drive_file(api, item: dict, destination: Path, *, credentials=None,
             f"{name}: downloaded file did not match Drive size/SHA-256/MD5 metadata")
     part.replace(destination)
     elapsed = max(time.monotonic() - start_time, 0.001)
-    print(f"[Nier2iOS] Drive download VERIFIED: {name} {expected_size:,} bytes; "
+    print(f"[Winx2iOS] Drive download VERIFIED: {name} {expected_size:,} bytes; "
           f"SHA-256 {actual_sha}, {expected_size / elapsed / 2**20:.1f} MiB/s", flush=True)
     return {"id": item["id"], "name": name, "size": expected_size, "sha256": actual_sha}
