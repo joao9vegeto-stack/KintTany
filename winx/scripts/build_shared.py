@@ -281,7 +281,10 @@ def main() -> None:
         display_name = nacp.name(control) or "Winx Club"
         display_version = nacp.version(version / "control.nacp") or "1.0.0"
         language = builder.game_language("en-US", False, nacp.languages(control))
-        icon = version / "icon.jpg"
+        icon = next((p for p in (version / "icon.jpg", work / "extract" / "v0" / "icon.jpg") if p.is_file()), None)
+        if icon is None:
+            fail("Original Winx control icon not found in update or base extraction; generic icon is forbidden")
+        icon_sha = hashlib.sha256(icon.read_bytes()).hexdigest()
         fw_root = output / "frameworks"
         shutil.rmtree(fw_root, ignore_errors=True)
         fw_root.mkdir()
@@ -298,8 +301,7 @@ def main() -> None:
             "DM_PSO_GPUS": "none", "DM_SHOW_FPS": "1",
             "DM_FRAMEWORK_ONLY": str(fw_root), "IOS_PULL": "1",
         })
-        if icon.is_file():
-            ipa_env["DM_ICON"] = str(icon)
+        ipa_env["DM_ICON"] = str(icon)
         print("[Winx2iOS] Building Winx Club framework without RomFS/NSP/keys...")
         run(["bash", str(engine / "dm/ios/tools/build_ipa.sh")], cwd=engine, env=ipa_env)
         framework_name = f"DmGame{TITLE_ID}.framework"
@@ -337,6 +339,7 @@ def main() -> None:
             "DM_SHELL_PACKAGE": str(nx / "frontend-ios"),
             "DM_ENGINE_DIR": str(engine),
             "DM_SHELL_NAME": "Winx Club",
+            "DM_SHELL_ICON": str(icon),
             "DM_BUNDLE_ID": "org.nxnative.winx.010052002750a000",
             "DM_APP_VERSION": display_version, "DM_TEAM_ID": "0000000000",
             "DM_XCODE_DERIVED_DATA": str(shell_dd), "FONT_PY": py,
@@ -349,6 +352,19 @@ def main() -> None:
         app = shell_dd / "Build" / "Products" / "Release-iphoneos" / "DmShell.app"
         if not (app / "DmShell").is_file():
             fail("Shell app missing")
+        generated_icon = shell_dir / "Gen" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
+        if not generated_icon.is_file() or not (app / "Assets.car").is_file():
+            fail("Original Winx AppIcon was not compiled by Xcode")
+        app_info = plistlib.loads((app / "Info.plist").read_bytes())
+        primary = app_info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
+        if primary.get("CFBundleIconName") != "AppIcon" or not primary.get("CFBundleIconFiles"):
+            fail("Original AppIcon is not registered as the Home Screen icon")
+        if not any((app / (name + suffix)).is_file() for name in primary["CFBundleIconFiles"] for suffix in (".png", "@2x.png", "@3x.png", "")):
+            fail("Xcode did not emit the primary icon image")
+        icon_report = {"source": str(icon.relative_to(work)), "source_sha256": icon_sha,
+                       "asset_sha256": hashlib.sha256(generated_icon.read_bytes()).hexdigest(),
+                       "catalog": "AppIcon", "original_game_control_icon": True,
+                       "primary_icon_files": primary["CFBundleIconFiles"]}
         ent = shell_dir / "Gen" / "DmShell.entitlements"
         if not ent.is_file():
             fail("iOS memory entitlement file missing")
@@ -376,6 +392,13 @@ def main() -> None:
                     f"Payload/DmShell.app/Frameworks/{framework_name}/dm/launcher.json"]
             if not all(x in paths for x in must):
                 fail("IPA missing app or framework executable")
+            archived_info = plistlib.loads(archive.read("Payload/DmShell.app/Info.plist"))
+            archived_primary = archived_info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
+            if archived_primary != primary or "Payload/DmShell.app/Assets.car" not in paths:
+                fail("IPA primary icon metadata or compiled asset catalog missing")
+            if not any("Payload/DmShell.app/" + name + suffix in paths for name in primary["CFBundleIconFiles"] for suffix in (".png", "@2x.png", "@3x.png", "")):
+                fail("IPA primary icon file missing")
+            icon_report["verified_in_ipa"] = True
             launcher_entry = f"Payload/DmShell.app/Frameworks/{framework_name}/dm/launcher.json"
             launcher_config = json.loads(archive.read(launcher_entry).decode("utf-8"))
             rate_rows = [row for row in launcher_config.get("settings", []) if row.get("env") == "DM_FPS_TARGET"]
@@ -423,6 +446,7 @@ def main() -> None:
             "ipa": ipa.name, "ipa_size_bytes": ipa.stat().st_size, "ipa_sha256": ipa_digest.hexdigest(),
             "github_sha": os.getenv("GITHUB_SHA"), "run_id": os.getenv("GITHUB_RUN_ID"),
             "ios_deployment_target": "26.0",
+            "app_icon": icon_report,
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},

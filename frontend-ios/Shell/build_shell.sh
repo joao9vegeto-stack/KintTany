@@ -13,6 +13,7 @@
 #                        over the existing app keeps its Documents (game data, saves) when it is signed again after 7 days
 #   DM_TEAM_ID           the signing team for the prepared project (default 0000000000, a placeholder)
 #   DM_SHELL_NAME        the name under the icon (default NX2Apple), DM_APP_VERSION the app version (default 1.0)
+#   DM_SHELL_ICON        optional original game icon (opaque JPEG, converted to iOS AppIcon)
 #   DM_SHELL_PACKAGE     the frontend-ios Swift package (default: the parent folder of this script)
 #   DM_ENGINE_DIR        the synced engine root containing dm/ (default: <repo>/engine or <repo> beside frontend-ios)
 #   DM_XCODE_DERIVED_DATA  derived data (default SHELL_DIR/dd), FONT_PY / STD_FONT as for build_ipa.sh
@@ -81,6 +82,30 @@ rm -rf Gen && mkdir -p Gen/dm/font || die "mkdir Gen"
 "${FONT_PY:-python3}" "$DM/tools/make_shared_fonts.py" Gen/dm/font "${STD_FONT:-/System/Library/Fonts/Supplemental/Arial Unicode.ttf}" > /dev/null \
   || die "make_shared_fonts.py (pip install fonttools, or FONT_PY=python with fontTools; STD_FONT=a TTF)"
 mkdir -p Gen/Assets.xcassets && printf '{"info":{"author":"xcode","version":1}}\n' > Gen/Assets.xcassets/Contents.json || die "asset catalog"
+# A single-game port may supply the original extracted control icon.
+# In that case use a normal iOS 1024px AppIcon asset, not the generic Icon Composer document.
+if [ -n "${DM_SHELL_ICON:-}" ]; then
+  [ -f "$DM_SHELL_ICON" ] || die "original game icon missing"
+  ICONSET=Gen/Assets.xcassets/AppIcon.appiconset
+  mkdir -p "$ICONSET" || die "AppIcon asset directory"
+  /usr/bin/sips -s format png -z 1024 1024 "$DM_SHELL_ICON" --out "$ICONSET/AppIcon.png" >/dev/null || die "convert original game icon"
+  python3 -I - "$ICONSET" <<'PY' || die "original AppIcon asset"
+import json, pathlib, struct, sys
+root = pathlib.Path(sys.argv[1])
+with (root / 'AppIcon.png').open('rb') as stream:
+    header = stream.read(33)
+if len(header) != 33 or header[:8] != b'\x89PNG\r\n\x1a\n' or header[12:16] != b'IHDR':
+    sys.exit('invalid AppIcon PNG')
+width, height, depth, color = struct.unpack('>IIBB', header[16:26])
+if (width, height, depth) != (1024, 1024, 8) or color != 2:
+    sys.exit(f'expected opaque RGB AppIcon, got {width}x{height} depth={depth} color={color}')
+(root / 'Contents.json').write_text(json.dumps({
+    'images': [{'filename': 'AppIcon.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}],
+    'info': {'author': 'xcode', 'version': 1}
+}, indent=2) + '\n')
+PY
+  t "AppIcon: original extracted game control image"
+fi
 # The shell asks for the Increased Memory Limit capability, as the one-game app does; a framework cannot hold entitlements
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
   '<plist version="1.0"><dict><key>com.apple.developer.kernel.increased-memory-limit</key><true/></dict></plist>' > Gen/DmShell.entitlements || die "entitlements"
@@ -94,6 +119,8 @@ import os, sys
 template, fwlist, out = sys.argv[1:]
 lines, done = [], False
 for line in open(template, encoding='utf-8').read().splitlines():
+    if os.environ.get("DM_SHELL_ICON") and line.lstrip().startswith("- path:") and "/AppIcon.icon" in line:
+        continue
     if line.lstrip().startswith('# @FRAMEWORKS@'):
         pad = line[:len(line) - len(line.lstrip())]
         for row in open(fwlist, encoding='utf-8').read().splitlines():
