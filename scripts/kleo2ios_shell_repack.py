@@ -306,7 +306,7 @@ def main():
     if a.native_relink:
         from kleo2ios_native_relink import relink
         data=json.loads(member("launcher").read_text())
-        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto testa reservas reais de 9 a 5,5 GiB com arquivos esparsos, de acordo com o iOS. Proteção dinâmica mantém pelo menos 3 GiB de armazenamento; o perfil reduzido é experimental.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
+        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto testa reservas reais de 9 a 5,5 GiB com arquivos esparsos, de acordo com o iOS. Proteção de armazenamento: meta 3 GiB, com limites reais e previstos de segurança. O perfil reduzido é experimental.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
         member("launcher").write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
         native_report=relink(framework,nx,out,m)
     # Conventional catalogue filenames, not a manifest-only icon alias.
@@ -326,7 +326,7 @@ def main():
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
              DM_SHELL_PACKAGE=str(modern/"frontend-ios"),DM_ENGINE_DIR=str(modern/"engine"),DM_SHELL_NAME="Donkey Kong Bananza",
              DM_BUNDLE_ID="org.nxnative.shell",
-             DM_APP_VERSION="1.6",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
+             DM_APP_VERSION="1.7",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
     subprocess.run(["bash",str(modern/"frontend-ios/Shell/build_shell.sh"),"--build"],

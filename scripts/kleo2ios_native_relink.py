@@ -337,7 +337,7 @@ def relink(framework,nx,out,manifest):
     report=dict(engine_pin=PIN,shader_chain=CHAIN,changes=changes,guest_sections=after,
                 source_framework_sha256=ORIGINAL,new_framework_sha256=native_sha,
                 game_code_rewritten=False,game_shaders_recompiled=False,
-                memory_recovery="adaptive 9 to 5.5 GiB real sparse-backed pool, 3 GiB runtime disk guard and 512 MiB host VA probe; fallback 5.25 GiB",
+                memory_recovery="adaptive 9 to 5.5 GiB real sparse-backed pool, 3 GiB storage target, refreshed pressure decisions with hard safety floors, 512 MiB host VA probe; fallback 5.25 GiB",
                 hooklink_memory_source="ee3ce6a02bc737d38795f0a96cce494cee7a799c",
                 graphics_recovery="native tier 2 default (0/1/2 selectable), stable display-link clock (adaptive optional), original game intervals and shaders preserved",
                 requires_device_validation=True)

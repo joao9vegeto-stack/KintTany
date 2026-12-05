@@ -26,5 +26,14 @@
     "segment_draw_count_default": 64,
     "wait_ledger_optional": true,
     "device_validation_required": true
+  },
+  "storage_policy": {
+    "target_gib": 3,
+    "actual_floor_gib": 1.5,
+    "raw_projected_floor_gib": 1,
+    "important_projected_floor_gib": 2.5,
+    "refresh_before_stop": true,
+    "custom_higher_guard_preserved": true,
+    "device_validation_required": true
   }
 }

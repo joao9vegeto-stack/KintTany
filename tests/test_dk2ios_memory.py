@@ -14,7 +14,7 @@ class MemoryPatch(unittest.TestCase):
     def test_new_identity_and_no_shader_rebuild(self):
         s=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
         self.assertIn("dedicatedGame",s)
-        self.assertIn('DM_APP_VERSION="1.6"',s)
+        self.assertIn('DM_APP_VERSION="1.7"',s)
         self.assertIn("DonkeyKongBananza-DK2iOS.ipa",s)
 
     def test_sparse_pool_admission_is_not_full_disk_reservation(self):
@@ -42,3 +42,34 @@ class MemoryPatch(unittest.TestCase):
         self.assertIn("native framebuffer tiers 0/1/2",n)
         self.assertIn("after!=expected",n)
         self.assertIn("game_shaders_recompiled=False",n)
+
+    def test_storage_policy_v8(self):
+        import shutil, subprocess, tempfile
+        data=json.loads((ROOT/"scripts/dk2ios_hooklink_memory.json").read_text())
+        merged="\n".join(p["new"] for p in data["pairs"])
+        policy=merged.split("// BEGIN DK2IOS_STORAGE_POLICY\n")[1].split("// END DK2IOS_STORAGE_POLICY")[0]
+        cc=shutil.which("cc")
+        if not cc: self.skipTest("C compiler unavailable")
+        cases=[
+            (4.3,5.9,2.9,3,0),
+            (4.3,5.8,2.9,3,0),
+            (1.4,7,0,3,1),
+            (4.3,6.9,3.5,3,1),
+            (4.3,5.0,2.9,3,1),
+            (4.3,-1,2.9,3,1),
+            (8,8.5,4,5,1),
+            (8,10,3,5,0),
+            (6,7,1,3,0),
+        ]
+        main="int main(void){const double G=1073741824.0;\n"
+        for i,(a,b,c,d,e) in enumerate(cases):
+            main+=f"if(dk2ios_storage_stop({a}*G,{b}*G,{c}*G,{d}*G)!={e})return {i+1};\n"
+        main+="return 0;}\n"
+        with tempfile.TemporaryDirectory() as td:
+            src=Path(td)/"policy.c"; exe=Path(td)/"policy"
+            src.write_text(policy+main)
+            subprocess.run([cc,"-std=c11","-Wall","-Wextra","-Werror",str(src),"-o",str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
+        self.assertIn("fresh = vec ? guest_file_dirty",merged)
+        self.assertIn("if (dirty < 0) imp = -1",merged)
+        self.assertIn("_exit(87)",merged)
