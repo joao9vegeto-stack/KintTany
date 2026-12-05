@@ -1,24 +1,8 @@
-name: Kleo2iOS - launcher and recovery repack (no game shader rebuild)
-
+name: Kleo2iOS - recovered LiveContainer IPA (no shader rebuild)
 on:
-  workflow_dispatch:
-    inputs:
-      source_drive_id:
-        description: "Drive file ID of the original tested Bananza IPA (not NUP)"
-        required: true
-        type: string
-      source_sha256:
-        description: "SHA-256 of that IPA"
-        required: true
-        type: string
-      memory_profile:
-        description: "9G only with real Extended Virtual Addressing; 6G is diagnostic"
-        type: choice
-        options:
-          - ios26-6g
-          - full-9g
-        default: ios26-6g
-
+  push:
+    branches: [Kleo2iOS]
+    paths: [kleo2ios-recovery.json]
 permissions:
   contents: read
 concurrency:
@@ -32,9 +16,6 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-      SOURCE_ID: ${{ inputs.source_drive_id }}
-      SOURCE_SHA: ${{ inputs.source_sha256 }}
-      MEMORY_PROFILE: ${{ inputs.memory_profile }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,30 +24,59 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate source and install shell-only tools
+      - name: Validate exact request and shell-only tools
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Kleo2iOS
-          python -c 'import os,re; assert re.fullmatch(r"[A-Za-z0-9_-]{10,}",os.environ["SOURCE_ID"]); assert re.fullmatch(r"[a-fA-F0-9]{64}",os.environ["SOURCE_SHA"])'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m py_compile scripts/kleo2ios_shell_repack.py scripts/kleo2ios_game_icon.py
           python -m pip install google-api-python-client google-auth lz4 backports.zstd fonttools 'capstone>=5,<6'
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodebuild -version
-      - name: Download exact source IPA in 64 MiB chunks
+          python -m unittest discover -s tests -p 'test_kleo2ios_recovery.py' -v
+      - name: Download recovered IPA in 64 MiB chunks, verify exact size and SHA256
         run: |
           set -euo pipefail
-          python scripts/download_drive.py --file-id "$SOURCE_ID" --output "$RUNNER_TEMP/source.ipa" --expected-sha256 "$SOURCE_SHA"
-      - name: Restore original shell toolchain and ABI
+          python - <<'PY'
+          import json, os, re, subprocess, sys
+          d=json.load(open("kleo2ios-recovery.json"))
+          assert re.fullmatch(r"[A-Za-z0-9_-]{10,}",d["file_id"])
+          assert re.fullmatch(r"[a-f0-9]{64}",d["sha256"])
+          assert d["size"]>0 and d["profile"]=="ios26-6g"
+          subprocess.run([sys.executable,"scripts/download_drive.py","--file-id",d["file_id"],"--output",os.environ["RUNNER_TEMP"]+"/source.ipa","--expected-size",str(d["size"]),"--expected-sha256",d["sha256"]],check=True)
+          PY
+      - name: Validate recovered archive before building shell
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kleo-new"
+          PYTHONPATH=scripts python - <<'PY'
+          import json, os, pathlib, zipfile
+          from kleo2ios_shell_repack import inspect_source
+          base=pathlib.Path(os.environ["RUNNER_TEMP"])
+          with zipfile.ZipFile(base/"source.ipa") as z:
+              *_,audit=inspect_source(z)
+              if z.testzip(): raise ValueError("source ZIP CRC failure")
+          (base/"kleo-new/source-audit.json").write_text(json.dumps(audit,indent=2))
+          print("RECOVERED_SOURCE_OK",json.dumps(audit),flush=True)
+          PY
+      - name: Restore original shell ABI
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v1.3.0-rc10 https://github.com/LNPANDY/NX2Apple.git "$RUNNER_TEMP/NX2Apple"
           cd "$RUNNER_TEMP/NX2Apple"
           python tools/engine.py sync
           test "$(cat .upstream-ref)" = c78d7375bea9c862679ec294a6a69ff3e22e18d0
-      - name: Build shell only, install game artwork and verify immutable game shader data
+      - name: Rebuild only launcher and repack immutable game shader data
         run: |
           set -euo pipefail
-          python scripts/kleo2ios_shell_repack.py --source "$RUNNER_TEMP/source.ipa" --nx "$RUNNER_TEMP/NX2Apple" --out "$RUNNER_TEMP/kleo-new" --profile "$MEMORY_PROFILE"
+          python scripts/kleo2ios_shell_repack.py --source "$RUNNER_TEMP/source.ipa" --nx "$RUNNER_TEMP/NX2Apple" --out "$RUNNER_TEMP/kleo-new" --profile ios26-6g
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Kleo2iOS-recovery-audit-${{ github.run_number }}
+          path: ${{ runner.temp }}/kleo-new/source-audit.json
+          if-no-files-found: warn
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: Kleo2iOS-shell-repack-${{ github.run_number }}

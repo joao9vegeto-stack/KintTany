@@ -17,7 +17,7 @@ from kleo2ios_game_icon import prepare, install
 from repack_ipa_ios26 import read_entitlements, run
 
 TITLE = "040074A01BF12000"
-CHAIN = "89f44f9b6bb0"
+CHAIN = "b-89f44f9b6bb0"
 ROOT = "Payload/DmShell.app"
 FW = f"Frameworks/DmGame{TITLE}.framework"
 PROFILES = {
@@ -38,15 +38,55 @@ def protected(path):
     return (path.startswith("msl/") or path.startswith("dm/") and
             (path.endswith(".tsv") or path.endswith(".img") or path.endswith(".metallib")))
 
-def hashes(z, prefix):
+def hashes(z, prefix, manifest):
     out = {}
     for name in z.namelist():
-        if name.startswith(prefix) and not name.endswith("/") and protected(name[len(prefix):]):
+        if name.startswith(prefix) and not name.endswith("/") and (protected(name[len(prefix):]) or name[len(prefix):] == manifest["shader_map"]):
             with z.open(name) as f:
                 out[name[len(prefix):]] = digest(f)
-    if not any(n.startswith("msl/") for n in out) or "dm/shader_map.tsv" not in out:
+    if not any(n.startswith("msl/") and CHAIN in n and n.endswith(".img") for n in out) or manifest["shader_map"] not in out:
         raise ValueError("missing original shaders/map")
     return out
+
+def inspect_source(z):
+    names=z.namelist()
+    if len(names)!=len(set(names)) or any(n.startswith("/") or ".." in Path(n).parts or "\\" in n for n in names):
+        raise ValueError("unsafe source ZIP")
+    suffix=f"/{FW}/game.manifest.json"
+    candidates=[n for n in names if n.startswith("Payload/") and n.endswith(suffix)
+                and len(n[:-len(suffix)].split("/"))==2
+                and n[:-len(suffix)].endswith(".app")]
+    if len(candidates)!=1:
+        raise ValueError("expected exactly one Bananza framework under Payload: "+str(candidates))
+    root=candidates[0][:-len(suffix)]
+    prefix=f"{root}/{FW}/"
+    m=json.loads(z.read(candidates[0]))
+    if (str(m.get("title_id","")).upper()!=TITLE or m.get("chain")!=CHAIN
+        or str(m.get("package_version"))!="v458752"
+        or m.get("framework")!=FW.split("/")[-1]):
+        raise ValueError("wrong Bananza manifest: "+str(m))
+    for key in ("framework_executable","profile","launcher","shader_map"):
+        rel=Path(m[key])
+        if rel.is_absolute() or ".." in rel.parts or not m[key] or prefix+m[key] not in names:
+            raise ValueError("missing/unsafe manifest member "+key)
+    ex=m["framework_executable"]
+    if Path(ex).name!=ex: raise ValueError("unsafe executable")
+    info=plistlib.loads(z.read(root+"/Info.plist"))
+    # LiveContainer can rename the app and change its main executable.
+    # Only the original game framework is carried into a new shell.
+    before=hashes(z,prefix,m)
+    with z.open(prefix+ex) as f: executable_before=digest(f)
+    with z.open(prefix+m["shader_map"]) as f:
+        lines=sum(1 for line in f if line.strip() and not line.lstrip().startswith(b"#"))
+    if not 23638<=lines<=23639:
+        raise ValueError(f"shader map count {lines}, expected 23638 (optional header)")
+    if any(n.startswith(prefix+"pso/") and n.endswith(".mtl4a") for n in names):
+        raise ValueError("unexpected iOS27 Metal4 archive")
+    audit=dict(source_root=root,manifest=m,shader_map_noncomment_lines=lines,
+               shader_hashes=before,framework_sha256=executable_before,
+               original_shell_executable=info.get("CFBundleExecutable"),
+               zip_entries=len(names))
+    return root,m,before,executable_before,audit
 
 def patch_profile(path, preset):
     text = path.read_text()
@@ -118,26 +158,19 @@ def main():
     nx=a.nx.resolve(); out=a.out.resolve(); src=a.source.resolve()
     out.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(src) as z:
-        names=z.namelist()
-        if len(names)!=len(set(names)) or any(n.startswith("/") or ".." in Path(n).parts for n in names):
-            raise ValueError("unsafe source ZIP")
-        prefix=f"{ROOT}/{FW}/"
-        m=json.loads(z.read(prefix+"game.manifest.json"))
-        if str(m.get("title_id","")).upper()!=TITLE or m.get("chain")!=CHAIN or str(m.get("package_version"))!="v458752":
-            raise ValueError("source is not exact tested Bananza v458752 / "+CHAIN+": "+str(m))
-        before=hashes(z,prefix)
-        ex=m["framework_executable"]
-        if Path(ex).name!=ex: raise ValueError("unsafe executable")
-        with z.open(prefix+ex) as f: executable_before=digest(f)
+        source_root,m,before,executable_before,audit=inspect_source(z)
+        if z.testzip(): raise ValueError("source archive CRC validation failed")
+    (out/"source-audit.json").write_text(json.dumps(audit,indent=2)+"\n")
+    print("RECOVERED_SOURCE_VERIFIED",json.dumps(audit),flush=True)
     work=out/"source"; work.mkdir()
     run(["ditto","-x","-k",str(src),str(work)])
-    old=work/ROOT
+    old=work/source_root
     framework=old/FW
-    ent=out/"original.entitlements"
-    read_entitlements(old/"DmShell",ent)
-    entitlements=plistlib.loads(ent.read_bytes())
-    if a.profile=="full-9g" and entitlements.get(EXT)!=True:
-        raise ValueError("9.75 GiB reservation requires a genuinely provisioned Extended Virtual Addressing entitlement; original IPA lacks it")
+    ex=m["framework_executable"]
+    # ZIP from Files can omit Unix executable mode. Restore only the known framework binary.
+    (framework/ex).chmod(0o755)
+    if a.profile=="full-9g":
+        raise ValueError("Recovered LiveContainer source cannot establish Extended VA; use 6G")
     def member(k):
         rel=Path(m[k])
         if rel.is_absolute() or ".." in rel.parts: raise ValueError("unsafe manifest path")
@@ -148,8 +181,8 @@ def main():
     patch_theme(nx)
     shell=out/"shell-project"
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
-             DM_SHELL_PACKAGE=str(nx/"frontend-ios"),DM_SHELL_NAME="Donkey Kong Bananza",
-             DM_BUNDLE_ID=plistlib.loads((old/"Info.plist").read_bytes())["CFBundleIdentifier"],
+             DM_SHELL_PACKAGE=str(nx/"frontend-ios"),DM_SHELL_NAME="NX2Apple",
+             DM_BUNDLE_ID="org.nxnative.shell",
              DM_APP_VERSION="1.1",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
@@ -157,6 +190,10 @@ def main():
                    cwd=nx/"engine",env=env,check=True)
     app=shell/"dd/Build/Products/Release-iphoneos/DmShell.app"
     if not (app/"DmShell").is_file(): raise ValueError("shell build did not produce app")
+    ent=shell/"Gen/DmShell.entitlements"
+    entitlements=plistlib.loads(ent.read_bytes())
+    if entitlements.get("com.apple.developer.kernel.increased-memory-limit") is not True:
+        raise ValueError("new shell lacks Increased Memory Limit")
     target=app/FW
     if target.exists(): shutil.rmtree(target)
     shutil.copytree(framework,target,symlinks=True)
@@ -164,17 +201,25 @@ def main():
     art=out/"official-square.jpg"
     icon=prepare(art)
     icon_entries=install(app,art)
+    # Use the same official square art in the launcher catalogue, too.
+    icon_rel="bananza-icon.png"
+    run(["sips","-s","format","png","-z","512","512",str(art),"--out",str(target/icon_rel)])
+    m["icon"]=icon_rel
+    (target/"game.manifest.json").write_text(json.dumps(m,indent=2)+"\n")
     pl=app/"Info.plist"; info=plistlib.loads(pl.read_bytes())
     info["CFBundleDisplayName"]="Donkey Kong Bananza"
     pl.write_bytes(plistlib.dumps(info))
     # Nested framework needs resealing because of launcher/profile resource edits.
     run(["xattr","-cr",str(app)])
-    run(["codesign","--force","--sign","-","--timestamp=none",str(target)])
+    for fw in sorted((app/"Frameworks").glob("*.framework")):
+        run(["codesign","--force","--sign","-","--timestamp=none",str(fw)])
+        run(["codesign","--verify","--strict",str(fw)])
     run(["codesign","--force","--sign","-","--timestamp=none","--entitlements",str(ent),str(app)])
     run(["codesign","--verify","--deep","--strict",str(app)])
     read_entitlements(app/"DmShell",out/"final.entitlements")
-    if plistlib.loads((out/"final.entitlements").read_bytes()) != entitlements:
-        raise ValueError("entitlements changed")
+    final_ent=plistlib.loads((out/"final.entitlements").read_bytes())
+    if final_ent.get("com.apple.developer.kernel.increased-memory-limit") is not True:
+        raise ValueError("memory entitlement lost")
     # A signature may change Mach-O bytes; compare actual embedded guest sections.
     from symbolicate_ios_crash import parse_macho_sections
     def guest_sections(p):
@@ -201,7 +246,7 @@ def main():
     run([os.sys.executable,str(nx/"engine/dm/ios/tools/pack_ipa.py"),str(output),
          "--no-reuse",f"Payload/DmShell.app={app}"],cwd=nx/"engine")
     with zipfile.ZipFile(output) as z:
-        if hashes(z,prefix)!=before: raise ValueError("game shader/map SHA-256 changed")
+        if hashes(z,f"{ROOT}/{FW}/",m)!=before: raise ValueError("game shader/map SHA-256 changed")
         if z.testzip(): raise ValueError("IPA CRC validation failed")
         for n,h in icon_entries.items():
             with z.open(ROOT+"/"+n) as f:
@@ -210,6 +255,7 @@ def main():
                 shader_libraries_recompiled=False,shader_resources_verified=len(before),
                 guest_sections_preserved=True,original_framework_sha256=executable_before,
                 launcher_changes=changes,icon=icon,source_ipa=str(src),ipa_size=output.stat().st_size,
+                source_audit=audit, commit=os.environ.get("GITHUB_SHA"), run_id=os.environ.get("GITHUB_RUN_ID"),
                 crash_fixed=False,device_validation_required=True)
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
