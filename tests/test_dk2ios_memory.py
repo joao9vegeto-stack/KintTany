@@ -14,7 +14,7 @@ class MemoryPatch(unittest.TestCase):
     def test_new_identity_and_no_shader_rebuild(self):
         s=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
         self.assertIn("dedicatedGame",s)
-        self.assertIn('DM_APP_VERSION="1.5"',s)
+        self.assertIn('DM_APP_VERSION="1.6"',s)
         self.assertIn("DonkeyKongBananza-DK2iOS.ipa",s)
 
     def test_sparse_pool_admission_is_not_full_disk_reservation(self):
@@ -28,3 +28,17 @@ class MemoryPatch(unittest.TestCase):
         self.assertIn("guard=3ull<<30",s)
         # Current log: 7.63 GiB real free; dynamic guard + 1 GiB admits a probe.
         self.assertGreater(int(7.63*(1<<30)),4*(1<<30))
+
+    def test_native_performance_settings(self):
+        n=(ROOT/"scripts/kleo2ios_native_relink.py").read_text()
+        s=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
+        self.assertIn('getenv("DM_GFX_SCALE")',n)
+        self.assertIn('getenv("DM_DK2IOS_LINK30")',n)
+        self.assertIn('int tier = 2;',n)
+        self.assertIn('original game intervals preserved',n)
+        for key in ("DM_GFX_SCALE","DM_DK2IOS_LINK30","DM_NVN_CUT","DM_NVN_WAITS"):
+            self.assertIn('env="'+key+'"',s)
+        self.assertIn('default="2",options=[["2","Desempenho (2/3)"]',s)
+        self.assertIn("native framebuffer tiers 0/1/2",n)
+        self.assertIn("after!=expected",n)
+        self.assertIn("game_shaders_recompiled=False",n)

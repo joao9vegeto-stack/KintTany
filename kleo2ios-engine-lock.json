@@ -17,5 +17,14 @@
     "run": 47474205922,
     "commit": "5dc780be7b769d93821b41928819b3a36dddd091",
     "framework_sha256": "6a95aff1347fbdf06558736af331951075a0cddbfe165aa62318cabdbcc88f94"
+  },
+  "performance_backport": {
+    "source": "dsi-hub/nxnative@ee3ce6a02bc737d38795f0a96cce494cee7a799c:dm/host/hle_oe.c",
+    "native_graphics_scale_default": 2,
+    "game_interval_override": false,
+    "display_link_default": "stable 60Hz",
+    "segment_draw_count_default": 64,
+    "wait_ledger_optional": true,
+    "device_validation_required": true
   }
 }

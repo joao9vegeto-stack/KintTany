@@ -221,8 +221,33 @@ void dm_profile_log(void) {''',report,"Bananza effective memory profile")
     # Explicitly report the actual heap request and result before scene startup.
     replace(p,'if (size > g_heap_cap) { LOG("SetHeapSize OOM: req %#zx > cap %#zx", size, g_heap_cap);',
             'LOG("DK2iOS SetHeapSize request %#zx cap %#zx pool %#llx",size,g_heap_cap,(unsigned long long)dm_profile()->app_pool);\n        if (size > g_heap_cap) { LOG("SetHeapSize OOM: req %#zx > cap %#zx", size, g_heap_cap);',report,"heap request diagnostics")
+    # Backport HookLink NXNative's real graphics-tier service. The game itself
+    # allocates its framebuffer and chooses dynamic resolution; no shader ABI
+    # change, no present-only resize, no edits to game instructions.
+    oe=engine/"dm/host/hle_oe.c"
+    replace(oe,'HLE_FORCE("_ZN2nn2oe23GetCurrentGraphicsScaleEv", "graphics scale (Switch 2, through am): 0 handheld, 1 console", int, h_oe_GfxScale, void) { return opmode() == 1; }',r'''HLE_FORCE("_ZN2nn2oe23GetCurrentGraphicsScaleEv", "graphics scale (Switch 2, through am): DK2iOS native quality tier", int, h_oe_GfxScale, void) {
+    const char *e = getenv("DM_GFX_SCALE");
+    int tier = 2;
+    if (e && e[0] >= '0' && e[0] <= '2' && !e[1]) tier = e[0] - '0';
+    static _Atomic int logged = -1;
+    if (atomic_exchange(&logged,tier) != tier)
+        LOG("DK2iOS graphics tier %d (native framebuffer scale %s; console mode %d)",tier,tier==0?"1.0":tier==1?"0.8":"2/3",opmode());
+    return tier;
+}''',report,"HookLink GetCurrentGraphicsScale backport: native framebuffer tiers 0/1/2")
     # HookLink X1 table reuse, bounded to 32 rather than 64 given Bananza's pressure.
     metal=engine/"dm/gfx/nvn/nvn_mtl.m"
+    # Keep the actual 60 Hz display-link clock while the game requests
+    # interval 1/2/3 (60/30/20). Avoid the 60<->30 Hz link reconfiguration
+    # on each temporary even interval. Do not override the game simulation.
+    replace(metal,"static int link_30hz(void) { return !front_fullscreen() || front_screen_variable_refresh(); }",r'''static int link_30hz(void) {
+    static int allow = -1;
+    if (allow < 0) {
+        const char *e = getenv("DM_DK2IOS_LINK30");
+        allow = e && !strcmp(e,"1");
+        MLOG("DK2iOS display link: %s; original game intervals preserved",allow?"adaptive 60/30 Hz":"stable 60 Hz clock");
+    }
+    return allow && (!front_fullscreen() || front_screen_variable_refresh());
+}''',report,"stable 60 Hz link without overriding game interval; opt-in legacy mode")
     replace(metal,"enum { POOL_SPARES = 16 };","enum { POOL_SPARES = 32 }; // Kleo: conservative HookLink table reuse",report,"HookLink texture-table reuse, 32 spare buffers")
     # X3 read-only admission on old Metal archive implementation, no Zelda-specific shaders.
     replace(metal,"static void pso4_init(void) {",r'''static int kleo_archive_room(NSString *dir, uint64_t minimum) {
@@ -314,6 +339,7 @@ def relink(framework,nx,out,manifest):
                 game_code_rewritten=False,game_shaders_recompiled=False,
                 memory_recovery="adaptive 9 to 5.5 GiB real sparse-backed pool, 3 GiB runtime disk guard and 512 MiB host VA probe; fallback 5.25 GiB",
                 hooklink_memory_source="ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+                graphics_recovery="native tier 2 default (0/1/2 selectable), stable display-link clock (adaptive optional), original game intervals and shaders preserved",
                 requires_device_validation=True)
     (out/"native-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("KLEO_NATIVE_RELINK_OK",json.dumps(report),flush=True)

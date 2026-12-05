@@ -131,6 +131,31 @@ def patch_launcher(path):
                          label="Console mode",note="Handheld reduces the graphics tier.",
                          default="0",options=[["0","Handheld"],["1","Docked"]]))
         changes["DM_OPMODE"]={"before":None,"after":"0"}
+    # The old saved DM_OPMODE remains respected; expose independent game-native
+    # graphics scale with a new key so a previously saved docked mode does not
+    # defeat the new performance default. These are restart-time settings.
+    performance=[
+        dict(env="DM_GFX_SCALE",kind="choice",section="Performance",label="Qualidade gráfica nativa",
+             note="Altera o nível de qualidade que o próprio Bananza usa, incluindo o framebuffer e a resolução dinâmica. Reinicie o jogo para aplicar.",
+             default="2",options=[["2","Desempenho (2/3)"],["1","Equilibrado (80%)"],["0","Qualidade (100%)"]]),
+        dict(env="DM_DK2IOS_LINK30",kind="choice",section="Performance",label="Cadência de tela",
+             note="Mantém o relógio da tela em 60 Hz sem alterar o limite solicitado pelo jogo. Adaptativa reproduz o comportamento anterior.",
+             default="0",options=[["0","60 Hz estável"],["1","Adaptativa 30/60 Hz"]]),
+        dict(env="DM_NVN_CUT",kind="choice",section="Performance",label="Segmentação Metal",
+             note="64 é o comportamento original. 128 ou 256 reduzem divisões da submissão, mas podem aumentar a latência. Ajuste experimental.",
+             default="64",options=[["64","64 (original)"],["128","128 (experimental)"],["256","256 (experimental)"]]),
+        dict(env="DM_NVN_WAITS",kind="toggle",section="Performance",label="Diagnóstico de esperas GPU",
+             note="Registra quais esperas de GPU e codificação bloqueiam o runtime. Ative para diagnóstico; desative no uso normal.",
+             default="0",on="1",off="0"),
+    ]
+    for row in performance:
+        key=row["env"]
+        existing=[x for x in rows if x["env"]==key]
+        if len(existing)>1: raise ValueError("duplicate performance option "+key)
+        before=existing[0]["default"] if existing else None
+        if existing: rows[rows.index(existing[0])]=row
+        else: rows.append(row)
+        changes[key]={"before":before,"after":row["default"]}
     path.write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
     return changes
 
@@ -301,7 +326,7 @@ def main():
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
              DM_SHELL_PACKAGE=str(modern/"frontend-ios"),DM_ENGINE_DIR=str(modern/"engine"),DM_SHELL_NAME="Donkey Kong Bananza",
              DM_BUNDLE_ID="org.nxnative.shell",
-             DM_APP_VERSION="1.5",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
+             DM_APP_VERSION="1.6",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
     subprocess.run(["bash",str(modern/"frontend-ios/Shell/build_shell.sh"),"--build"],
