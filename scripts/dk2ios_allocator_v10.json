@@ -1,0 +1,42 @@
+{
+  "base": "c78d7375bea9c862679ec294a6a69ff3e22e18d0",
+  "upstream": "ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+  "pairs": [
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "#define ALLOC_MAX 8",
+      "new": "#define ALLOC_MAX 8\n// Conservative backport: share only four sequential submissions per allocator.\nenum { DK_ALLOC_SHARE_MAX = 4, DK_SUB_FLIGHT_MAX = ALLOC_MAX * DK_ALLOC_SHARE_MAX };",
+      "label": "bound allocator sharing to 32 submissions in flight"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "enum { VIS_RING = ALLOC_MAX };",
+      "new": "enum { VIS_RING = DK_SUB_FLIGHT_MAX };",
+      "label": "size visibility ring for in-flight submissions"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "static uint64_t g_alloc_fence[ALLOC_MAX]; static uint64_t g_alloc_waits, g_alloc_grown;",
+      "new": "static uint64_t g_alloc_fence[ALLOC_MAX]; static uint64_t g_alloc_waits, g_alloc_grown;\nstatic _Atomic uint64_t g_cur_frame;\nstatic uint64_t dk_alloc_frame, dk_alloc_shared, dk_alloc_shares;\nstatic int dk_alloc_used;\nstatic int dk_alloc_limit(void) {\n    static int limit = 0;\n    if (!limit) {\n        const char *e = getenv(\"DM_DK2IOS_ALLOC_SHARE\");\n        limit = e && !strcmp(e,\"1\") ? 1 : e && !strcmp(e,\"2\") ? 2 : DK_ALLOC_SHARE_MAX;\n        MLOG(\"DK2iOS V10: Metal allocator submissions per frame %d (8 allocators; fence-safe reset)\",limit);\n    }\n    return limit;\n}",
+      "label": "frame-local allocator state and rollback setting"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "    int alloc_i = -1; uint64_t done = g_done;\n    for (int i = 0; i < g_alloc_n; i++) if (g_alloc_fence[i] <= done) { alloc_i = i; break; }",
+      "new": "    int alloc_i = -1; uint64_t done = g_done, frame = atomic_load(&g_cur_frame);\n    // Share sequential encoding only, never reset memory still used by GPU.\n    int share = dk_alloc_used && dk_alloc_frame == frame &&\n        dk_alloc_shared < (uint64_t)dk_alloc_limit() &&\n        g_alloc4[g_alloc_cur].allocatedSize < (32ull<<20) &&\n        g_fence - done < DK_SUB_FLIGHT_MAX - 1 && allocprof_level() != 2;\n    if (share) alloc_i = g_alloc_cur;\n    for (int i = 0; alloc_i < 0 && i < g_alloc_n; i++) if (g_alloc_fence[i] <= done) { alloc_i = i; break; }",
+      "label": "reuse allocator within frame without resetting outstanding GPU memory"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "    g_alloc_cur = alloc_i;\n    [g_alloc4[alloc_i] reset];",
+      "new": "    g_alloc_cur = alloc_i;\n    if (share) {\n        dk_alloc_shared++; dk_alloc_shares++;\n        if (dk_alloc_shares == 1 || !(dk_alloc_shares % 10000))\n            MLOG(\"DK2iOS V10: shared allocator submissions %llu, waits %llu, pools %d\",\n                 (unsigned long long)dk_alloc_shares,(unsigned long long)g_alloc_waits,g_alloc_n);\n    } else {\n        [g_alloc4[alloc_i] reset]; dk_alloc_frame = frame;\n        dk_alloc_shared = 1; dk_alloc_used = 1;\n    }",
+      "label": "reset only after original fence selection; record sharing telemetry"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "    if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG(\"present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly\"); v = 0; }",
+      "new": "    const char *gamefx = getenv(\"DM_UPSCALER\"), *doublefx = getenv(\"DM_DK2IOS_DOUBLE_UPSCALE\");\n    if (v && gamefx && !strcmp(gamefx,\"metalfx\") && !(doublefx && !strcmp(doublefx,\"1\"))) {\n        MLOG(\"DK2iOS V10: presentation MetalFX disabled while game MetalFX is selected; final bilinear presentation avoids double upscale\");\n        v = 0;\n    }\n    if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG(\"present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly\"); v = 0; }",
+      "label": "prevent saved presentation MetalFX preference from duplicating game upscaler by default"
+    }
+  ]
+}

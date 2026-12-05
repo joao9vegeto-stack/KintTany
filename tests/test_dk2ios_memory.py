@@ -14,7 +14,7 @@ class MemoryPatch(unittest.TestCase):
     def test_new_identity_and_no_shader_rebuild(self):
         s=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
         self.assertIn("dedicatedGame",s)
-        self.assertIn('DM_APP_VERSION="1.8"',s)
+        self.assertIn('DM_APP_VERSION="1.9"',s)
         self.assertIn("DonkeyKongBananza-DK2iOS.ipa",s)
 
     def test_sparse_pool_admission_is_not_full_disk_reservation(self):
@@ -85,3 +85,14 @@ class MemoryPatch(unittest.TestCase):
         shell=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
         self.assertIn('env="DM_DK2IOS_MESH_READONLY"',shell)
         self.assertIn('default="metalfx",options=',shell)
+
+    def test_allocator_v10(self):
+        p=json.loads((ROOT/"scripts/dk2ios_allocator_v10.json").read_text())
+        self.assertEqual(p["base"],"c78d7375bea9c862679ec294a6a69ff3e22e18d0")
+        self.assertEqual(len(p["pairs"]),6)
+        merged="\n".join(x["new"] for x in p["pairs"])
+        for key in ("DK_ALLOC_SHARE_MAX = 4","VIS_RING = DK_SUB_FLIGHT_MAX","dk_alloc_frame == frame","allocatedSize < (32ull<<20)","g_fence - done < DK_SUB_FLIGHT_MAX - 1","allocprof_level() != 2","g_alloc_fence[i] <= done","DM_DK2IOS_DOUBLE_UPSCALE"):
+            self.assertIn(key,merged)
+        self.assertLess(8*4,128)
+        self.assertIn("if (share) {",merged)
+        self.assertIn("[g_alloc4[alloc_i] reset]",merged)

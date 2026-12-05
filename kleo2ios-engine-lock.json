@@ -44,5 +44,14 @@
     "shader_abi_unchanged": true,
     "wait_ledger_default": true,
     "device_validation_required": true
+  },
+  "allocator_backport": {
+    "source": "ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+    "base": "c78d7375bea9c862679ec294a6a69ff3e22e18d0",
+    "submissions_per_allocator": 4,
+    "visibility_ring": 32,
+    "post_ring": 128,
+    "shader_abi_unchanged": true,
+    "device_validation_required": true
   }
 }

@@ -149,6 +149,10 @@ def patch_launcher(path):
         dict(env="DM_UPSCALER",kind="choice",section="Performance",label="Reconstrução da imagem",
              note="MetalFX espacial substitui os shaders de upscale reconhecidos, quando compatíveis. Caso contrário usa o algoritmo original.",
              default="metalfx",options=[["metalfx","MetalFX (desempenho)"],["game","NDSR original (qualidade)"]]),
+        dict(env="DM_DK2IOS_ALLOC_SHARE",kind="choice",section="Performance",label="Reutilização de alocadores Metal",
+             note="Reduz esperas na fila gráfica sem liberar memória em uso pela GPU. Reinicie o jogo.",default="4",options=[["4","Otimizado (4)"],["2","Conservador (2)"],["1","Original V9 (1)"]]),
+        dict(env="DM_DK2IOS_DOUBLE_UPSCALE",kind="toggle",section="Performance",label="Permitir duplo MetalFX",
+             note="Desativado evita executar MetalFX na reconstrução do jogo e novamente na apresentação. Ative apenas para comparar a nitidez.",default="0",on="1",off="0"),
         dict(env="DM_NVN_WAITS",kind="toggle",section="Performance",label="Diagnóstico de esperas GPU",
              note="Registra quais esperas de GPU e codificação bloqueiam o runtime. Ative para diagnóstico; desative no uso normal.",
              default="1",on="1",off="0"),
@@ -331,7 +335,7 @@ def main():
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
              DM_SHELL_PACKAGE=str(modern/"frontend-ios"),DM_ENGINE_DIR=str(modern/"engine"),DM_SHELL_NAME="Donkey Kong Bananza",
              DM_BUNDLE_ID="org.nxnative.shell",
-             DM_APP_VERSION="1.8",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
+             DM_APP_VERSION="1.9",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
     subprocess.run(["bash",str(modern/"frontend-ios/Shell/build_shell.sh"),"--build"],

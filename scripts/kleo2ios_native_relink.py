@@ -281,6 +281,10 @@ static void pso4_init(void) {''',report,"HookLink storage/thermal archive admiss
     if perf["upstream"]!="ee3ce6a02bc737d38795f0a96cce494cee7a799c" or perf["base"]!=PIN: raise ValueError("wrong geometry backport source")
     for entry in perf["pairs"]:
         replace(engine/entry["path"],entry["old"],entry["new"],report,entry["label"])
+    perf10=json.loads((Path(__file__).resolve().parent/"dk2ios_allocator_v10.json").read_text())
+    if perf10["base"]!=PIN or perf10["upstream"]!="ee3ce6a02bc737d38795f0a96cce494cee7a799c": raise ValueError("wrong allocator backport source")
+    for entry in perf10["pairs"]:
+        replace(engine/entry["path"],entry["old"],entry["new"],report,entry["label"])
     return report
 
 def relink(framework,nx,out,manifest):
