@@ -151,22 +151,98 @@ def patch_theme(nx):
 def patch_single_game_ui(nx):
     p=nx/"frontend-ios/Sources/ShellUI/PortraitLibrary.swift"
     s=p.read_text()
-    old="return wide ? min(tall * 0.42, size.width * 0.62) : tall * 0.42"
-    new="return games.count == 1 ? tall * 0.72 : (wide ? min(tall * 0.42, size.width * 0.62) : tall * 0.42)"
-    if s.count(old)!=1: raise ValueError("unexpected hero height")
-    s=s.replace(old,new,1)
-    old="""                    gridHeading
+    anchor="    var body: some View {\n        GlassEffectContainer(spacing: 12) {"
+    if s.count(anchor)!=1: raise ValueError("unexpected portrait body")
+    s=s.replace(anchor,"    @ViewBuilder var body: some View {\n        if games.count == 1 { dedicatedGame } else { legacyLibrary }\n    }\n\n    private var legacyLibrary: some View {\n        GlassEffectContainer(spacing: 12) {",1)
+    anchor="    private var tabletopHero: some View {"
+    new=r'''    // DK2iOS: independent single-title screen. No scroll position, geometry callbacks,
+    // matched-geometry effects or dynamic hero collapse in the dedicated portrait.
+    private var dedicatedGame: some View {
+        ZStack(alignment: .bottom) {
+            Color(red: 0.06, green: 0.045, blue: 0.025).ignoresSafeArea()
+            GeometryReader { geo in
+                ArtView(game: selected.game, lettering: false)
+                    .frame(width: geo.size.width, height: geo.size.height * 0.76)
+                    .clipped()
+                    .overlay {
+                        LinearGradient(stops: [
+                            .init(color: .black.opacity(0.28), location: 0),
+                            .init(color: .clear, location: 0.26),
+                            .init(color: .black.opacity(0.10), location: 0.53),
+                            .init(color: Color(red: 0.06, green: 0.045, blue: 0.025), location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 0) {
+                if !nativeBars {
+                    HStack(spacing: 10) {
+                        Spacer()
+                        ControllerChip(count: controllers, action: openControllers)
+                        ShellSettingsChip(action: openShellSettings)
+                    }.padding(.bottom, 8)
                 }
-                collection.padding(.top, includesHero ? 12 : short ? 6 : 14)
-                recent.padding(.top, 34)"""
-    new="""                    if games.count > 1 { gridHeading }
+                Spacer(minLength: 16)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "bolt.fill")
+                        Text("DK2iOS").tracking(2.5)
+                        Spacer()
+                        Text("SWITCH 2 • iOS").tracking(1.2)
+                    }
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(ShellPalette.cream)
+                    Text("Donkey Kong")
+                        .font(.system(size: 38, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                    Text("BANANZA")
+                        .font(.system(size: 44, weight: .black, design: .rounded))
+                        .tracking(2)
+                        .foregroundStyle(ShellPalette.cream)
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    if selected.game.state != .playable {
+                        Text(selected.game.state.explanation)
+                            .font(.footnote).foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(3)
+                    }
+                    HStack(spacing: 10) {
+                        Image(systemName: "internaldrive")
+                        Text("Memória do jogo: libere 12–15 GiB para o perfil completo.")
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    GameLaunchActions(game: selected.game, primary: { primary(selected) },
+                        settings: openSettings, expands: true, glassNamespace: actionGlassNamespace)
+                        .padding(.top, 6)
                 }
-                if games.count > 1 {
-                    collection.padding(.top, includesHero ? 12 : short ? 6 : 14)
-                    recent.padding(.top, 34)
-                }"""
-    if s.count(old)!=1: raise ValueError("unexpected portrait collection layout")
-    p.write_text(s.replace(old,new,1))
+                .padding(20)
+                .background {
+                    RoundedRectangle(cornerRadius: 26)
+                        .fill(Color(red: 0.09, green: 0.065, blue: 0.035).opacity(0.97))
+                        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(ShellPalette.cream.opacity(0.26), lineWidth: 1) }
+                }
+                .accessibilityIdentifier("dk2ios.dedicated")
+                .padding(.bottom, 10)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .frame(maxWidth: 600)
+            .allowsHitTesting(!obscured)
+        }
+    }
+
+''' + anchor
+    if s.count(anchor)!=1: raise ValueError("missing dedicated view anchor")
+    p.write_text(s.replace(anchor,new,1))
 
 def main():
     ap=argparse.ArgumentParser()
@@ -205,7 +281,7 @@ def main():
     if a.native_relink:
         from kleo2ios_native_relink import relink
         data=json.loads(member("launcher").read_text())
-        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto tenta 9, 8 ou 7 GiB em arquivos; retorna ao perfil de 6 GiB se o iOS recusar. Requer 12 a 14 GiB livres conforme o pool; 15 GiB recomendado.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
+        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto tenta 9, 8 ou 7 GiB em arquivos; retorna ao perfil de 6 GiB se o iOS recusar. Requer 10 a 12 GiB livres conforme o pool; 15 GiB recomendado.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
         member("launcher").write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
         native_report=relink(framework,nx,out,m)
     # Conventional catalogue filenames, not a manifest-only icon alias.
@@ -225,7 +301,7 @@ def main():
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
              DM_SHELL_PACKAGE=str(modern/"frontend-ios"),DM_ENGINE_DIR=str(modern/"engine"),DM_SHELL_NAME="Donkey Kong Bananza",
              DM_BUNDLE_ID="org.nxnative.shell",
-             DM_APP_VERSION="1.3",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
+             DM_APP_VERSION="1.4",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
     subprocess.run(["bash",str(modern/"frontend-ios/Shell/build_shell.sh"),"--build"],
@@ -243,6 +319,8 @@ def main():
     assert (target/"icon.png").is_file() and (target/"banner.jpg").is_file()
     pl=app/"Info.plist"; info=plistlib.loads(pl.read_bytes())
     info["CFBundleDisplayName"]="Donkey Kong Bananza"
+    info["DK2iOSBuildCommit"]=os.environ.get("GITHUB_SHA","local")
+    info["DK2iOSBuildRun"]=os.environ.get("GITHUB_RUN_ID","local")
     pl.write_bytes(plistlib.dumps(info))
     # Nested framework needs resealing because of launcher/profile resource edits.
     run(["xattr","-cr",str(app)])

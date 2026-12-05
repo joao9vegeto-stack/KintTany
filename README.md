@@ -19,3 +19,6 @@ Crash acceptance: real-device log must show effective pool/backing, pass main+0x
 ## Historical instructions
 
 The original Kleo2iOS build and Colab documentation is preserved in the old branch and in inherited files. It uses the old engine and may recompile shaders; not the active DK2iOS recovery pipeline.
+
+## V5 (2026-12-05)
+Device log for v3: 3.42 GiB free; fallback 5.25 GiB anonymous; heap 5.19 GiB; same main+0x40115c. The V4 Actions run 47478193986 failed due to raw upstream static profile macro anchor versus NX2Apple dynamic profile. V5 ports the complete X3 file memory subsystem, including dirty-page and unbacked accounting, sparse hole punching and delayed alias reclaim. It adapts the pool to dm_profile()->app_pool; watchdog default 3 GiB, larger pool requires pool+3 GiB free (12 GiB for 9 GiB). The dedicated portrait screen replaces the scroll/matched-geometry library entirely for a single title. No save, DLC or ROMFS deletion; preserve shader hashes. V5 is not a proven crash fix: the current device's 3.42 GiB free is insufficient for the larger pool, and iOS 26 may refuse the reservation. Full graphics runtime migration remains blocked by shader ABI.

@@ -33,7 +33,7 @@ jobs:
           python -m pip install google-api-python-client google-auth lz4 backports.zstd fonttools 'capstone>=5,<6'
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodebuild -version
-          python -m unittest discover -s tests -p 'test_kleo2ios_recovery.py' -v
+          python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Download recovered IPA in 64 MiB chunks, verify exact size and SHA256
         run: |
           set -euo pipefail

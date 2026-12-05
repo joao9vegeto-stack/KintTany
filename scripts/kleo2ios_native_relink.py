@@ -117,17 +117,16 @@ static int kleo_try_larger_pool(const char *alias_override) {
         if (!confstr(_CS_DARWIN_USER_TEMP_DIR,tmp,sizeof tmp)) return 0;
         dir=tmp;
     }
-    // Keep the original disk watchdog and demand headroom before attempting
-    // a larger file-backed pool. Never enlarge anonymous guest memory.
-    if (statfs(dir,&fs) || (uint64_t)fs.f_bavail*fs.f_bsize < (10ull<<30)) {
-        LOG("Kleo2iOS: large pool not attempted (requires >=10 GiB free on guest disk); using 6 GiB profile");
-        return 0;
-    }
+    // Use actual free space, not a fabricated pool. The HookLink watcher tracks dirty pages.
+    if (statfs(dir,&fs)) { LOG("DK2iOS: cannot read backing volume, errno %d",errno); return 0; }
+    uint64_t disk=(uint64_t)fs.f_bavail*fs.f_bsize;
+    LOG("DK2iOS: backing volume %.2f GiB free, iOS memory room %.2f GiB",
+        disk/1073741824.0,os_proc_available_memory()/1073741824.0);
     for (unsigned gib=9;gib>=7;gib--) {
         size_t pool=(size_t)gib<<30, reserve=pool+0x30000000ull;
-        // Leave the 5 GiB legacy disk watchdog margin even if the entire pool is touched.
-        if ((uint64_t)fs.f_bavail*fs.f_bsize < pool+(5ull<<30)) {
-            LOG("DK2iOS: %u GiB pool skipped: need %u GiB free for guest and disk safety",gib,gib+5); continue;
+        // Require room for the entire pool plus three GiB, including dirty pages.
+        if (disk < pool+(3ull<<30)) {
+            LOG("DK2iOS: %u GiB pool skipped: need %u GiB free for guest and disk safety",gib,gib+3); continue;
         }
         uint8_t *p=kleo_reserve_segmented(reserve);
         if (p==MAP_FAILED) { LOG("Kleo2iOS: %u GiB pool reservation refused by iOS",gib); continue; }
@@ -146,7 +145,7 @@ static int kleo_try_larger_pool(const char *alias_override) {
         break;
     }
     if (explicit_file) setenv("DM_GUEST_FILE","1",1); else unsetenv("DM_GUEST_FILE");
-    LOG("Kleo2iOS: no larger pool available; original 6 GiB reservation will be used");
+    LOG("[RED] DK2iOS: no larger pool available; 5.25 GiB pool is known to fail scene allocation. Free 12 GiB and retry.");
     return 0;
 }
 #endif
@@ -164,9 +163,11 @@ int dm_kleo_set_memory(uint64_t reserve, uint64_t pool) {
 }
 void dm_profile_log(void) {''',report,"Bananza effective memory profile")
     p=engine/"dm/host/hle_svc.c"
-    # Exact shader-independent memory policy from HookLink X3 (ee3ce6a02bc7).
-    replace(p,"static int guest_file_wanted(const char *e, uint64_t pool, uint64_t room) { return e && *e ? atoi(e) > 0 : room && pool > room; }","#define GUEST_HOST_PCT 50\nstatic uint64_t guest_host_margin(uint64_t pool) {\n    const char *h = getenv(\"DM_GUEST_FILE_HOST\");\n    return h && *h ? env_size(\"DM_GUEST_FILE_HOST\", 0, 0x100000) : pool * GUEST_HOST_PCT / 100;\n}\n// Whether the guest goes in files: DM_GUEST_FILE when it is set, otherwise when the game's memory pool and the host's margin (guest_host_margin) do not fit the room to the memory limit\n// (room 0: no limit known, as on the Mac)\nstatic int guest_file_wanted(const char *e, uint64_t pool, uint64_t host, uint64_t room) { return e && *e ? atoi(e) > 0 : room && pool + host > room; }",report,"HookLink X3 guest backing policy includes 50% host GPU/runtime margin")
-    replace(p,"    uint64_t room = os_proc_available_memory();\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, room);\n    LOG(\"[mem] guest memory: memory pool %.2f GB, room to the memory limit %.2f GB, DM_GUEST_FILE %s: %s\", DM_GAME_APP_POOL / G, room / G, e && *e ? e : \"unset\", want ? \"in files\" : \"anonymous\");\n#else\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, 0);\n#endif","    uint64_t room = os_proc_available_memory(), host = guest_host_margin(DM_GAME_APP_POOL);\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, host, room);\n    LOG(\"[mem] guest memory: memory pool %.2f GB and the host's margin %.2f GB (%s), room to the memory limit %.2f GB, DM_GUEST_FILE %s: %s\", DM_GAME_APP_POOL / G, host / G,\n        getenv(\"DM_GUEST_FILE_HOST\") && *getenv(\"DM_GUEST_FILE_HOST\") ? \"DM_GUEST_FILE_HOST\" : \"half the pool\", room / G, e && *e ? e : \"unset\", want ? \"in files\" : \"anonymous\");\n#else\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, guest_host_margin(DM_GAME_APP_POOL), 0);   // no limit known: only the switch\n#endif",report,"HookLink X3 memory admission and actual host headroom logging")
+    # Full coherent file-backed memory subsystem from the pinned HookLink runtime.
+    source_patch=json.loads((Path(__file__).resolve().parent/"dk2ios_hooklink_memory.json").read_text())
+    if source_patch["upstream"]!="ee3ce6a02bc737d38795f0a96cce494cee7a799c": raise ValueError("wrong HookLink source")
+    for entry in source_patch["pairs"]:
+        replace(p,entry["old"],entry["new"],report,entry["label"])
     replace(p,"static void mem_init_once(void) {",RESERVE_CODE+"\nstatic void mem_init_once(void) {",report,"segmented reservation without overwriting foreign VM ranges")
     # If file mapping fails after partially replacing the owned reservation,
     # restore it in chunks: a single >6 GiB fixed mmap may be refused.
@@ -189,12 +190,15 @@ void dm_profile_log(void) {''',report,"Bananza effective memory profile")
         guest_file_init();
 #if TARGET_OS_IPHONE
     }
-    LOG("DK2iOS FH native recovery v4: reserve %#llx pool %#llx backing %s",
+    LOG("DK2iOS FH native recovery v5: reserve %#llx pool %#llx backing %s",
         (unsigned long long)g_reserve,(unsigned long long)dm_profile()->app_pool,g_gf_n?"file":"anonymous");
 #endif'''
     # g_reserve must return to the original 6 GiB after a failed backing attempt.
     new=new.replace("if (!larger) {","if (!larger) {\n        g_reserve = RESERVE - dm_profile()->mem_alias + alias;")
     replace(p,old,new,report,"select larger real pool before guest SDK initialization")
+    # Explicitly report the actual heap request and result before scene startup.
+    replace(p,'if (size > g_heap_cap) { LOG("SetHeapSize OOM: req %#zx > cap %#zx", size, g_heap_cap);',
+            'LOG("DK2iOS SetHeapSize request %#zx cap %#zx pool %#llx",size,g_heap_cap,(unsigned long long)dm_profile()->app_pool);\n        if (size > g_heap_cap) { LOG("SetHeapSize OOM: req %#zx > cap %#zx", size, g_heap_cap);',report,"heap request diagnostics")
     # HookLink X1 table reuse, bounded to 32 rather than 64 given Bananza's pressure.
     metal=engine/"dm/gfx/nvn/nvn_mtl.m"
     replace(metal,"enum { POOL_SPARES = 16 };","enum { POOL_SPARES = 32 }; // Kleo: conservative HookLink table reuse",report,"HookLink texture-table reuse, 32 spare buffers")
