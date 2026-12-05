@@ -277,6 +277,10 @@ static void pso4_init(void) {''',report,"HookLink storage/thermal archive admiss
         return;
     }
     [NSFileManager.defaultManager createDirectoryAtPath:g_arch_dir''',report,"HookLink pre-write storage and thermal guard")
+    perf=json.loads((Path(__file__).resolve().parent/"dk2ios_mesh_readonly.json").read_text())
+    if perf["upstream"]!="ee3ce6a02bc737d38795f0a96cce494cee7a799c" or perf["base"]!=PIN: raise ValueError("wrong geometry backport source")
+    for entry in perf["pairs"]:
+        replace(engine/entry["path"],entry["old"],entry["new"],report,entry["label"])
     return report
 
 def relink(framework,nx,out,manifest):

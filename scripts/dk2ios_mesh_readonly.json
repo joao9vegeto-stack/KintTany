@@ -1,0 +1,48 @@
+{
+  "base": "c78d7375bea9c862679ec294a6a69ff3e22e18d0",
+  "upstream": "ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+  "pairs": [
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "static uint64_t g_vt_addr[31]; static uint32_t g_vt_valid;",
+      "new": "static uint64_t g_vt_addr[31]; static uint32_t g_vt_valid;\nstatic uint64_t dk_ft_addr[32]; static uint32_t dk_ft_valid;\nstatic void dk_mesh_fragment_change(void);\nstatic int dk_mesh_readonly(void) {\n    static int on = -1;\n    if (on < 0) { const char *e = getenv(\"DM_DK2IOS_MESH_READONLY\"); on = !e || atoi(e) != 0; }\n    return on;\n}",
+      "label": "track fragment table"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "    g_vt_valid = 0;\n    g_ft = rec_table",
+      "new": "    g_vt_valid = 0; dk_ft_valid = 0;\n    g_ft = rec_table",
+      "label": "reset tracking on table creation"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_mtl.m",
+      "old": "    if (s == MTLRenderStageVertex) enc_r_vbuf(e, i, gpu); else if (rec_on()) rec_table_op(RO_T_ADDR, g_ft, gpu, i); else [g_ft setAddress:gpu atIndex:i];",
+      "new": "    if (s == MTLRenderStageVertex) { enc_r_vbuf(e, i, gpu); return; }\n    if (dk_mesh_readonly()) {\n        if (i >= 32 || rec_on()) { dk_mesh_fragment_change(); dk_ft_valid = 0; }\n        else { uint32_t bit = 1u << i;\n            if (!(dk_ft_valid & bit) || dk_ft_addr[i] != gpu) dk_mesh_fragment_change();\n            dk_ft_addr[i] = gpu; dk_ft_valid |= bit;\n        }\n    }\n    if (rec_on()) rec_table_op(RO_T_ADDR, g_ft, gpu, i); else [g_ft setAddress:gpu atIndex:i];",
+      "label": "flush pending run before changing fragment bindings"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_geometry.inc",
+      "old": "    [en setRenderPipelineState:g_mrun.ps];   // as the draws left it",
+      "new": "    [en setRenderPipelineState:dk_mesh_readonly() ? (g_enc_pso ?: g_mrun.ps) : g_mrun.ps];   // restore active pipeline",
+      "label": "restore active pipeline"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_geometry.inc",
+      "old": "static void geo_mesh_flush_pass(void) { geo_mesh_flush_(2); }",
+      "new": "static void geo_mesh_flush_pass(void) { geo_mesh_flush_(2); }\nstatic void dk_mesh_fragment_change(void) { if (g_mrun.n) geo_mesh_flush_(0); }\n// Deliberately narrower than upstream: only read-only constant buffers.\nstatic int dk_mesh_safe_fragment(NvShader *fs) {\n    if (!fs || !fs->rf.nb) return 0;\n    if (fs->rf.bindless || fs->rf.dyn || fs->rf.pool || fs->rf.htab || fs->rf.drv_read[0]) return 0;\n    for (int i=0; i<fs->rf.nb; i++) {\n        const nvn_rbind *b=&fs->rf.b[i];\n        if (b->rw || b->kind != NVN_RB_CBUF) return 0;\n    }\n    return 1;\n}",
+      "label": "qualify uniform-only fragments"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_geometry.inc",
+      "old": "    if (fs && (fs->rf.nb || fs->rf.bindless || fs->rf.dyn)) r = 0;",
+      "new": "    if (fs && (fs->rf.nb || fs->rf.bindless || fs->rf.dyn) &&\n        !(dk_mesh_readonly() && !rec_on() && dk_mesh_safe_fragment(fs))) r = 0;",
+      "label": "permit qualified read-only fragment mesh runs"
+    },
+    {
+      "path": "dm/gfx/nvn/nvn_geometry.inc",
+      "old": "    g_geo_program = nil; g_geo_mesh.on = 0; args_dirty_all();\n    if (g_geo_mesh.miss)",
+      "new": "    { uint8_t f = g_args_dirty[1]; g_geo_program = nil; g_geo_mesh.on = 0; args_dirty_all();\n      if (dk_mesh_readonly() && !g_geo_mesh.miss && dk_mesh_safe_fragment(raster->sh[1]) && !rec_on()) g_args_dirty[1] = f; }\n    if (g_geo_mesh.miss)",
+      "label": "retain unchanged fragment arguments"
+    }
+  ]
+}

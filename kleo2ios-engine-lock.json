@@ -35,5 +35,14 @@
     "refresh_before_stop": true,
     "custom_higher_guard_preserved": true,
     "device_validation_required": true
+  },
+  "mesh_backport": {
+    "source": "ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+    "base": "c78d7375bea9c862679ec294a6a69ff3e22e18d0",
+    "scope": "constant-buffer-only read-only fragment mesh batching with flush before fragment changes",
+    "default": true,
+    "shader_abi_unchanged": true,
+    "wait_ledger_default": true,
+    "device_validation_required": true
   }
 }

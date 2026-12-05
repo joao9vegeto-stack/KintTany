@@ -14,7 +14,7 @@ class MemoryPatch(unittest.TestCase):
     def test_new_identity_and_no_shader_rebuild(self):
         s=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
         self.assertIn("dedicatedGame",s)
-        self.assertIn('DM_APP_VERSION="1.7"',s)
+        self.assertIn('DM_APP_VERSION="1.8"',s)
         self.assertIn("DonkeyKongBananza-DK2iOS.ipa",s)
 
     def test_sparse_pool_admission_is_not_full_disk_reservation(self):
@@ -73,3 +73,15 @@ class MemoryPatch(unittest.TestCase):
         self.assertIn("fresh = vec ? guest_file_dirty",merged)
         self.assertIn("if (dirty < 0) imp = -1",merged)
         self.assertIn("_exit(87)",merged)
+
+    def test_mesh_backport_v9(self):
+        data=json.loads((ROOT/"scripts/dk2ios_mesh_readonly.json").read_text())
+        self.assertEqual(data["base"],"c78d7375bea9c862679ec294a6a69ff3e22e18d0")
+        self.assertEqual(data["upstream"],"ee3ce6a02bc737d38795f0a96cce494cee7a799c")
+        self.assertEqual(len(data["pairs"]),7)
+        merged="\n".join(x["new"] for x in data["pairs"])
+        for key in ("b->rw","fs->rf.bindless","dk_mesh_fragment_change()","!rec_on()","g_args_dirty[1] = f","g_enc_pso ?: g_mrun.ps","NVN_RB_CBUF"):
+            self.assertIn(key,merged)
+        shell=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
+        self.assertIn('env="DM_DK2IOS_MESH_READONLY"',shell)
+        self.assertIn('default="metalfx",options=',shell)
