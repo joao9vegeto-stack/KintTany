@@ -125,6 +125,10 @@ static int kleo_try_larger_pool(const char *alias_override) {
     }
     for (unsigned gib=9;gib>=7;gib--) {
         size_t pool=(size_t)gib<<30, reserve=pool+0x30000000ull;
+        // Leave the 5 GiB legacy disk watchdog margin even if the entire pool is touched.
+        if ((uint64_t)fs.f_bavail*fs.f_bsize < pool+(5ull<<30)) {
+            LOG("DK2iOS: %u GiB pool skipped: need %u GiB free for guest and disk safety",gib,gib+5); continue;
+        }
         uint8_t *p=kleo_reserve_segmented(reserve);
         if (p==MAP_FAILED) { LOG("Kleo2iOS: %u GiB pool reservation refused by iOS",gib); continue; }
         if (!dm_kleo_set_memory(reserve,pool)) { munmap(p,reserve); return 0; }
@@ -160,6 +164,9 @@ int dm_kleo_set_memory(uint64_t reserve, uint64_t pool) {
 }
 void dm_profile_log(void) {''',report,"Bananza effective memory profile")
     p=engine/"dm/host/hle_svc.c"
+    # Exact shader-independent memory policy from HookLink X3 (ee3ce6a02bc7).
+    replace(p,"static int guest_file_wanted(const char *e, uint64_t pool, uint64_t room) { return e && *e ? atoi(e) > 0 : room && pool > room; }","#define GUEST_HOST_PCT 50\nstatic uint64_t guest_host_margin(uint64_t pool) {\n    const char *h = getenv(\"DM_GUEST_FILE_HOST\");\n    return h && *h ? env_size(\"DM_GUEST_FILE_HOST\", 0, 0x100000) : pool * GUEST_HOST_PCT / 100;\n}\n// Whether the guest goes in files: DM_GUEST_FILE when it is set, otherwise when the game's memory pool and the host's margin (guest_host_margin) do not fit the room to the memory limit\n// (room 0: no limit known, as on the Mac)\nstatic int guest_file_wanted(const char *e, uint64_t pool, uint64_t host, uint64_t room) { return e && *e ? atoi(e) > 0 : room && pool + host > room; }",report,"HookLink X3 guest backing policy includes 50% host GPU/runtime margin")
+    replace(p,"    uint64_t room = os_proc_available_memory();\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, room);\n    LOG(\"[mem] guest memory: memory pool %.2f GB, room to the memory limit %.2f GB, DM_GUEST_FILE %s: %s\", DM_GAME_APP_POOL / G, room / G, e && *e ? e : \"unset\", want ? \"in files\" : \"anonymous\");\n#else\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, 0);\n#endif","    uint64_t room = os_proc_available_memory(), host = guest_host_margin(DM_GAME_APP_POOL);\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, host, room);\n    LOG(\"[mem] guest memory: memory pool %.2f GB and the host's margin %.2f GB (%s), room to the memory limit %.2f GB, DM_GUEST_FILE %s: %s\", DM_GAME_APP_POOL / G, host / G,\n        getenv(\"DM_GUEST_FILE_HOST\") && *getenv(\"DM_GUEST_FILE_HOST\") ? \"DM_GUEST_FILE_HOST\" : \"half the pool\", room / G, e && *e ? e : \"unset\", want ? \"in files\" : \"anonymous\");\n#else\n    int want = guest_file_wanted(e, DM_GAME_APP_POOL, guest_host_margin(DM_GAME_APP_POOL), 0);   // no limit known: only the switch\n#endif",report,"HookLink X3 memory admission and actual host headroom logging")
     replace(p,"static void mem_init_once(void) {",RESERVE_CODE+"\nstatic void mem_init_once(void) {",report,"segmented reservation without overwriting foreign VM ranges")
     # If file mapping fails after partially replacing the owned reservation,
     # restore it in chunks: a single >6 GiB fixed mmap may be refused.
@@ -182,7 +189,7 @@ void dm_profile_log(void) {''',report,"Bananza effective memory profile")
         guest_file_init();
 #if TARGET_OS_IPHONE
     }
-    LOG("Kleo2iOS FH native recovery v3: reserve %#llx pool %#llx backing %s",
+    LOG("DK2iOS FH native recovery v4: reserve %#llx pool %#llx backing %s",
         (unsigned long long)g_reserve,(unsigned long long)dm_profile()->app_pool,g_gf_n?"file":"anonymous");
 #endif'''
     # g_reserve must return to the original 6 GiB after a failed backing attempt.
@@ -280,6 +287,7 @@ def relink(framework,nx,out,manifest):
                 source_framework_sha256=ORIGINAL,new_framework_sha256=native_sha,
                 game_code_rewritten=False,game_shaders_recompiled=False,
                 memory_recovery="try 9/8/7 GiB real file-backed pool; fallback 5.25 GiB",
+                hooklink_memory_source="ee3ce6a02bc737d38795f0a96cce494cee7a799c",
                 requires_device_validation=True)
     (out/"native-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("KLEO_NATIVE_RELINK_OK",json.dumps(report),flush=True)

@@ -205,7 +205,7 @@ def main():
     if a.native_relink:
         from kleo2ios_native_relink import relink
         data=json.loads(member("launcher").read_text())
-        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto tenta 9, 8 ou 7 GiB em arquivos; retorna ao perfil de 6 GiB se o iOS recusar. Requer 10 GiB livres para a tentativa.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
+        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto tenta 9, 8 ou 7 GiB em arquivos; retorna ao perfil de 6 GiB se o iOS recusar. Requer 12 a 14 GiB livres conforme o pool; 15 GiB recomendado.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
         member("launcher").write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
         native_report=relink(framework,nx,out,m)
     # Conventional catalogue filenames, not a manifest-only icon alias.
@@ -225,7 +225,7 @@ def main():
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
              DM_SHELL_PACKAGE=str(modern/"frontend-ios"),DM_ENGINE_DIR=str(modern/"engine"),DM_SHELL_NAME="Donkey Kong Bananza",
              DM_BUNDLE_ID="org.nxnative.shell",
-             DM_APP_VERSION="1.2",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
+             DM_APP_VERSION="1.3",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
     subprocess.run(["bash",str(modern/"frontend-ios/Shell/build_shell.sh"),"--build"],
@@ -277,7 +277,7 @@ def main():
         return result
     if guest_sections(framework/ex)!=guest_sections(target/ex):
         raise ValueError("guest code or data sections changed")
-    output=out/"DonkeyKongBananza-Kleo2iOS.ipa"
+    output=out/"DonkeyKongBananza-DK2iOS.ipa"
     run([os.sys.executable,str(nx/"engine/dm/ios/tools/pack_ipa.py"),str(output),
          "--no-reuse",f"Payload/DmShell.app={app}"],cwd=nx/"engine")
     with zipfile.ZipFile(output) as z:
@@ -286,7 +286,7 @@ def main():
         for n,h in icon_entries.items():
             with z.open(ROOT+"/"+n) as f:
                 if digest(f)!=h: raise ValueError("icon not retained in IPA")
-    report=dict(title_id=TITLE,shader_chain=CHAIN,profile=a.profile,
+    report=dict(project="DK2iOS",title_id=TITLE,shader_chain=CHAIN,profile=a.profile,
                 nx2apple_shell_tag="v1.5.3",nx2apple_shell_commit="f1d578f707cefb2f61e1bc5e77aa1a2004441acd",
                 nxnative_shell_pin="2b67b381940b47a95b00a6630a0740304e8727f7",
                 hooklink_reference_head="c514da9d96dc7e7f02fe27bbd0f5f0727ea7cc25",

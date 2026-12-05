@@ -1,16 +1,16 @@
-name: Kleo2iOS - native FH recovery (no game shader rebuild)
+name: DK2iOS - native FH recovery (no game shader rebuild)
 on:
   push:
-    branches: [Kleo2iOS]
+    branches: [DK2iOS]
     paths: [kleo2ios-recovery.json]
 permissions:
   contents: read
 concurrency:
-  group: kleo2ios-${{ github.ref }}
+  group: dk2ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   repack:
-    if: github.ref == 'refs/heads/Kleo2iOS'
+    if: github.ref == 'refs/heads/DK2iOS'
     runs-on: xcode-27
     timeout-minutes: 120
     env:
@@ -24,10 +24,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate exact request and shell-only tools
+      - name: Validate exact request and native relink tools
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/Kleo2iOS
+          test "$GITHUB_REF" = refs/heads/DK2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m py_compile scripts/kleo2ios_shell_repack.py scripts/kleo2ios_game_icon.py scripts/kleo2ios_native_relink.py
           python -m pip install google-api-python-client google-auth lz4 backports.zstd fonttools 'capstone>=5,<6'
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Kleo2iOS-recovery-audit-${{ github.run_number }}
+          name: DK2iOS-recovery-audit-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/kleo-new/source-audit.json
             ${{ runner.temp }}/kleo-new/native-xcodebuild.log
@@ -91,9 +91,9 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: Kleo2iOS-shell-repack-${{ github.run_number }}
+          name: DK2iOS-native-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/kleo-new/DonkeyKongBananza-Kleo2iOS.ipa
+            ${{ runner.temp }}/kleo-new/DonkeyKongBananza-DK2iOS.ipa
             ${{ runner.temp }}/kleo-new/build-report.json
             ${{ runner.temp }}/kleo-new/native-report.json
           compression-level: 0
