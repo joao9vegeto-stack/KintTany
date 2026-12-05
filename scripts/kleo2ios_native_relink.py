@@ -122,30 +122,52 @@ static int kleo_try_larger_pool(const char *alias_override) {
     uint64_t disk=(uint64_t)fs.f_bavail*fs.f_bsize;
     LOG("DK2iOS: backing volume %.2f GiB free, iOS memory room %.2f GiB",
         disk/1073741824.0,os_proc_available_memory()/1073741824.0);
-    for (unsigned gib=9;gib>=7;gib--) {
-        size_t pool=(size_t)gib<<30, reserve=pool+0x30000000ull;
-        // Require room for the entire pool plus three GiB, including dirty pages.
-        if (disk < pool+(3ull<<30)) {
-            LOG("DK2iOS: %u GiB pool skipped: need %u GiB free for guest and disk safety",gib,gib+3); continue;
-        }
+    // Sparse backing consumes blocks only when dirty pages are written. Match
+    // HookLink admission: the watchdog checks actual available blocks and
+    // dirty unbacked pages, rather than insisting that all virtual bytes fit.
+    // Retain the 3 GiB guard and at least 1 GiB of startup write headroom.
+    const char *mf=getenv("DM_GUEST_FILE_MIN_FREE");
+    uint64_t guard=mf && *mf ? env_size("DM_GUEST_FILE_MIN_FREE",0,0x100000) : 3ull<<30;
+    if (guard < (3ull<<30)) guard=3ull<<30;
+    if (disk < guard+(1ull<<30)) {
+        LOG("DK2iOS: sparse backing admission refused: %.2f GiB free, %.2f GiB required for startup and guard",disk/1073741824.0,(guard+(1ull<<30))/1073741824.0);
+        return 0;
+    }
+    // Match the actual guard to admission. Never lower a user's higher limit.
+    if (mf && *mf && env_size("DM_GUEST_FILE_MIN_FREE",0,0x100000)<guard)
+        setenv("DM_GUEST_FILE_MIN_FREE","3G",1);
+    // Include intermediate real pools: a 6 GiB single-mmap cap does not
+    // prove a 6.25 or 6.5 GiB segmented reservation is impossible.
+    static const unsigned candidates_mib[]={9216,8192,7680,7168,6656,6400,6144,5888,5632};
+    for (size_t i=0;i<sizeof(candidates_mib)/sizeof(candidates_mib[0]);i++) {
+        size_t pool=(size_t)candidates_mib[i]<<20, reserve=pool+0x30000000ull;
+        LOG("DK2iOS: trying %u MiB app pool (%.2f GiB virtual reservation; sparse backing)",candidates_mib[i],reserve/1073741824.0);
         uint8_t *p=kleo_reserve_segmented(reserve);
-        if (p==MAP_FAILED) { LOG("Kleo2iOS: %u GiB pool reservation refused by iOS",gib); continue; }
-        if (!dm_kleo_set_memory(reserve,pool)) { munmap(p,reserve); return 0; }
+        if (p==MAP_FAILED) { LOG("DK2iOS: %u MiB pool reservation refused by iOS",candidates_mib[i]); continue; }
+        // The host still needs address space for Metal, malloc and threads.
+        // A small independent VA probe is not a physical RAM allocation.
+        void *host_probe=mmap(NULL,512ull<<20,PROT_NONE,MAP_PRIVATE|MAP_ANON,-1,0);
+        if (host_probe==MAP_FAILED) {
+            munmap(p,reserve);
+            LOG("DK2iOS: %u MiB pool leaves insufficient host VA headroom",candidates_mib[i]);
+            continue;
+        }
+        munmap(host_probe,512ull<<20);
+        if (!dm_kleo_set_memory(reserve,pool)) { munmap(p,reserve); continue; }
         g_as=p; g_reserve=reserve;
-        // pool > available memory usually enables files, but require it explicitly.
         setenv("DM_GUEST_FILE","1",1);
         guest_file_init();
         if (g_gf_n) {
-            LOG("Kleo2iOS: effective %u GiB app pool, %.2f GiB reserved, file-backed",gib,reserve/1073741824.0);
+            LOG("DK2iOS: effective %u MiB app pool, %.2f GiB reserved, file-backed",candidates_mib[i],reserve/1073741824.0);
             return 1;
         }
         munmap(g_as,g_reserve);
+        g_as=NULL;
         dm_kleo_set_memory(0x180000000ull,0x150000000ull);
-        LOG("Kleo2iOS: larger pool file backing refused; rolled back");
-        break;
+        LOG("DK2iOS: %u MiB pool backing refused; rolled back, trying smaller pool",candidates_mib[i]);
     }
     if (explicit_file) setenv("DM_GUEST_FILE","1",1); else unsetenv("DM_GUEST_FILE");
-    LOG("[RED] DK2iOS: no larger pool available; 5.25 GiB pool is known to fail scene allocation. Free 12 GiB and retry.");
+    LOG("[RED] DK2iOS: all larger real VA reservations/backings failed; fallback 5.25 GiB may fail VoxelSceneHeap. See individual reservation results.");
     return 0;
 }
 #endif
@@ -190,7 +212,7 @@ void dm_profile_log(void) {''',report,"Bananza effective memory profile")
         guest_file_init();
 #if TARGET_OS_IPHONE
     }
-    LOG("DK2iOS FH native recovery v5: reserve %#llx pool %#llx backing %s",
+    LOG("DK2iOS FH native recovery v6: reserve %#llx pool %#llx backing %s",
         (unsigned long long)g_reserve,(unsigned long long)dm_profile()->app_pool,g_gf_n?"file":"anonymous");
 #endif'''
     # g_reserve must return to the original 6 GiB after a failed backing attempt.
@@ -290,7 +312,7 @@ def relink(framework,nx,out,manifest):
     report=dict(engine_pin=PIN,shader_chain=CHAIN,changes=changes,guest_sections=after,
                 source_framework_sha256=ORIGINAL,new_framework_sha256=native_sha,
                 game_code_rewritten=False,game_shaders_recompiled=False,
-                memory_recovery="try 9/8/7 GiB real file-backed pool; fallback 5.25 GiB",
+                memory_recovery="adaptive 9 to 5.5 GiB real sparse-backed pool, 3 GiB runtime disk guard and 512 MiB host VA probe; fallback 5.25 GiB",
                 hooklink_memory_source="ee3ce6a02bc737d38795f0a96cce494cee7a799c",
                 requires_device_validation=True)
     (out/"native-report.json").write_text(json.dumps(report,indent=2)+"\n")

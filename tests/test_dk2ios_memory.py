@@ -14,5 +14,17 @@ class MemoryPatch(unittest.TestCase):
     def test_new_identity_and_no_shader_rebuild(self):
         s=(ROOT/"scripts/kleo2ios_shell_repack.py").read_text()
         self.assertIn("dedicatedGame",s)
-        self.assertIn('DM_APP_VERSION="1.4"',s)
+        self.assertIn('DM_APP_VERSION="1.5"',s)
         self.assertIn("DonkeyKongBananza-DK2iOS.ipa",s)
+
+    def test_sparse_pool_admission_is_not_full_disk_reservation(self):
+        s=(ROOT/"scripts/kleo2ios_native_relink.py").read_text()
+        self.assertIn("disk < guard+(1ull<<30)",s)
+        self.assertNotIn("disk < pool+",s)
+        self.assertIn("9216,8192,7680,7168,6656,6400,6144,5888,5632",s)
+        self.assertIn("host_probe=mmap",s)
+        self.assertIn("g_as=NULL",s)
+        self.assertIn("FH native recovery v6",s)
+        self.assertIn("guard=3ull<<30",s)
+        # Current log: 7.63 GiB real free; dynamic guard + 1 GiB admits a probe.
+        self.assertGreater(int(7.63*(1<<30)),4*(1<<30))

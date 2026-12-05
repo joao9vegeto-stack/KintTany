@@ -12,7 +12,7 @@
   "full_engine_migration": "blocked pending matching shader libraries; never bypass shader-chain validation",
   "project": "DK2iOS",
   "legacy_branch": "Kleo2iOS",
-  "backported_runtime_policy": "Full coherent HookLink X3 sparse file memory subsystem with dirty-page accounting and deferred alias reclaim; 3 GiB disk guard; legacy graphics shader ABI",
+  "backported_runtime_policy": "HookLink X3 sparse file backing; adaptive VA pool 9 through 5.5 GiB; 3 GiB dynamic guard; 512 MiB host VA probe; 2s dirty scans under storage pressure; original shader ABI",
   "last_validated_build": {
     "run": 47474205922,
     "commit": "5dc780be7b769d93821b41928819b3a36dddd091",
