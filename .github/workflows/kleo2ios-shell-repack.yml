@@ -1,0 +1,78 @@
+name: Kleo2iOS - launcher and recovery repack (no game shader rebuild)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_drive_id:
+        description: "Drive file ID of the original tested Bananza IPA (not NUP)"
+        required: true
+        type: string
+      source_sha256:
+        description: "SHA-256 of that IPA"
+        required: true
+        type: string
+      memory_profile:
+        description: "9G only with real Extended Virtual Addressing; 6G is diagnostic"
+        type: choice
+        options:
+          - ios26-6g
+          - full-9g
+        default: ios26-6g
+
+permissions:
+  contents: read
+concurrency:
+  group: kleo2ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  repack:
+    if: github.ref == 'refs/heads/Kleo2iOS'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SOURCE_ID: ${{ inputs.source_drive_id }}
+      SOURCE_SHA: ${{ inputs.source_sha256 }}
+      MEMORY_PROFILE: ${{ inputs.memory_profile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate source and install shell-only tools
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Kleo2iOS
+          python -c 'import os,re; assert re.fullmatch(r"[A-Za-z0-9_-]{10,}",os.environ["SOURCE_ID"]); assert re.fullmatch(r"[a-fA-F0-9]{64}",os.environ["SOURCE_SHA"])'
+          python -m py_compile scripts/kleo2ios_shell_repack.py scripts/kleo2ios_game_icon.py
+          python -m pip install google-api-python-client google-auth lz4 backports.zstd fonttools 'capstone>=5,<6'
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodebuild -version
+      - name: Download exact source IPA in 64 MiB chunks
+        run: |
+          set -euo pipefail
+          python scripts/download_drive.py --file-id "$SOURCE_ID" --output "$RUNNER_TEMP/source.ipa" --expected-sha256 "$SOURCE_SHA"
+      - name: Restore original shell toolchain and ABI
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v1.3.0-rc10 https://github.com/LNPANDY/NX2Apple.git "$RUNNER_TEMP/NX2Apple"
+          cd "$RUNNER_TEMP/NX2Apple"
+          python tools/engine.py sync
+          test "$(cat .upstream-ref)" = c78d7375bea9c862679ec294a6a69ff3e22e18d0
+      - name: Build shell only, install game artwork and verify immutable game shader data
+        run: |
+          set -euo pipefail
+          python scripts/kleo2ios_shell_repack.py --source "$RUNNER_TEMP/source.ipa" --nx "$RUNNER_TEMP/NX2Apple" --out "$RUNNER_TEMP/kleo-new" --profile "$MEMORY_PROFILE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kleo2iOS-shell-repack-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/kleo-new/DonkeyKongBananza-Kleo2iOS.ipa
+            ${{ runner.temp }}/kleo-new/build-report.json
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
