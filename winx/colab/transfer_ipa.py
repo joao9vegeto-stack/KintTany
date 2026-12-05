@@ -2,11 +2,46 @@
 import hashlib, json, os, re, time, zipfile
 from pathlib import Path
 import requests
-from run_colab import drive_api, list_children, create_folder, upload_drive_file
+from run_colab import drive_api, list_children, create_folder
 REPO="joao9vegeto-stack/KintTany"
 TITLE="010052002750A000"
 FOLDER="1TpOgIKVs2CXgPuvjCQtZtHA2cvUkgmzF"
 CHUNK=64*1024*1024
+
+def progress(label, done, size, started, initial=0):
+    elapsed=max(time.monotonic()-started,0.001)
+    speed=max(0,done-initial)/elapsed/2**20
+    chunks=(size+CHUNK-1)//CHUNK
+    completed=min(chunks,(done+CHUNK-1)//CHUNK)
+    print(f"{label}: chunk {completed}/{chunks} | {done/size:.1%} | {done/2**20:,.1f}/{size/2**20:,.1f} MiB | {speed:.1f} MiB/s",flush=True)
+
+def upload_verified(drive, ipa, folder, name, expected_sha):
+    from googleapiclient.http import MediaFileUpload
+    size=ipa.stat().st_size
+    md5=hashlib.md5()
+    with ipa.open("rb") as src:
+        for block in iter(lambda:src.read(8<<20),b""): md5.update(block)
+    expected_md5=md5.hexdigest()
+    for existing in list_children(drive,folder):
+        if existing.get("name")==name and int(existing.get("size",0))==size and existing.get("md5Checksum")==expected_md5:
+            print("Drive: IPA idêntica já disponível; upload dispensado.",flush=True)
+            return {"id":existing["id"],"name":name,"size":size,"sha256":expected_sha}
+    print(f"Colab → Drive: upload resumível, chunks de 64 MiB ({CHUNK:,} bytes); {(size+CHUNK-1)//CHUNK} chunks, último pode ser menor.",flush=True)
+    media=MediaFileUpload(str(ipa),mimetype="application/octet-stream",chunksize=CHUNK,resumable=True)
+    request=drive.files().create(body={"name":name,"parents":[folder]},media_body=media,fields="id,name,size,md5Checksum,webViewLink",supportsAllDrives=True)
+    started=time.monotonic()
+    result=None
+    while result is None:
+        status,result=request.next_chunk(num_retries=5)
+        if status is not None:
+            progress("Colab → Drive",int(status.resumable_progress),size,started)
+        if result is not None:
+            progress("Colab → Drive",size,size,started)
+    if int(result.get("size",-1))!=size or result.get("md5Checksum")!=expected_md5:
+        raise RuntimeError("Drive: tamanho ou MD5 divergente; upload não validado.")
+    print(f"Drive: tamanho e MD5 confirmados ({expected_md5}).",flush=True)
+    return {"id":result["id"],"name":name,"size":size,"sha256":expected_sha}
+
 def sha(path):
     h=hashlib.sha256()
     with path.open("rb") as f:
@@ -19,18 +54,36 @@ def transfer(token):
         r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
     runs=get("/actions/workflows/winx.yml/runs",params={"branch":"Winx2iOS","status":"success","per_page":100}).json()["workflow_runs"]
     if not runs: raise RuntimeError("Ainda não existe build Winx2iOS bem-sucedido.")
-    runs.sort(key=lambda x:(x["updated_at"],x["id"]),reverse=True)
+    runs.sort(key=lambda x:(x["run_number"],x["id"]),reverse=True)
     run=runs[0]
     arts=get(f"/actions/runs/{run['id']}/artifacts",params={"per_page":100}).json()["artifacts"]
     valid=[a for a in arts if a["name"]==f"Winx2iOS-WinxClub-{run['run_number']}" and not a["expired"]]
     if len(valid)!=1: raise RuntimeError("O último build não tem exatamente um artefato IPA disponível.")
     art=valid[0]; size=art["size_in_bytes"]; digest=art.get("digest","")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}",digest): raise RuntimeError("GitHub não informou SHA-256 do artefato.")
+    print("="*64,flush=True)
+    print("WINX2IOS — ÚLTIMA IPA BEM-SUCEDIDA LOCALIZADA",flush=True)
+    print(f"Build: #{run['run_number']} | Run ID: {run['id']}",flush=True)
+    print(f"Commit da IPA: {run['head_sha']}",flush=True)
+    print(f"Run: https://github.com/{REPO}/actions/runs/{run['id']}",flush=True)
+    print(f"Commit: https://github.com/{REPO}/commit/{run['head_sha']}",flush=True)
+    print(f"Artefato: {art['name']} (ID {art['id']})",flush=True)
+    print(f"ZIP: {size:,} bytes ({size/2**30:.2f} GiB)",flush=True)
+    print(f"Download e upload: 64 MiB por chunk ({CHUNK:,} bytes); último pode ser menor.",flush=True)
+    print(f"GitHub → Colab: {(size+CHUNK-1)//CHUNK} chunks.",flush=True)
+    print("="*64,flush=True)
     work=Path("/content/winx-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
     archive=work/"artifact.zip"; partial=work/"artifact.zip.part"
     if not archive.exists() or archive.stat().st_size!=size or sha(archive)!=digest[7:]:
         if partial.exists() and partial.stat().st_size>size: partial.unlink()
         done=partial.stat().st_size if partial.exists() else 0
+        # Retome somente ranges completos: uma interrupção pode deixar meio chunk.
+        if done<size and done%CHUNK:
+            done=done//CHUNK*CHUNK
+            with partial.open("r+b") as out: out.truncate(done)
+        initial=done
+        started=time.monotonic()
+        if initial: print(f"Retomando download em {initial/2**20:,.0f} MiB já armazenados.",flush=True)
         while done<size:
             end=min(size,done+CHUNK)-1
             for attempt in range(5):
@@ -48,10 +101,13 @@ def transfer(token):
                         with partial.open("r+b") as out:out.truncate(done)
                     if attempt==4:raise
                     time.sleep(2**attempt)
-            done=end+1;print(f"GitHub → Colab: {done/size:.1%} ({done/2**30:.2f} GiB)",flush=True)
+            done=end+1;progress("GitHub → Colab",done,size,started,initial)
         if sha(partial)!=digest[7:]:
             partial.unlink();raise RuntimeError("SHA-256 do artefato divergente")
         partial.replace(archive)
+        print("ZIP: SHA-256 confirmado.",flush=True)
+    else:
+        print("ZIP completo já presente e verificado; download dispensado.",flush=True)
     with zipfile.ZipFile(archive) as z:
         names=z.namelist()
         ipas=[n for n in names if n.endswith(".ipa") and not n.endswith("/")]
@@ -78,7 +134,9 @@ def transfer(token):
     dirs=[x for x in list_children(drive,FOLDER) if x["name"]=="ipa" and x.get("mimeType")=="application/vnd.google-apps.folder"]
     if len(dirs)>1:raise RuntimeError("Pasta ipa ambígua")
     folder=dirs[0]["id"] if dirs else create_folder(drive,"ipa",FOLDER)
-    name=f"Winx2iOS-run{run['id']}-{report['ipa_sha256'][:12]}.ipa"
-    result=upload_drive_file(drive,ipa,folder,name)
+    print(f"IPA validada: {ipa.stat().st_size:,} bytes | SHA-256: {report['ipa_sha256']}",flush=True)
+    name=f"Winx2iOS-build{run['run_number']}-run{run['id']}-{run['head_sha'][:12]}-{report['ipa_sha256'][:12]}.ipa"
+    result=upload_verified(drive,ipa,folder,name,report["ipa_sha256"])
+    print(f"Drive: https://drive.google.com/file/d/{result['id']}/view",flush=True)
     print("IPA verificada:",result,"\nRun:",run["id"],"Commit:",run["head_sha"],flush=True)
     return result
