@@ -148,14 +148,38 @@ def patch_theme(nx):
         s=s.replace(old,new)
     p.write_text(s)
 
+def patch_single_game_ui(nx):
+    p=nx/"frontend-ios/Sources/ShellUI/PortraitLibrary.swift"
+    s=p.read_text()
+    old="return wide ? min(tall * 0.42, size.width * 0.62) : tall * 0.42"
+    new="return games.count == 1 ? tall * 0.72 : (wide ? min(tall * 0.42, size.width * 0.62) : tall * 0.42)"
+    if s.count(old)!=1: raise ValueError("unexpected hero height")
+    s=s.replace(old,new,1)
+    old="""                    gridHeading
+                }
+                collection.padding(.top, includesHero ? 12 : short ? 6 : 14)
+                recent.padding(.top, 34)"""
+    new="""                    if games.count > 1 { gridHeading }
+                }
+                if games.count > 1 {
+                    collection.padding(.top, includesHero ? 12 : short ? 6 : 14)
+                    recent.padding(.top, 34)
+                }"""
+    if s.count(old)!=1: raise ValueError("unexpected portrait collection layout")
+    p.write_text(s.replace(old,new,1))
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--source",type=Path,required=True)
     ap.add_argument("--nx",type=Path,required=True)
     ap.add_argument("--out",type=Path,required=True)
     ap.add_argument("--profile",choices=PROFILES,default="ios26-6g")
+    ap.add_argument("--native-relink",action="store_true")
+    ap.add_argument("--modern-nx",type=Path,required=True)
     a=ap.parse_args()
-    nx=a.nx.resolve(); out=a.out.resolve(); src=a.source.resolve()
+    nx=a.nx.resolve(); modern=a.modern_nx.resolve(); out=a.out.resolve(); src=a.source.resolve()
+    assert (modern/".upstream-ref").read_text().strip()=="2b67b381940b47a95b00a6630a0740304e8727f7"
+    assert subprocess.check_output(["git","-C",str(modern),"rev-parse","HEAD"],text=True).strip()=="f1d578f707cefb2f61e1bc5e77aa1a2004441acd"
     out.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(src) as z:
         source_root,m,before,executable_before,audit=inspect_source(z)
@@ -177,17 +201,35 @@ def main():
         return framework/rel
     patch_profile(member("profile"),a.profile)
     changes=patch_launcher(member("launcher"))
-    # Build just the shell. Keep the original framework and all protected game resources.
-    patch_theme(nx)
+    native_report=None
+    if a.native_relink:
+        from kleo2ios_native_relink import relink
+        data=json.loads(member("launcher").read_text())
+        data["settings"].append(dict(env="DM_KLEO_MEMORY_MODE",kind="choice",section="Performance",label="Memória do jogo",note="Auto tenta 9, 8 ou 7 GiB em arquivos; retorna ao perfil de 6 GiB se o iOS recusar. Requer 10 GiB livres para a tentativa.",default="auto",options=[["auto","Automática (recuperação)"],["6g","6 GiB (compatibilidade)"]]))
+        member("launcher").write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
+        native_report=relink(framework,nx,out,m)
+    # Conventional catalogue filenames, not a manifest-only icon alias.
+    art=out/"official-square.jpg"
+    icon=prepare(art)
+    run(["sips","-s","format","png","-z","512","512",str(art),"--out",str(framework/"icon.png")])
+    shutil.copy2(art,framework/"banner.jpg")
+    m["icon"]="icon.png"
+    m["console"]="switch2"
+    m["gfx_api"]="nvn"
+    (framework/"game.manifest.json").write_text(json.dumps(m,indent=2)+"\n")
+    fp=framework/"Info.plist"
+    fi=plistlib.loads(fp.read_bytes()); fi["CFBundleIconFile"]="icon.png"; fp.write_bytes(plistlib.dumps(fi))
+    patch_theme(modern)
+    patch_single_game_ui(modern)
     shell=out/"shell-project"
     env=dict(os.environ,SHELL_DIR=str(shell),DM_SHELL_FRAMEWORKS=str(framework),
-             DM_SHELL_PACKAGE=str(nx/"frontend-ios"),DM_SHELL_NAME="NX2Apple",
+             DM_SHELL_PACKAGE=str(modern/"frontend-ios"),DM_ENGINE_DIR=str(modern/"engine"),DM_SHELL_NAME="Donkey Kong Bananza",
              DM_BUNDLE_ID="org.nxnative.shell",
-             DM_APP_VERSION="1.1",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
+             DM_APP_VERSION="1.2",DM_TEAM_ID="0000000000",FONT_PY=os.sys.executable,
              STD_FONT="/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
     shell.mkdir()
-    subprocess.run(["bash",str(nx/"engine/dm/ios/tools/build_shell.sh"),"--build"],
-                   cwd=nx/"engine",env=env,check=True)
+    subprocess.run(["bash",str(modern/"frontend-ios/Shell/build_shell.sh"),"--build"],
+                   cwd=modern,env=env,check=True)
     app=shell/"dd/Build/Products/Release-iphoneos/DmShell.app"
     if not (app/"DmShell").is_file(): raise ValueError("shell build did not produce app")
     ent=shell/"Gen/DmShell.entitlements"
@@ -197,15 +239,8 @@ def main():
     target=app/FW
     if target.exists(): shutil.rmtree(target)
     shutil.copytree(framework,target,symlinks=True)
-    # Install original Nintendo art using exact title ID, no generic fallback.
-    art=out/"official-square.jpg"
-    icon=prepare(art)
     icon_entries=install(app,art)
-    # Use the same official square art in the launcher catalogue, too.
-    icon_rel="bananza-icon.png"
-    run(["sips","-s","format","png","-z","512","512",str(art),"--out",str(target/icon_rel)])
-    m["icon"]=icon_rel
-    (target/"game.manifest.json").write_text(json.dumps(m,indent=2)+"\n")
+    assert (target/"icon.png").is_file() and (target/"banner.jpg").is_file()
     pl=app/"Info.plist"; info=plistlib.loads(pl.read_bytes())
     info["CFBundleDisplayName"]="Donkey Kong Bananza"
     pl.write_bytes(plistlib.dumps(info))
@@ -252,11 +287,16 @@ def main():
             with z.open(ROOT+"/"+n) as f:
                 if digest(f)!=h: raise ValueError("icon not retained in IPA")
     report=dict(title_id=TITLE,shader_chain=CHAIN,profile=a.profile,
+                nx2apple_shell_tag="v1.5.3",nx2apple_shell_commit="f1d578f707cefb2f61e1bc5e77aa1a2004441acd",
+                nxnative_shell_pin="2b67b381940b47a95b00a6630a0740304e8727f7",
+                hooklink_reference_head="c514da9d96dc7e7f02fe27bbd0f5f0727ea7cc25",
+                hooklink_reference_engine="ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+                native_abi_note="legacy shader ABI preserved; full newer-engine migration needs compatible shaders",
                 shader_libraries_recompiled=False,shader_resources_verified=len(before),
                 guest_sections_preserved=True,original_framework_sha256=executable_before,
                 launcher_changes=changes,icon=icon,source_ipa=str(src),ipa_size=output.stat().st_size,
                 source_audit=audit, commit=os.environ.get("GITHUB_SHA"), run_id=os.environ.get("GITHUB_RUN_ID"),
-                crash_fixed=False,device_validation_required=True)
+                native_relink=native_report,crash_fixed=False,device_validation_required=True)
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
 if __name__=="__main__": main()

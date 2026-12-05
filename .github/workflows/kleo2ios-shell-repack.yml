@@ -1,4 +1,4 @@
-name: Kleo2iOS - recovered LiveContainer IPA (no shader rebuild)
+name: Kleo2iOS - native FH recovery (no game shader rebuild)
 on:
   push:
     branches: [Kleo2iOS]
@@ -12,7 +12,7 @@ jobs:
   repack:
     if: github.ref == 'refs/heads/Kleo2iOS'
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -29,7 +29,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Kleo2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile scripts/kleo2ios_shell_repack.py scripts/kleo2ios_game_icon.py
+          python -m py_compile scripts/kleo2ios_shell_repack.py scripts/kleo2ios_game_icon.py scripts/kleo2ios_native_relink.py
           python -m pip install google-api-python-client google-auth lz4 backports.zstd fonttools 'capstone>=5,<6'
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodebuild -version
@@ -59,22 +59,34 @@ jobs:
           (base/"kleo-new/source-audit.json").write_text(json.dumps(audit,indent=2))
           print("RECOVERED_SOURCE_OK",json.dumps(audit),flush=True)
           PY
-      - name: Restore original shell ABI
+      - name: Restore legacy renderer ABI and sync modern NX2Apple v1.5.3 shell
         run: |
           set -euo pipefail
           git clone --depth 1 --branch v1.3.0-rc10 https://github.com/LNPANDY/NX2Apple.git "$RUNNER_TEMP/NX2Apple"
           cd "$RUNNER_TEMP/NX2Apple"
           python tools/engine.py sync
           test "$(cat .upstream-ref)" = c78d7375bea9c862679ec294a6a69ff3e22e18d0
-      - name: Rebuild only launcher and repack immutable game shader data
+          git clone --depth 1 --branch v1.5.3 https://github.com/LNPANDY/NX2Apple.git "$RUNNER_TEMP/NX2Apple-modern"
+          cd "$RUNNER_TEMP/NX2Apple-modern"
+          test "$(git rev-parse HEAD)" = f1d578f707cefb2f61e1bc5e77aa1a2004441acd
+          test "$(cat .upstream-ref)" = 2b67b381940b47a95b00a6630a0740304e8727f7
+          python tools/engine.py sync
+          grep -F 'da51882ee408' engine/dm/gfx/nvn/dmsh_chain.h
+          echo "FH renderer remains on chain 89f44f9b6bb0; shell v1.5.3 is independent."
+          cat "$GITHUB_WORKSPACE/kleo2ios-engine-lock.json"
+      - name: Relink native FH host, rebuild launcher, preserve game shaders
         run: |
           set -euo pipefail
-          python scripts/kleo2ios_shell_repack.py --source "$RUNNER_TEMP/source.ipa" --nx "$RUNNER_TEMP/NX2Apple" --out "$RUNNER_TEMP/kleo-new" --profile ios26-6g
+          python scripts/kleo2ios_shell_repack.py --source "$RUNNER_TEMP/source.ipa" --nx "$RUNNER_TEMP/NX2Apple" --out "$RUNNER_TEMP/kleo-new" --profile ios26-6g --native-relink --modern-nx "$RUNNER_TEMP/NX2Apple-modern"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Kleo2iOS-recovery-audit-${{ github.run_number }}
-          path: ${{ runner.temp }}/kleo-new/source-audit.json
+          path: |
+            ${{ runner.temp }}/kleo-new/source-audit.json
+            ${{ runner.temp }}/kleo-new/native-xcodebuild.log
+            ${{ runner.temp }}/kleo-new/shell-project/build.log
+            ${{ runner.temp }}/kleo-new/native-report.json
           if-no-files-found: warn
           retention-days: 30
       - uses: actions/upload-artifact@v4
@@ -83,6 +95,7 @@ jobs:
           path: |
             ${{ runner.temp }}/kleo-new/DonkeyKongBananza-Kleo2iOS.ipa
             ${{ runner.temp }}/kleo-new/build-report.json
+            ${{ runner.temp }}/kleo-new/native-report.json
           compression-level: 0
           retention-days: 30
           if-no-files-found: error

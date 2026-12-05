@@ -1,0 +1,13 @@
+{
+  "hooklink_head": "c514da9d96dc7e7f02fe27bbd0f5f0727ea7cc25",
+  "hooklink_engine": "ee3ce6a02bc737d38795f0a96cce494cee7a799c",
+  "hooklink_chain": "b6112b954691",
+  "modern_nx2apple_tag": "v1.5.3",
+  "modern_nx2apple_commit": "f1d578f707cefb2f61e1bc5e77aa1a2004441acd",
+  "modern_nxnative_pin": "2b67b381940b47a95b00a6630a0740304e8727f7",
+  "modern_shader_chain": "da51882ee408",
+  "recovery_renderer_pin": "c78d7375bea9c862679ec294a6a69ff3e22e18d0",
+  "recovery_shader_chain": "89f44f9b6bb0",
+  "recompile_game_shaders": false,
+  "full_engine_migration": "blocked pending matching shader libraries; never bypass shader-chain validation"
+}
