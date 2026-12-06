@@ -1,17 +1,17 @@
-name: "D2DE2iOS - Darksiders II: Deathinitive Edition iOS 26"
+name: "Bay2iOs - Bayonetta 2 iOS 26"
 on:
   push:
-    branches: [D2DE2iOS]
-    paths: ['darksiders2/handoff.json']
+    branches: [Bay2iOs]
+    paths: ['bay2/handoff.json']
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: darksiders2-build-${{ github.ref }}
+  group: bay2-build-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    if: github.ref == 'refs/heads/D2DE2iOS'
+    if: github.ref == 'refs/heads/Bay2iOs'
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -37,30 +37,30 @@ jobs:
           import requests
           import googleapiclient.discovery
           import google.auth
-          print("Darksiders II: Deathinitive Edition validation Python imports OK")
+          print("Bayonetta 2 validation Python imports OK")
           PY
       - name: Validate Colab identity, engine and game inputs
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = "refs/heads/D2DE2iOS"
+          test "$GITHUB_REF" = "refs/heads/Bay2iOs"
           test "$(cat .upstream-ref)" = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
-          python3 -m py_compile darksiders2/colab/romfs_identity.py darksiders2/scripts/launcher_settings.py
-          python3 -m py_compile darksiders2/port_stages.py darksiders2/scripts/mac_capture.py darksiders2/drive_chunks.py darksiders2/colab/source_archive.py darksiders2/colab/prepare_linux.py darksiders2/colab/run_colab.py darksiders2/scripts/prepare_actions.py darksiders2/scripts/build_shared.py darksiders2/colab/archive_ingest.py
-          python3 -m unittest discover -s darksiders2/tests -p "test_*.py" -v
+          python3 -m py_compile bay2/colab/romfs_identity.py bay2/scripts/launcher_settings.py
+          python3 -m py_compile bay2/port_stages.py bay2/scripts/mac_capture.py bay2/drive_chunks.py bay2/colab/source_archive.py bay2/colab/prepare_linux.py bay2/colab/run_colab.py bay2/scripts/prepare_actions.py bay2/scripts/build_shared.py bay2/colab/archive_ingest.py
+          python3 -m unittest discover -s bay2/tests -p "test_*.py" -v
           python3 - <<'PY'
           from pathlib import Path
           import re, json, uuid
-          d=json.loads(Path('darksiders2/handoff.json').read_text())
+          d=json.loads(Path('bay2/handoff.json').read_text())
           p=d['prepared']
-          assert d['project'] == d['branch'] == d['source_ref'] == 'D2DE2iOS'
-          assert d['title_id'] == p['title_id'] == '010071800BA98000'
+          assert d['project'] == d['branch'] == d['source_ref'] == 'Bay2iOs'
+          assert d['title_id'] == p['title_id'] == '01007960049A0000'
           assert d['package_version'] == p['package_version']
-          assert d['package_version'] == 'v0'
+          assert re.fullmatch(r'v[1-9][0-9]*', d['package_version'])
           assert p['base_content_version'] == 0
           assert p['update_content_version'] == int(d['package_version'][1:])
           assert p['input_package_count'] == p['input_nsp_count'] and p['input_xci_count'] == 0
-          assert p['input_update_count'] == 0 and p['input_dlc_count'] == 0 and p['input_package_count'] == 1
+          assert p['input_update_count'] == 1 and p['input_dlc_count'] == 0 and p['input_package_count'] == 2
           assert d['engine_pin'] == p['engine_pin'] == Path('.upstream-ref').read_text().strip()
           assert re.fullmatch(r'[0-9a-f]{40}', d['source_commit'])
           uuid.UUID(d['request_id'])
@@ -68,11 +68,14 @@ jobs:
           assert isinstance(additional, list)
           assert sorted(x['version'] for x in additional) == sorted(
               set(p['shader_versions']) - {d['package_version']})
-          for item in (d['source_files']['base'], 
+          assert p['translation']['language'] == 'pt-BR' and p['translation']['file_count'] > 0
+          assert p['translation']['sha256'] == d['game_data']['romfs']['sha256']
+          assert p['translation']['zip_sha256'] == d['source_files']['translation']['sha256']
+          for item in (d['source_files']['base'], d['source_files']['update'], d['source_files']['translation'], 
                        *d['source_files']['dlcs'], d['work_archive'], d['game_data']['romfs'], *additional, *d['game_data']['aoc']):
               assert item['id'] and int(item['size']) > 0
               assert re.fullmatch(r'[0-9a-f]{64}',item['sha256'])
-          assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 1 and p['input_dlc_nsp_count'] == 0
+          assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 2 and p['input_dlc_nsp_count'] == 0
           assert not d['game_data']['aoc'] and not p['aoc_images']
           assert p['graphics'] in ('nvn','gl','vulkan')
           assert isinstance(p['source_capture_flags'], list)
@@ -89,7 +92,7 @@ jobs:
           else:
               assert p['shader_split_stage'] == 'metal_deferred'
               assert p['shader_package_key'] is None
-          print('D2DE2iOS metadata verified:', d['title_id'], d['package_version'],
+          print('Bay2iOs metadata verified:', d['title_id'], d['package_version'],
                 'Linux shader work:', p['shader_split_stage'], 'Mac-only:', p['mac_host_stages'])
           PY
       - name: Validate patch queue before expensive macOS dependencies
@@ -141,43 +144,37 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
-          python3 darksiders2/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/darksiders2/handoff.json" --destination "$RUNNER_TEMP/darksiders2"
-      - name: Download verified shader seed from successful D2DE2iOS run 47600606719
-        env:
-          GH_TOKEN: ${{ github.token }}
+          python3 bay2/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/bay2/handoff.json" --destination "$RUNNER_TEMP/bay2"
+      - name: Compile Bayonetta 2 Metal shaders and build thin iOS IPA
         run: |
           set -euo pipefail
-          gh run download 47600606719 --repo "$GITHUB_REPOSITORY" --name D2DE2iOS-DarksidersII-2 --dir "$RUNNER_TEMP/darksiders2-shader-seed"
-      - name: Reuse compiled Metal shaders and rebuild native FPS framework and thin IPA
-        run: |
-          set -euo pipefail
-          python3 darksiders2/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/darksiders2/actions-input.json" --output "$RUNNER_TEMP/darksiders2-output" --reuse-shaders-from "$RUNNER_TEMP/darksiders2-shader-seed"
-      - name: Publish D2DE2iOS IPA and report
+          python3 bay2/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/bay2/actions-input.json" --output "$RUNNER_TEMP/bay2-output"
+      - name: Publish Bay2iOs IPA and report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: D2DE2iOS-DarksidersII-${{ github.run_number }}
+          name: Bay2iOs-Bayonetta2-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/darksiders2-output/D2DE2iOS-DarksidersII.ipa
-            ${{ runner.temp }}/darksiders2-output/build-report.json
+            ${{ runner.temp }}/bay2-output/Bay2iOs-Bayonetta2.ipa
+            ${{ runner.temp }}/bay2-output/build-report.json
           if-no-files-found: error
           retention-days: 14
       - name: Preserve native shader and runtime diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: D2DE2iOS-capture-diagnostics-${{ github.run_number }}
+          name: Bay2iOs-capture-diagnostics-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/darksiders2/work/logs/vk_capture.log
-            ${{ runner.temp }}/darksiders2/work/logs/vk_shaders.log
+            ${{ runner.temp }}/bay2/work/logs/vk_capture.log
+            ${{ runner.temp }}/bay2/work/logs/vk_shaders.log
           if-no-files-found: warn
           retention-days: 14
       - name: Preserve failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: D2DE2iOS-failure-${{ github.run_number }}
+          name: Bay2iOs-failure-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/darksiders2/work/logs/
-            ${{ runner.temp }}/darksiders2-output/build-report.json
+            ${{ runner.temp }}/bay2/work/logs/
+            ${{ runner.temp }}/bay2-output/build-report.json
           if-no-files-found: warn
           retention-days: 14

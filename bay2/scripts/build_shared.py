@@ -21,13 +21,13 @@ import sys
 import zipfile
 from pathlib import Path
 
-TITLE_ID = "010071800BA98000"
-NX2APPLE_REF = "D2DE2iOS"
+TITLE_ID = "01007960049A0000"
+NX2APPLE_REF = "Bay2iOs"
 ENGINE_PIN = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
 
 
 def fail(message: str) -> None:
-    raise SystemExit("[D2DE2iOS] ERROR: " + message)
+    raise SystemExit("[Bay2iOs] ERROR: " + message)
 
 
 def run(command, cwd=None, env=None) -> None:
@@ -40,7 +40,7 @@ def load_builder(engine: Path):
     for path in (engine / "dm/tools", engine / "dm/games", engine / "dm/gfx/tools", engine / "scripts"):
         sys.path.insert(0, str(path))
     script = engine / "scripts" / "build_ipa_from_nsp.py"
-    spec = importlib.util.spec_from_file_location("darksiders2_nxnative_builder", script)
+    spec = importlib.util.spec_from_file_location("bay2_nxnative_builder", script)
     if spec is None or spec.loader is None:
         fail(f"could not load the pinned NXNative helpers: {script}")
     module = importlib.util.module_from_spec(spec)
@@ -59,11 +59,11 @@ def load_builder(engine: Path):
 
 
 def validate_workspace(d, work, nx, builder, gp):
-    if d.get("project") != "D2DE2iOS" or d.get("title_id") != TITLE_ID:
+    if d.get("project") != "Bay2iOs" or d.get("title_id") != TITLE_ID:
         fail("wrong prepared game")
     if d.get("engine_pin") != ENGINE_PIN or (nx / ".upstream-ref").read_text().strip() != ENGINE_PIN:
         fail("engine pin mismatch")
-    prep = json.loads((work / "darksiders2-linux-prep.json").read_text())
+    prep = json.loads((work / "bay2-linux-prep.json").read_text())
     for key in ("title_id", "package_version", "engine_pin", "graphics", "shader_chain",
                 "shader_package_key", "modules", "provisional", "shader_split_stage",
                 "mac_host_stages", "source_capture_flags", "shader_versions",
@@ -112,7 +112,7 @@ def validate_workspace(d, work, nx, builder, gp):
 def reuse_proven_nvn_shaders(seed: Path, work: Path, profile, prepared: dict, chain: str) -> Path:
     """Restore compiled shaders from the successful IPA, not from a new compiler."""
     report = json.loads((seed / "build-report.json").read_text())
-    expected = {"project": "D2DE2iOS", "title_id": TITLE_ID, "package_version": "v0",
+    expected = {"project": "Bay2iOs", "title_id": TITLE_ID, "package_version": prepared["package_version"],
                 "engine_pin": ENGINE_PIN, "shader_chain": chain, "graphics": "nvn",
                 "github_sha": "48eab8f66f5f4386903b9aa67b7bec30276c4789"}
     for k, v in expected.items():
@@ -145,7 +145,7 @@ def reuse_proven_nvn_shaders(seed: Path, work: Path, profile, prepared: dict, ch
                     fail(f"Previous shader table missing: {name}")
                 continue
             (Path(profile.dir) / name).write_bytes(z.read(member))
-    print("[D2DE2iOS] Reused verified compiled Metal shader image and tables from run 47600606719; no shader recompilation.", flush=True)
+    print("[Bay2iOs] Reused verified compiled Metal shader image and tables; no shader recompilation.", flush=True)
     return ios
 
 
@@ -173,11 +173,11 @@ def stage_nvn_shader_payload(ios: Path, framework: Path, chain: str) -> dict:
               "bytes": destination.stat().st_size,
               "sha256": digest.hexdigest()}
     result = dict(record, files=[record], library_source=str(source))
-    print("[D2DE2iOS] Bundled compiled NVN shaders into framework:", result, flush=True)
+    print("[Bay2iOs] Bundled compiled NVN shaders into framework:", result, flush=True)
     return result
 
 
-def configure_darksiders2_frame_rate_menu(framework: Path) -> None:
+def configure_bay2_frame_rate_menu(framework: Path) -> None:
     """The real engine FPS target and direct A/B swap, shared with IPA repack."""
     manifest_path = framework / "game.manifest.json"
     if not manifest_path.is_file():
@@ -185,14 +185,14 @@ def configure_darksiders2_frame_rate_menu(framework: Path) -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     rel = manifest.get("launcher")
     if manifest.get("title_id", "").upper() != TITLE_ID or rel != "dm/launcher.json":
-        fail("D2DE2iOS manifest has unexpected launcher location or identity")
+        fail("Bay2iOs manifest has unexpected launcher location or identity")
     path = framework / rel
     if not path.is_file():
         fail(f"framework missing launcher settings: {path}")
     from launcher_settings import configure_launcher
     data = configure_launcher(json.loads(path.read_text(encoding="utf-8")))
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print("[D2DE2iOS] FPS 30/60 target, per-game native controller mapping retained.", flush=True)
+    print("[Bay2iOs] FPS 30/60 target, per-game native controller mapping retained.", flush=True)
 
 
 def stage_layer_shader_payload(ios: Path, framework: Path, graphics: str) -> dict:
@@ -246,7 +246,7 @@ def main() -> None:
     work = Path(prepared["work_dir"]).resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    # The current D2DE2iOS/NX2Apple Shell lives here, NOT in dm/ios/tools/build_shell.sh.
+    # The current Bay2iOs/NX2Apple Shell lives here, NOT in dm/ios/tools/build_shell.sh.
     shell_script = nx / "frontend-ios" / "Shell" / "build_shell.sh"
     if not shell_script.is_file():
         fail(f"modern frontend-ios Shared Shell script missing: {shell_script}")
@@ -310,7 +310,7 @@ def main() -> None:
                 fixed=bool(facts.get("gl_fixed", (False, ""))[0]))
         elif gfx == "vulkan":
             # Use NXNative's native Vulkan capture and all source shader inputs;
-            # Dagor/Blades of Time hash lists are not relevant to Darksiders II: Deathinitive Edition.
+            # Dagor/Blades of Time hash lists are not relevant to Bayonetta 2.
             ios = builder.build_vk_shaders(
                 py, engine,
                 [builder.rfs.source(version), version / "ExeFS/main", *extra_roots],
@@ -322,13 +322,13 @@ def main() -> None:
         finish_jit_if_needed(builder, engine, version, patched, work, env,
                              logs, profile, prep, py)
         control = builder.languages_control(version)
-        display_name = nacp.name(control) or "Darksiders II: Deathinitive Edition"
+        display_name = nacp.name(control) or "Bayonetta 2"
         display_version = nacp.version(version / "control.nacp") or "1.0.0"
-        language = builder.game_language("pt-BR", False, nacp.languages(control))
-        print("Requested pt-BR; control languages:", nacp.languages(control), "| selected:", language, flush=True)
+        language = builder.game_language("en-US", False, nacp.languages(control))
+        print("PT-BR text comes from verified RomFS; base language selected from control languages:", nacp.languages(control), "| selected:", language, flush=True)
         icon = next((p for p in (version / "icon.jpg", work / "extract" / "v0" / "icon.jpg") if p.is_file()), None)
         if icon is None:
-            fail("Original Darksiders II control icon not found in update or base extraction; generic icon is forbidden")
+            fail("Original Bayonetta 2 control icon not found in update or base extraction; generic icon is forbidden")
         icon_sha = hashlib.sha256(icon.read_bytes()).hexdigest()
         fw_root = output / "frameworks"
         shutil.rmtree(fw_root, ignore_errors=True)
@@ -348,7 +348,7 @@ def main() -> None:
         })
         ipa_env["DM_ICON"] = str(icon)
         ipa_env["DM_RENDER_SCALE"] = "1.0"
-        print("[D2DE2iOS] Building Darksiders II: Deathinitive Edition framework without RomFS/NSP/keys...")
+        print("[Bay2iOs] Building Bayonetta 2 framework without RomFS/NSP/keys...")
         run(["bash", str(engine / "dm/ios/tools/build_ipa.sh")], cwd=engine, env=ipa_env)
         framework_name = f"DmGame{TITLE_ID}.framework"
         fw = fw_root / framework_name
@@ -362,7 +362,7 @@ def main() -> None:
         for rel in (exe, "profile.tsv", "dm/shader_map.tsv"):
             if not (fw / rel).is_file():
                 fail(f"missing framework component {rel}")
-        configure_darksiders2_frame_rate_menu(fw)
+        configure_bay2_frame_rate_menu(fw)
         # The framework-only builder removes msl/, but the iOS Shell requires
         # it unless a DMMSLTR1 trailer was appended to the external RomFS.
         # Never declare an IPA successful with only shader_map.tsv.
@@ -384,9 +384,9 @@ def main() -> None:
             "DM_SHELL_FRAMEWORKS": str(fw),
             "DM_SHELL_PACKAGE": str(nx / "frontend-ios"),
             "DM_ENGINE_DIR": str(engine),
-            "DM_SHELL_NAME": "Darksiders II: Deathinitive Edition",
+            "DM_SHELL_NAME": "Bayonetta 2",
             "DM_SHELL_ICON": str(icon),
-            "DM_BUNDLE_ID": "org.nxnative.darksiders2.010071800ba98000",
+            "DM_BUNDLE_ID": "org.nxnative.bay2.01007960049a0000",
             "DM_APP_VERSION": display_version, "DM_TEAM_ID": "0000000000",
             "DM_XCODE_DERIVED_DATA": str(shell_dd), "FONT_PY": py,
             "STD_FONT": "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
@@ -400,7 +400,7 @@ def main() -> None:
             fail("Shell app missing")
         generated_icon = shell_dir / "Gen" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon.png"
         if not generated_icon.is_file() or not (app / "Assets.car").is_file():
-            fail("Original Darksiders II AppIcon was not compiled by Xcode")
+            fail("Original Bayonetta 2 AppIcon was not compiled by Xcode")
         app_info = plistlib.loads((app / "Info.plist").read_bytes())
         primary = app_info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
         if primary.get("CFBundleIconName") != "AppIcon" or not primary.get("CFBundleIconFiles"):
@@ -416,7 +416,7 @@ def main() -> None:
             fail("iOS memory entitlement file missing")
         installed = sorted((app / "Frameworks").glob("*.framework"))
         if not any(x.name == framework_name for x in installed):
-            fail("Darksiders II: Deathinitive Edition framework not embedded in shell")
+            fail("Bayonetta 2 framework not embedded in shell")
         for item in shader_payload["files"]:
             bundled_shader = app / "Frameworks" / framework_name / item["path"]
             if not bundled_shader.is_file() or bundled_shader.stat().st_size != item["bytes"]:
@@ -428,7 +428,7 @@ def main() -> None:
         run(["codesign", "--force", "--sign", "-", "--entitlements", str(ent),
              "--timestamp=none", str(app)])
         run(["codesign", "--verify", "--deep", "--strict", str(app)])
-        ipa = output / "D2DE2iOS-DarksidersII.ipa"
+        ipa = output / "Bay2iOs-Bayonetta2.ipa"
         run([py, str(engine / "dm/ios/tools/pack_ipa.py"), str(ipa), "--no-reuse",
              f"Payload/DmShell.app={app}"], cwd=engine)
         with zipfile.ZipFile(ipa) as archive:
@@ -477,7 +477,7 @@ def main() -> None:
             for block in iter(lambda:stream.read(8<<20),b""):
                 ipa_digest.update(block)
         report = {
-            "project": "D2DE2iOS", "game": display_name, "title_id": TITLE_ID,
+            "project": "Bay2iOs", "game": display_name, "title_id": TITLE_ID,
             "package_version": prepared["package_version"], "engine_pin": ENGINE_PIN,
             "graphics": gfx, "provisional_profile": prep["provisional"],
             "shader_chain": actual_chain, "framework": framework_name,
@@ -494,15 +494,14 @@ def main() -> None:
             "github_sha": os.getenv("GITHUB_SHA"), "run_id": os.getenv("GITHUB_RUN_ID"),
             "ios_deployment_target": "26.0",
             "app_icon": icon_report,
-            "requested_language": "pt-BR", "selected_language": language,
-            "runtime_validation": {"fps_cap": "native Oblivion interval and dynamic-resolution thresholds; device timing validation pending"},
+            "requested_language": "pt-BR", "selected_language": language, "translation": prep["translation"],
+            "runtime_validation": {"fps_cap": "30/60 runtime target; native frame pacing and device performance not yet validated"},
             "reused_compiled_shaders": bool(args.reuse_shaders_from),
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
-                                  "native_interval_patch": "173e2edea9e5d9408b125f2cb3436422",
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},
             "controller_mapping": "Shared Shell per-game PadMap; A/B and X/Y individually",
-            "romfs_in_ipa": False, "dlc_count": prep["input_dlc_count"], "aoc_count": len(prep["aoc_images"]), "update_count": 0,
+            "romfs_in_ipa": False, "dlc_count": prep["input_dlc_count"], "aoc_count": len(prep["aoc_images"]), "update_count": prep["input_update_count"],
             "external_romfs": prepared["game_data"]["folder_url"],
             "external_aoc": prepared["game_data"].get("aoc", []),
             "signature": "ad-hoc: sideload resign required",

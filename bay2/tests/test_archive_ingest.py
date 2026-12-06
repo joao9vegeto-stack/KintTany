@@ -17,7 +17,7 @@ class ExtractTests(unittest.TestCase):
     def test_existing_unrar_preferred_and_xci_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            for i in range(1,4): (root/f"base.part{i}.rar").write_bytes(b"Rar!"+b"0"*100)
+            for i in range(1,5): (root/f"base.part{i}.rar").write_bytes(b"Rar!"+b"0"*100)
             def run(command,directory,label):
                 self.assertEqual(command[0],"/usr/bin/unrar")
                 (directory/"base.nsp").write_bytes(b"PFS0"+b"0"*256)
