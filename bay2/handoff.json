@@ -1,0 +1,127 @@
+{
+  "format": 1,
+  "project": "Bay2iOs",
+  "branch": "Bay2iOs",
+  "request_id": "de2ab4db-a5af-4305-a9e4-e3237ab45036",
+  "title_id": "01007960049A0000",
+  "package_version": "v131072",
+  "source_ref": "Bay2iOs",
+  "source_files": {
+    "base": {
+      "id": "1RM8UUK7v-cvKFfHPbK63JD0fBe1B8tYI",
+      "name": "base.nsp",
+      "size": 13323039499,
+      "sha256": "408dc2abf8a44d9a7e633786720377a8e7748b39e349f5e6057f93678f5ae718"
+    },
+    "update": {
+      "id": "1JxRozy4UjWfQGoqvg9-i-LReRZ0AXxlS",
+      "name": "update.nsp",
+      "size": 173389791,
+      "sha256": "69f53b18854914eccbbf3528e99959fd8c127e3c0e8a7d05a29144a6f9526d6c"
+    },
+    "dlcs": [],
+    "translation": {
+      "id": "1PT4PZMigLxd9lgLfYWepSZ70-NBjrFCB",
+      "name": "translation.zip",
+      "size": 419764691,
+      "sha256": "6e43bea865b056886e5efae6b2fd8a31921fb3fbc95a015bf1bf32d315106c46"
+    }
+  },
+  "engine_pin": "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb",
+  "source_commit": "f90d591ff8220eb12a7f03b02c47b06d2d1e025a",
+  "drive_output_folder_id": "15U0Oh6j2-8kDMJn5Ieu3eX1oz5hbn77D",
+  "drive_output_folder_url": "https://drive.google.com/drive/folders/15U0Oh6j2-8kDMJn5Ieu3eX1oz5hbn77D",
+  "work_archive": {
+    "name": "bay2-work.tar.zst",
+    "id": "1msR4ya_5p-claLitNCku1rTFFaXWWqH5",
+    "size": 33819819,
+    "sha256": "a978e184ef03f08e788d3b173fb3e9f4b0064cf92e9b53039b303151ce2bca0e"
+  },
+  "game_data": {
+    "folder_id": "1CoqfSYXzqtOqLAEA8hD_tT6ayNEAfmTB",
+    "folder_url": "https://drive.google.com/drive/folders/1CoqfSYXzqtOqLAEA8hD_tT6ayNEAfmTB",
+    "romfs": {
+      "name": "romfs.img",
+      "id": "1Bt1n7oF9IpnZNGD0z-WgrJyhUQyXTMYU",
+      "size": 13517719231,
+      "sha256": "8a45efd892a6218ddb5e2568c24074f3af8785afaecac3a0250beac83a8211c8"
+    },
+    "shader_romfs": [],
+    "aoc": [],
+    "romfs_relative_path": "extract/v131072/RomFS.img"
+  },
+  "prepared": {
+    "format": 1,
+    "project": "Bay2iOs",
+    "branch": "Bay2iOs",
+    "title_id": "01007960049A0000",
+    "package_version": "v131072",
+    "source_ref": "Bay2iOs",
+    "engine_pin": "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb",
+    "input_package_count": 2,
+    "input_nsp_count": 2,
+    "input_xci_count": 0,
+    "input_update_count": 1,
+    "base_content_version": 0,
+    "update_content_version": 131072,
+    "input_dlc_count": 0,
+    "input_dlc_nsp_count": 0,
+    "translation": {
+      "title_id": "01007960049A0000",
+      "version": "v131072",
+      "language": "pt-BR",
+      "source_title": "01007960049A0000",
+      "zip_sha256": "6e43bea865b056886e5efae6b2fd8a31921fb3fbc95a015bf1bf32d315106c46",
+      "sha256": "8a45efd892a6218ddb5e2568c24074f3af8785afaecac3a0250beac83a8211c8",
+      "identity": "DMROMFSID1 title=01007960049A0000 version=v131072 build=- size=13517719231 index=6b83fdb6c73ddb52",
+      "file_count": 1,
+      "files": {
+        "data005.cpk": {
+          "bytes": 220777208,
+          "sha256": "2adbed43ac9b3de3a60a7a6d83fe7cfc93f6bce77c04d54fe701e132b3a82af0"
+        }
+      }
+    },
+    "provisional": false,
+    "profile_relative_dir": "profile",
+    "graphics": "nvn",
+    "modules": [
+      "main",
+      "subsdk0",
+      "sdk"
+    ],
+    "shader_package_key": "280e4f1b805b223d459925107570c631a7321ad11e840755a193cb5f7e3fafaa",
+    "shader_chain": "0724088d3779",
+    "shader_split_stage": "linux_complete",
+    "source_capture_flags": [],
+    "mac_host_stages": [],
+    "jit_required": false,
+    "linux_ue_decode_complete": false,
+    "shader_versions": [
+      "v131072"
+    ],
+    "romfs_relative_path": "extract/v131072/RomFS.img",
+    "romfs_id_relative_path": "extract/v131072/RomFS.img.id",
+    "aoc_images": [],
+    "aoc_title_ids": {},
+    "dlc_present": false,
+    "romfs_size": 13517719231,
+    "prepared_stages": [
+      "real_content_metadata_scan",
+      "provisional_profile_survey_if_required",
+      "base_romfs_extraction",
+      "aarch64_rewrite",
+      "offline_nvn_shader_split"
+    ],
+    "deferred_stages": [
+      "ios_metal_shader_compile",
+      "game_framework_build",
+      "shared_shell_xcode_build",
+      "adhoc_sign_and_ipa_pack"
+    ],
+    "limitations": [
+      "provisional_heap_and_region_checks_skipped_on_linux"
+    ]
+  },
+  "created_utc": "2026-12-06T08:29:44.227176+00:00"
+}
