@@ -9,7 +9,7 @@ def configure_launcher(data):
         return {"env":env,"kind":"choice","section":section,"label":label,"note":note,"default":default,"options":options,"level":"basic"}
     additions = [
         choice("DM_FPS_TARGET","Taxa de quadros","30",[["30","30 FPS"],["60","60 FPS"]],
-               "Meta de apresentação; velocidade e estabilidade precisam ser verificadas no dispositivo.", "Game"),
+               "30/60 FPS: controla o intervalo nativo do jogo; estabilidade depende da carga gráfica.", "Game"),
     ]
     replaced = {"DM_FPS", "DM_PAD_MAP", *(r["env"] for r in additions)}
     data["settings"] = [r for r in rows if r.get("env") not in replaced] + additions

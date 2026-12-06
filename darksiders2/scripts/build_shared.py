@@ -109,6 +109,46 @@ def validate_workspace(d, work, nx, builder, gp):
 
 
 
+def reuse_proven_nvn_shaders(seed: Path, work: Path, profile, prepared: dict, chain: str) -> Path:
+    """Restore compiled shaders from the successful IPA, not from a new compiler."""
+    report = json.loads((seed / "build-report.json").read_text())
+    expected = {"project": "D2DE2iOS", "title_id": TITLE_ID, "package_version": "v0",
+                "engine_pin": ENGINE_PIN, "shader_chain": chain, "graphics": "nvn",
+                "github_sha": "48eab8f66f5f4386903b9aa67b7bec30276c4789"}
+    for k, v in expected.items():
+        if report.get(k) != v:
+            fail(f"Previous build identity mismatch: {k}")
+    if prepared["shader_package_key"] != "6d9b91c04254176c36eb1163b22787b8ac7ed8f1e97dc9f32cf81686b4da49e1":
+        fail("Previous shader inputs differ from the prepared package")
+    ipa = seed / report["ipa"]
+    with ipa.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != report["ipa_sha256"]:
+            fail("Previous IPA checksum mismatch")
+    ios = work / "shader" / "ios-reused"
+    ios.mkdir(parents=True, exist_ok=True)
+    prefix = f"Payload/DmShell.app/Frameworks/DmGame{TITLE_ID}.framework/"
+    with zipfile.ZipFile(ipa) as z:
+        m = json.loads(z.read(prefix + "game.manifest.json"))
+        if m["title_id"].upper() != TITLE_ID or m["chain"] != "b-" + chain:
+            fail("Previous embedded manifest mismatch")
+        record = report["shader_payload"]
+        target = ios / f"b-{chain}.img"
+        with z.open(prefix + f"msl/{target.name}") as src, target.open("wb") as out:
+            shutil.copyfileobj(src, out, length=8 << 20)
+        with target.open("rb") as f:
+            if target.stat().st_size != record["size_bytes"] or hashlib.file_digest(f, "sha256").hexdigest() != record["sha256"]:
+                fail("Previous compiled shaders checksum mismatch")
+        for name in ("shader_map.tsv", "c1_full.tsv", "cb_extent.tsv", "pso_manifest.tsv"):
+            member = prefix + "dm/" + name
+            if member not in z.namelist():
+                if name in ("shader_map.tsv", "c1_full.tsv"):
+                    fail(f"Previous shader table missing: {name}")
+                continue
+            (Path(profile.dir) / name).write_bytes(z.read(member))
+    print("[D2DE2iOS] Reused verified compiled Metal shader image and tables from run 47600606719; no shader recompilation.", flush=True)
+    return ios
+
+
 def stage_nvn_shader_payload(ios: Path, framework: Path, chain: str) -> dict:
     """Keep the real compiled Metal libraries inside the thin framework.
 
@@ -196,6 +236,7 @@ def main() -> None:
     parser.add_argument("--nx2apple-root", type=Path, required=True)
     parser.add_argument("--prepared-json", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--reuse-shaders-from", type=Path)
     args = parser.parse_args()
     if sys.platform != "darwin":
         fail("Actions finalization requires macOS")
@@ -251,9 +292,12 @@ def main() -> None:
             builder.check_metal(py, engine, env)
             gpus = builder.ios_gpus("none", profile)
             pulling = builder.ios_wants_pulling(profile, gpus, False, env)
-            ios = builder.build_shaders(
-                py, engine, work / "shader", xlate, env, logs, profile,
-                pkg_key=package_key, mac=False, seen=None, pull=pulling)
+            if args.reuse_shaders_from:
+                ios = reuse_proven_nvn_shaders(args.reuse_shaders_from, work, profile, prepared, actual_chain)
+            else:
+                ios = builder.build_shaders(
+                    py, engine, work / "shader", xlate, env, logs, profile,
+                    pkg_key=package_key, mac=False, seen=None, pull=pulling)
             chain_lib = ios / f"b-{actual_chain}"
             if not (chain_lib.is_dir() or Path(str(chain_lib) + ".img").is_file()):
                 fail("NVN iOS Metal shader library missing")
@@ -451,8 +495,10 @@ def main() -> None:
             "ios_deployment_target": "26.0",
             "app_icon": icon_report,
             "requested_language": "pt-BR", "selected_language": language,
-            "runtime_validation": {"fps_cap": "presentation target; simulation speed requires device validation"},
+            "runtime_validation": {"fps_cap": "native Oblivion interval and dynamic-resolution thresholds; device timing validation pending"},
+            "reused_compiled_shaders": bool(args.reuse_shaders_from),
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
+                                  "native_interval_patch": "173e2edea9e5d9408b125f2cb34364223",
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},
             "controller_mapping": "Shared Shell per-game PadMap; A/B and X/Y individually",

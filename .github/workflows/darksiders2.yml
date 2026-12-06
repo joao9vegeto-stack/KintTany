@@ -142,10 +142,16 @@ jobs:
         run: |
           set -euo pipefail
           python3 darksiders2/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/darksiders2/handoff.json" --destination "$RUNNER_TEMP/darksiders2"
-      - name: Run necessary Apple Silicon captures, compile Metal and sign thin IPA
+      - name: Download verified shader seed from successful D2DE2iOS run 47600606719
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 darksiders2/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/darksiders2/actions-input.json" --output "$RUNNER_TEMP/darksiders2-output"
+          gh run download 47600606719 --repo "$GITHUB_REPOSITORY" --name D2DE2iOS-DarksidersII-2 --dir "$RUNNER_TEMP/darksiders2-shader-seed"
+      - name: Reuse compiled Metal shaders and rebuild native FPS framework and thin IPA
+        run: |
+          set -euo pipefail
+          python3 darksiders2/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/darksiders2/actions-input.json" --output "$RUNNER_TEMP/darksiders2-output" --reuse-shaders-from "$RUNNER_TEMP/darksiders2-shader-seed"
       - name: Publish D2DE2iOS IPA and report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
