@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download only the Colab-prepared Route C workspace and external Winx Club game data."""
+"""Download only the Colab-prepared Route C workspace and external Darksiders II: Deathinitive Edition game data."""
 from __future__ import annotations
 
 import argparse
@@ -15,13 +15,13 @@ import time
 from pathlib import Path, PurePosixPath
 
 
-TITLE_ID = "010052002750A000"
-NX2APPLE_REF = "Winx2iOS"
+TITLE_ID = "010071800BA98000"
+NX2APPLE_REF = "D2DE2iOS"
 ENGINE_PIN = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
 
 
 def fail(message: str) -> None:
-    raise SystemExit("[Winx2iOS] ERROR: " + message)
+    raise SystemExit("[D2DE2iOS] ERROR: " + message)
 
 
 # Identical six-worker Range downloader used by Colab.
@@ -70,16 +70,16 @@ def main() -> None:
     parser.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
     d = json.loads(args.handoff.read_text())
-    if d.get("project") != "Winx2iOS" or d.get("branch") != "Winx2iOS" or d.get("title_id") != TITLE_ID:
+    if d.get("project") != "D2DE2iOS" or d.get("branch") != "D2DE2iOS" or d.get("title_id") != TITLE_ID:
         fail("wrong game/project/branch")
     version = d.get("package_version", "")
-    if not re.fullmatch(r"v[1-9][0-9]*", version) or d.get("engine_pin") != ENGINE_PIN:
+    if not re.fullmatch(r"v0", version) or d.get("engine_pin") != ENGINE_PIN:
         fail("update version/engine mismatch")
     prep = d.get("prepared", {})
     if (prep.get("title_id") != TITLE_ID or prep.get("engine_pin") != ENGINE_PIN
-            or prep.get("package_version") != version or prep.get("input_package_count", 0) < 3
-            or prep.get("input_update_count") != 1 or prep.get("input_dlc_count", 0) < 1):
-        fail("Linux preparation base + update identity mismatch")
+            or prep.get("package_version") != version or prep.get("input_package_count", 0) != 1
+            or prep.get("input_update_count") != 0 or prep.get("input_dlc_count", 0) != 0):
+        fail("Linux preparation base-only identity mismatch")
     if prep.get("graphics") not in ("nvn", "gl", "vulkan") :
         fail("unsupported graphics backend or unexpected DLC")
     raw = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
@@ -93,12 +93,12 @@ def main() -> None:
     root = args.destination.resolve()
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
-    archive = root / "winx-work.tar.zst"
+    archive = root / "darksiders2-work.tar.zst"
     download_drive_file(api, d["work_archive"], archive)
     work = root / "work"
     extract_verified_archive(archive, work)
     archive.unlink()
-    recorded = work / "winx-linux-prep.json"
+    recorded = work / "darksiders2-linux-prep.json"
     if not recorded.is_file():
         fail("missing Linux preparation manifest")
     real = json.loads(recorded.read_text())
@@ -180,9 +180,9 @@ def main() -> None:
             fail("AOC Drive image has wrong size")
         download_drive_file(api, entry, work / "aoc" / name)
     manifest = {
-        "project": "Winx2iOS", "branch": "Winx2iOS",
+        "project": "D2DE2iOS", "branch": "D2DE2iOS",
         "request_id": d["request_id"], "title_id": TITLE_ID,
-        "package_version": version, "source_ref": "Winx2iOS",
+        "package_version": version, "source_ref": "D2DE2iOS",
         "engine_pin": ENGINE_PIN, "graphics": real["graphics"],
         "work_dir": str(work), "romfs_path": str(romfs),
         "romfs_id_path": str(identity), "shader_chain": real["shader_chain"],
@@ -198,7 +198,7 @@ def main() -> None:
         "source_files": d.get("source_files", {}),
     }
     (root / "actions-input.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print("[Winx2iOS] Original NSP and prod.keys were NOT downloaded into Actions.")
+    print("[D2DE2iOS] Original NSP and prod.keys were NOT downloaded into Actions.")
     print(json.dumps(manifest, indent=2))
 
 

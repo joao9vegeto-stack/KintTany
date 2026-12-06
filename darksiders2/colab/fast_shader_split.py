@@ -40,7 +40,7 @@ def checked_decode(data):
             raise RuntimeError("CRILAYLA native/reference mismatch; refusing shader split")
         CHECKED+=1
         if CHECKED==3:
-            print(f"[Winx2iOS] CRILAYLA worker {os.getpid()}: 3 real entries byte-identical to NXNative Python",flush=True)
+            print(f"[D2DE2iOS] CRILAYLA worker {os.getpid()}: 3 real entries byte-identical to NXNative Python",flush=True)
     return result
 
 def fixture(bits,n):
@@ -73,7 +73,7 @@ def install():
     import cpk
     if REFERENCE is None:
         REFERENCE=cpk.crilayla
-    path=os.environ["WINX_CRILAYLA_LIB"]
+    path=os.environ["D2DE_CRILAYLA_LIB"]
     lib=ctypes.CDLL(path)
     fn=lib.winx_crilayla
     fn.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_void_p,ctypes.c_size_t]
@@ -115,23 +115,23 @@ def main():
     ORIGINAL_INIT=shader_split._pool_init
     source=Path(__file__).with_name("crilayla.c")
     digest=hashlib.sha256(source.read_bytes()).hexdigest()[:16]
-    cache=Path("/content/winx/native-tools/crilayla")/digest
+    cache=Path("/content/darksiders2/native-tools/crilayla")/digest
     cache.mkdir(parents=True,exist_ok=True)
     library=cache/"crilayla.so"
     if not library.is_file():
         temp=library.with_suffix(".part")
         subprocess.run(["gcc","-O3","-Wall","-Wextra","-Werror","-shared","-fPIC",str(source),"-o",str(temp)],check=True)
         temp.replace(library)
-    os.environ["WINX_CRILAYLA_LIB"]=str(library)
+    os.environ["D2DE_CRILAYLA_LIB"]=str(library)
     install()
     verify_decoder()
     shader_split._pool_init=worker_init
     jobs=cpu_workers()
     os.environ["J"]=str(jobs)
-    print(f"[Winx2iOS] Native CRILAYLA verified against upstream; J={jobs} (CPU/RAM aware); scanning ALL inputs, original shader table gates retained.",flush=True)
+    print(f"[D2DE2iOS] Native CRILAYLA verified against upstream; J={jobs} (CPU/RAM aware); scanning ALL inputs, original shader table gates retained.",flush=True)
     started=time.monotonic()
     shader_split.main()
-    print(f"[Winx2iOS] Native full shader split completed in {time.monotonic()-started:.1f}s",flush=True)
+    print(f"[D2DE2iOS] Native full shader split completed in {time.monotonic()-started:.1f}s",flush=True)
 
 if __name__=="__main__":
     main()

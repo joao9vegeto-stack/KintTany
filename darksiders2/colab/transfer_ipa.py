@@ -1,11 +1,11 @@
-"""Retrieve only the latest successful Winx2iOS IPA, verify, and upload to Drive."""
+"""Retrieve only the latest successful D2DE2iOS IPA, verify, and upload to Drive."""
 import hashlib, json, os, re, time, zipfile
 from pathlib import Path
 import requests
 from run_colab import drive_api, list_children, create_folder
 REPO="joao9vegeto-stack/KintTany"
-TITLE="010052002750A000"
-FOLDER="1TpOgIKVs2CXgPuvjCQtZtHA2cvUkgmzF"
+TITLE="010071800BA98000"
+FOLDER="1HcR1VnsRwrZkQPdNDOaEKOk8eza8DPSv"
 CHUNK=64*1024*1024
 
 def progress(label, done, size, started, initial=0):
@@ -52,17 +52,17 @@ def transfer(token):
     api_url="https://api.github.com/repos/"+REPO
     def get(path,**kwargs):
         r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
-    runs=get("/actions/workflows/winx.yml/runs",params={"branch":"Winx2iOS","status":"success","per_page":100}).json()["workflow_runs"]
-    if not runs: raise RuntimeError("Ainda não existe build Winx2iOS bem-sucedido.")
+    runs=get("/actions/workflows/darksiders2.yml/runs",params={"branch":"D2DE2iOS","status":"success","per_page":100}).json()["workflow_runs"]
+    if not runs: raise RuntimeError("Ainda não existe build D2DE2iOS bem-sucedido.")
     runs.sort(key=lambda x:(x["run_number"],x["id"]),reverse=True)
     run=runs[0]
     arts=get(f"/actions/runs/{run['id']}/artifacts",params={"per_page":100}).json()["artifacts"]
-    valid=[a for a in arts if a["name"]==f"Winx2iOS-WinxClub-{run['run_number']}" and not a["expired"]]
+    valid=[a for a in arts if a["name"]==f"D2DE2iOS-DarksidersII-{run['run_number']}" and not a["expired"]]
     if len(valid)!=1: raise RuntimeError("O último build não tem exatamente um artefato IPA disponível.")
     art=valid[0]; size=art["size_in_bytes"]; digest=art.get("digest","")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}",digest): raise RuntimeError("GitHub não informou SHA-256 do artefato.")
     print("="*64,flush=True)
-    print("WINX2IOS — ÚLTIMA IPA BEM-SUCEDIDA LOCALIZADA",flush=True)
+    print("D2DE2IOS — ÚLTIMA IPA BEM-SUCEDIDA LOCALIZADA",flush=True)
     print(f"Build: #{run['run_number']} | Run ID: {run['id']}",flush=True)
     print(f"Commit da IPA: {run['head_sha']}",flush=True)
     print(f"Run: https://github.com/{REPO}/actions/runs/{run['id']}",flush=True)
@@ -72,7 +72,7 @@ def transfer(token):
     print(f"Download e upload: 64 MiB por chunk ({CHUNK:,} bytes); último pode ser menor.",flush=True)
     print(f"GitHub → Colab: {(size+CHUNK-1)//CHUNK} chunks.",flush=True)
     print("="*64,flush=True)
-    work=Path("/content/winx-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
+    work=Path("/content/darksiders2-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
     archive=work/"artifact.zip"; partial=work/"artifact.zip.part"
     if not archive.exists() or archive.stat().st_size!=size or sha(archive)!=digest[7:]:
         if partial.exists() and partial.stat().st_size>size: partial.unlink()
@@ -114,8 +114,8 @@ def transfer(token):
         reports=[n for n in names if Path(n).name=="build-report.json"]
         if len(ipas)!=1 or len(reports)!=1:raise RuntimeError("Artefato ambíguo")
         report=json.loads(z.read(reports[0]))
-        if (report.get("project"),report.get("title_id"),report.get("github_sha"))!=("Winx2iOS",TITLE,run["head_sha"]) or not re.fullmatch(r"v[1-9][0-9]*",report.get("package_version","")):raise RuntimeError("Proveniência incompatível")
-        ipa=work/"Winx2iOS-WinxClub.ipa"
+        if (report.get("project"),report.get("title_id"),report.get("github_sha"))!=("D2DE2iOS",TITLE,run["head_sha"]) or not re.fullmatch(r"v0",report.get("package_version","")):raise RuntimeError("Proveniência incompatível")
+        ipa=work/"D2DE2iOS-DarksidersII.ipa"
         with z.open(ipas[0]) as inp,ipa.open("wb") as out:
             for b in iter(lambda:inp.read(8<<20),b""):out.write(b)
     if ipa.stat().st_size!=report["ipa_size_bytes"] or sha(ipa)!=report["ipa_sha256"]:raise RuntimeError("IPA divergente do relatório")
@@ -135,7 +135,7 @@ def transfer(token):
     if len(dirs)>1:raise RuntimeError("Pasta ipa ambígua")
     folder=dirs[0]["id"] if dirs else create_folder(drive,"ipa",FOLDER)
     print(f"IPA validada: {ipa.stat().st_size:,} bytes | SHA-256: {report['ipa_sha256']}",flush=True)
-    name=f"Winx2iOS-build{run['run_number']}-run{run['id']}-{run['head_sha'][:12]}-{report['ipa_sha256'][:12]}.ipa"
+    name=f"D2DE2iOS-build{run['run_number']}-run{run['id']}-{run['head_sha'][:12]}-{report['ipa_sha256'][:12]}.ipa"
     result=upload_verified(drive,ipa,folder,name,report["ipa_sha256"])
     print(f"Drive: https://drive.google.com/file/d/{result['id']}/view",flush=True)
     print("IPA verificada:",result,"\nRun:",run["id"],"Commit:",run["head_sha"],flush=True)

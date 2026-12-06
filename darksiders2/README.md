@@ -1,0 +1,2 @@
+# D2DE2iOS — Darksiders II: Deathinitive Edition
+Title ID 010071800BA98000; base v0 only; iOS 26. Use authorized game dumps. Three RAR parts; verified upload then deletion. Linux profile survey, rewrite and offline shader processing; macOS Metal/Xcode finalization. pt-BR requested; actual supported language and gameplay require verification. Original control icon mandatory. No inherited handoff or repack. Drive: https://drive.google.com/drive/folders/1HcR1VnsRwrZkQPdNDOaEKOk8eza8DPSv

@@ -1,17 +1,17 @@
-name: Winx2iOS - Winx Club iOS 26
+name: D2DE2iOS - Darksiders II: Deathinitive Edition iOS 26
 on:
   push:
-    branches: [Winx2iOS]
-    paths: ['winx/handoff.json', 'winx/repack-request.json']
+    branches: [D2DE2iOS]
+    paths: ['darksiders2/handoff.json']
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: winx-build-${{ github.ref }}
+  group: darksiders2-build-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    if: github.ref == 'refs/heads/Winx2iOS' && !contains(github.event.head_commit.message, '[repack]')
+    if: github.ref == 'refs/heads/D2DE2iOS'
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -37,30 +37,30 @@ jobs:
           import requests
           import googleapiclient.discovery
           import google.auth
-          print("Winx Club validation Python imports OK")
+          print("Darksiders II: Deathinitive Edition validation Python imports OK")
           PY
       - name: Validate Colab identity, engine and game inputs
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = "refs/heads/Winx2iOS"
+          test "$GITHUB_REF" = "refs/heads/D2DE2iOS"
           test "$(cat .upstream-ref)" = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
-          python3 -m py_compile winx/colab/romfs_identity.py winx/scripts/launcher_settings.py winx/scripts/runtime_tuning.py
-          python3 -m py_compile winx/port_stages.py winx/scripts/mac_capture.py winx/drive_chunks.py winx/colab/source_archive.py winx/colab/prepare_linux.py winx/colab/run_colab.py winx/scripts/prepare_actions.py winx/scripts/build_shared.py winx/colab/archive_ingest.py
-          python3 -m unittest discover -s winx/tests -p "test_*.py" -v
+          python3 -m py_compile darksiders2/colab/romfs_identity.py darksiders2/scripts/launcher_settings.py
+          python3 -m py_compile darksiders2/port_stages.py darksiders2/scripts/mac_capture.py darksiders2/drive_chunks.py darksiders2/colab/source_archive.py darksiders2/colab/prepare_linux.py darksiders2/colab/run_colab.py darksiders2/scripts/prepare_actions.py darksiders2/scripts/build_shared.py darksiders2/colab/archive_ingest.py
+          python3 -m unittest discover -s darksiders2/tests -p "test_*.py" -v
           python3 - <<'PY'
           from pathlib import Path
           import re, json, uuid
-          d=json.loads(Path('winx/handoff.json').read_text())
+          d=json.loads(Path('darksiders2/handoff.json').read_text())
           p=d['prepared']
-          assert d['project'] == d['branch'] == d['source_ref'] == 'Winx2iOS'
-          assert d['title_id'] == p['title_id'] == '010052002750A000'
+          assert d['project'] == d['branch'] == d['source_ref'] == 'D2DE2iOS'
+          assert d['title_id'] == p['title_id'] == '010071800BA98000'
           assert d['package_version'] == p['package_version']
-          assert re.fullmatch(r'v[1-9][0-9]*', d['package_version'])
+          assert d['package_version'] == 'v0'
           assert p['base_content_version'] == 0
           assert p['update_content_version'] == int(d['package_version'][1:])
           assert p['input_package_count'] == p['input_nsp_count'] and p['input_xci_count'] == 0
-          assert p['input_update_count'] == 1 and p['input_dlc_count'] > 0
+          assert p['input_update_count'] == 0 and p['input_dlc_count'] == 0 and p['input_package_count'] == 1
           assert d['engine_pin'] == p['engine_pin'] == Path('.upstream-ref').read_text().strip()
           assert re.fullmatch(r'[0-9a-f]{40}', d['source_commit'])
           uuid.UUID(d['request_id'])
@@ -68,11 +68,11 @@ jobs:
           assert isinstance(additional, list)
           assert sorted(x['version'] for x in additional) == sorted(
               set(p['shader_versions']) - {d['package_version']})
-          for item in (d['source_files']['base'], d['source_files']['update'], 
+          for item in (d['source_files']['base'], 
                        *d['source_files']['dlcs'], d['work_archive'], d['game_data']['romfs'], *additional, *d['game_data']['aoc']):
               assert item['id'] and int(item['size']) > 0
               assert re.fullmatch(r'[0-9a-f]{64}',item['sha256'])
-          assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 2 + p['input_dlc_nsp_count']
+          assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 1 and p['input_dlc_nsp_count'] == 0
           assert len(d['game_data']['aoc']) == len(p['aoc_images'])
           assert p['graphics'] in ('nvn','gl','vulkan')
           assert isinstance(p['source_capture_flags'], list)
@@ -89,7 +89,7 @@ jobs:
           else:
               assert p['shader_split_stage'] == 'metal_deferred'
               assert p['shader_package_key'] is None
-          print('Winx2iOS metadata verified:', d['title_id'], d['package_version'],
+          print('D2DE2iOS metadata verified:', d['title_id'], d['package_version'],
                 'Linux shader work:', p['shader_split_stage'], 'Mac-only:', p['mac_host_stages'])
           PY
       - name: Validate patch queue before expensive macOS dependencies
@@ -141,109 +141,37 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
-          python3 winx/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/winx/handoff.json" --destination "$RUNNER_TEMP/winx"
+          python3 darksiders2/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/darksiders2/handoff.json" --destination "$RUNNER_TEMP/darksiders2"
       - name: Run necessary Apple Silicon captures, compile Metal and sign thin IPA
         run: |
           set -euo pipefail
-          python3 winx/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/winx/actions-input.json" --output "$RUNNER_TEMP/winx-output"
-      - name: Publish Winx2iOS IPA and report
+          python3 darksiders2/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/darksiders2/actions-input.json" --output "$RUNNER_TEMP/darksiders2-output"
+      - name: Publish D2DE2iOS IPA and report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Winx2iOS-WinxClub-${{ github.run_number }}
+          name: D2DE2iOS-DarksidersII-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/winx-output/Winx2iOS-WinxClub.ipa
-            ${{ runner.temp }}/winx-output/build-report.json
+            ${{ runner.temp }}/darksiders2-output/D2DE2iOS-DarksidersII.ipa
+            ${{ runner.temp }}/darksiders2-output/build-report.json
           if-no-files-found: error
           retention-days: 14
       - name: Preserve native shader and runtime diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Winx2iOS-capture-diagnostics-${{ github.run_number }}
+          name: D2DE2iOS-capture-diagnostics-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/winx/work/logs/vk_capture.log
-            ${{ runner.temp }}/winx/work/logs/vk_shaders.log
+            ${{ runner.temp }}/darksiders2/work/logs/vk_capture.log
+            ${{ runner.temp }}/darksiders2/work/logs/vk_shaders.log
           if-no-files-found: warn
           retention-days: 14
       - name: Preserve failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Winx2iOS-failure-${{ github.run_number }}
+          name: D2DE2iOS-failure-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/winx/work/logs/
-            ${{ runner.temp }}/winx-output/build-report.json
+            ${{ runner.temp }}/darksiders2/work/logs/
+            ${{ runner.temp }}/darksiders2-output/build-report.json
           if-no-files-found: warn
           retention-days: 14
-  repack:
-    if: github.ref == 'refs/heads/Winx2iOS' && contains(github.event.head_commit.message, '[repack]')
-    runs-on: xcode-27
-    timeout-minutes: 180
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - name: Verify repack scripts and request
-        run: |
-          set -euo pipefail
-          python3 -m py_compile winx/scripts/repack_host.py winx/scripts/repack_workspace.py winx/scripts/runtime_tuning.py
-          python3 -m unittest discover -s winx/tests -p test_launcher_settings.py -v
-          python3 -c 'import json; d=json.load(open("winx/repack-request.json")); assert d["source_run_id"]==47330325359 and not d["game_shaders_recompiled"] and not d["guest_modules_rewritten"]'
-      - name: Install only native host and Shell tools
-        run: |
-          set -euo pipefail
-          brew install xcodegen zstd
-          python3 -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd
-          python3 tools/engine.py relink
-          python3 tools/engine.py check
-          python3 tools/engine.py sync
-      - name: Validate runtime edits on the actual 60-patch engine before downloading IPA
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, "winx/scripts")
-          from runtime_tuning import patch_text, EDITS
-          src=Path("engine/dm/gfx/nvn/nvn_mtl.m").read_text()
-          patched=patch_text(src)
-          assert all(new in patched for _, new in EDITS)
-          print("All",len(EDITS),"runtime edits match the actual patched engine; shell teardown preserved.")
-          PY
-      - name: Download exact original IPA and report
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/winx-repack-input"
-          gh run download 47330325359 -R joao9vegeto-stack/KintTany -n Winx2iOS-WinxClub-1 -D "$RUNNER_TEMP/winx-repack-input"
-      - name: Retrieve original profile and game icon only from prepared workspace
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-        run: python3 winx/scripts/repack_workspace.py winx/handoff.json "$RUNNER_TEMP/winx-repack-work"
-      - name: Relink native host only and rebuild Shell icon, reuse original compiled Metal and guest code
-        run: |
-          set -euo pipefail
-          python3 winx/scripts/repack_host.py --source-ipa "$RUNNER_TEMP/winx-repack-input/Winx2iOS-WinxClub.ipa" --source-report "$RUNNER_TEMP/winx-repack-input/build-report.json" --nx2apple-root "$GITHUB_WORKSPACE" --workspace "$RUNNER_TEMP/winx-repack-work/work" --output "$RUNNER_TEMP/winx-repack-output"
-      - name: Publish repacked IPA and report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Winx2iOS-WinxClub-${{ github.run_number }}
-          path: |
-            ${{ runner.temp }}/winx-repack-output/Winx2iOS-WinxClub.ipa
-            ${{ runner.temp }}/winx-repack-output/build-report.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Preserve repack logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Winx2iOS-repack-failure-${{ github.run_number }}
-          path: ${{ runner.temp }}/winx-repack-output/*.log
-          if-no-files-found: warn
