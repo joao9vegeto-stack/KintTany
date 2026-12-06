@@ -36,6 +36,7 @@ class GuardTests(unittest.TestCase):
             guard.CACHE = root / "cache"
             guard.CACHE.mkdir()
             guard.CONTEXT_KEY = "test"
+            guard.PREVIOUS_CONTEXT_KEY = guard.LEGACY_CONTEXT_KEY = ""
             guard.SPLIT = types.SimpleNamespace(os=os, scan_file=good)
             job = (str(src), "first")
             pool = guard.IsolatedPool(1, initializer=init, initargs=())
@@ -48,6 +49,23 @@ class GuardTests(unittest.TestCase):
             guard.SPLIT.scan_file = unreadable
             with self.assertRaisesRegex(RuntimeError, "could not scan third"):
                 pool.scan((str(src), "third"))
+
+    def test_parallel_checkpoints_in_original_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "rom"
+            src.write_bytes(b"fixture")
+            guard.CACHE = root / "cache"
+            guard.CACHE.mkdir()
+            guard.CONTEXT_KEY = "parallel"
+            guard.PREVIOUS_CONTEXT_KEY = guard.LEGACY_CONTEXT_KEY = ""
+            guard.SPLIT = types.SimpleNamespace(os=os, scan_file=good)
+            jobs = [(str(src), str(i)) for i in range(9)]
+            with patch.object(guard, "cpu_workers", return_value=2):
+                pool = guard.IsolatedPool(2, initializer=init, initargs=())
+                self.assertEqual([x[0] for x in pool.scan_many(jobs)], [j[1] for j in jobs])
+                guard.SPLIT.scan_file = die
+                self.assertEqual([x[0] for x in pool.scan_many(jobs)], [j[1] for j in jobs])
 
     def test_progress_counts_successes_only(self):
         class P:

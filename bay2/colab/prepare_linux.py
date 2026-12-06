@@ -195,7 +195,7 @@ def run_preparation(args) -> dict:
             wrapper = Path(__file__).resolve().with_name("fast_shader_split.py")
             require(wrapper.is_file(), "Native shader splitter wrapper missing")
             command = [command[0], str(wrapper), *command[1:]]
-            print("[Bay2iOs] Using isolated J=1 shader split; full mmap UPAK scan (64-bit offsets), original decoders.", flush=True)
+            print("[Bay2iOs] Using native CRILAYLA + RAM/CPU-aware checkpointed shader split; all upstream readers retained.", flush=True)
         return original_run(command, log, *extra, **kw)
     def split_record(*a, **kw):
         oodle = kw.get("oodle", a[9] if len(a) > 9 else None)
