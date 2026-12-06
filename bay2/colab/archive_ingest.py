@@ -537,6 +537,110 @@ def extract_packages(first, directory, suffix, expected=None):
     raise RuntimeError("RAR extraction failed; source retained:\n"+"\n".join(failures))
 
 
+
+def download_translation(url: str, destination: Path):
+    """Use ordinary GET for MediaFire ZIP, then its public download page.
+    
+    A forbidden Range probe is not evidence of expiration. Do not attempt
+    to circumvent a server that denies normal downloads.
+    """
+    import zipfile
+    from html.parser import HTMLParser
+    from urllib.parse import urlsplit, urljoin
+    from translation import mod_files
+
+    def validate(path):
+        with zipfile.ZipFile(path) as z:
+            require(z.testzip() is None, "Invalid translation ZIP CRC")
+            mods, title = mod_files(z)
+            print("Validated PT-BR ZIP:", len(mods), "files for", title, flush=True)
+
+    class DownloadLink(HTMLParser):
+        href = None
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "a" and attrs.get("id") == "downloadButton":
+                self.href = attrs.get("href")
+
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_file():
+        try:
+            validate(destination)
+            print("Local translation ZIP verified; reusing.", flush=True)
+            return
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+            destination.unlink()
+    partial = destination.with_name(destination.name + ".part")
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    is_mediafire = host == "mediafire.com" or host.endswith(".mediafire.com")
+    page = "https://www.mediafire.com/file/xhwnajbo3cazctc/Bayonetta-2_NX_STEINS.zip/file"
+    headers = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"}
+    failures = []
+    with requests.Session() as session:
+        for mode in (("direct", "public-page") if is_mediafire else ("direct",)):
+            for attempt in range(1, 4):
+                partial.unlink(missing_ok=True)
+                try:
+                    direct = url
+                    if mode == "public-page" or (is_mediafire and host in ("www.mediafire.com", "mediafire.com")):
+                        with session.get(page, headers=headers, timeout=(30, 90)) as landing:
+                            landing.raise_for_status()
+                            parser = DownloadLink()
+                            parser.feed(landing.text)
+                            require(bool(parser.href), "Public MediaFire page has no download button")
+                            direct = urljoin(page, parser.href)
+                        target = urlsplit(direct)
+                        require(target.scheme == "https" and (target.hostname or "").lower().endswith(".mediafire.com"),
+                                "Unexpected MediaFire download host")
+                    # No Range, HEAD or speculative probe; ordinary GET only.
+                    with session.get(direct, headers=headers, stream=True,
+                                     timeout=(30, 180), allow_redirects=True) as response:
+                        if response.status_code in (401, 403, 404, 410):
+                            raise RuntimeError(f"{mode}: HTTP {response.status_code}")
+                        response.raise_for_status()
+                        require(response.status_code == 200, "Expected HTTP 200 for ZIP")
+                        size = int(response.headers.get("Content-Length", "0") or 0)
+                        total, prefix = 0, b""
+                        started = time.monotonic()
+                        with partial.open("wb") as out:
+                            for block in response.iter_content(chunk_size=RANGE_BYTES):
+                                if not block:
+                                    continue
+                                if len(prefix) < 4:
+                                    prefix += block[:4-len(prefix)]
+                                    if len(prefix) == 4:
+                                        require(prefix == b"PK\x03\x04", "Response is not ZIP (possibly HTML)")
+                                out.write(block)
+                                total += len(block)
+                                print(f"[Bay2iOs] Translation {total/2**20:.1f} MiB" +
+                                      (f" / {size/2**20:.1f} MiB ({total/size:.1%})" if size else "") +
+                                      f" | {total/max(time.monotonic()-started,0.001)/2**20:.1f} MiB/s", flush=True)
+                            out.flush()
+                            os.fsync(out.fileno())
+                        require(total > 4 and prefix == b"PK\x03\x04" and (not size or total == size),
+                                "ZIP download incomplete")
+                    validate(partial)
+                    _, sha = file_hashes(partial)
+                    partial.replace(destination)
+                    print("[Bay2iOs] Translation download verified: SHA-256", sha, flush=True)
+                    return
+                except (requests.RequestException, OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
+                    # Do not log signed URLs or request exception strings containing them.
+                    reason = str(exc) if not isinstance(exc, requests.RequestException) else type(exc).__name__
+                    failures.append(f"{mode}: {reason}")
+                    print(f"[Bay2iOs] Translation attempt {attempt}/3: {reason}", flush=True)
+                    partial.unlink(missing_ok=True)
+                    if "HTTP 403" in reason or "HTTP 401" in reason or "HTTP 404" in reason or "HTTP 410" in reason:
+                        break
+                    if attempt < 3:
+                        time.sleep(2 ** attempt)
+    raise RuntimeError("MediaFire ZIP not downloaded by Colab; ordinary GET and public page tried. "
+                       "This does not prove expiration. If access is denied, place the original "
+                       "translation.zip in Drive/bay2 and retry. " + " | ".join(failures))
+
+
 def ingest(api, parent_folder_id, base_urls, update_url, translation_url, root="/content/bay2"):
     import zipfile
     from translation import mod_files
@@ -562,7 +666,7 @@ def ingest(api, parent_folder_id, base_urls, update_url, translation_url, root="
         print("RAR volumes removed after verified NSP upload:", name, flush=True)
     if not _get_remote(list_children(api, GAME_FOLDER_ID), "translation.zip"):
         archive = root / "translation.zip"
-        download_rar(translation_url, archive, (b"PK\x03\x04",))
+        download_translation(translation_url, archive)
         with zipfile.ZipFile(archive) as z:
             require(z.testzip() is None, "Invalid translation ZIP CRC")
             mods, title = mod_files(z)
