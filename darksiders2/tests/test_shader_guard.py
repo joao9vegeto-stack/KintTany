@@ -76,6 +76,45 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn(b"ZZ", d)
         self.assertEqual(d[:3], b"012")
 
+    def test_mapped_buffer_and_64bit_offsets(self):
+        import mmap
+        import re
+        import struct
+        if sys.version_info < (3, 12):
+            self.skipTest("PEP 688 buffer protocol requires Python 3.12")
+        with tempfile.TemporaryFile() as f:
+            offset = (1 << 32) + 123
+            f.truncate(offset + 16)
+            f.seek(offset)
+            f.write(b"BNSH\0\0\0\0" + struct.pack("<I", 0x12345678))
+            f.flush()
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                d = guard.MappedBytes(mm)
+                self.assertEqual(d.find(b"BNSH", offset - 1), offset)
+                self.assertEqual(struct.unpack_from("<I", d, offset + 8)[0], 0x12345678)
+                self.assertEqual(re.compile(b"BNSH").search(d, offset - 1).start(), offset)
+                self.assertEqual(d[offset:offset + 8], b"BNSH\0\0\0\0")
+                with self.assertRaisesRegex(RuntimeError, "giant allocation"):
+                    d[:1 << 30]
+
+    def test_mapped_matches_bytes_on_small_fixture(self):
+        import mmap
+        import re
+        if sys.version_info < (3, 12):
+            self.skipTest("PEP 688 buffer protocol requires Python 3.12")
+        raw = b"first BNSH\0\0\0\0 x BAHS second BNSH\0\0\0\0"
+        with tempfile.TemporaryFile() as f:
+            f.write(raw)
+            f.flush()
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                d = guard.MappedBytes(mm)
+                self.assertEqual([m.start() for m in re.finditer(b"BNSH", d)],
+                                 [m.start() for m in re.finditer(b"BNSH", raw)])
+                self.assertEqual(b"BAHS" in d, b"BAHS" in raw)
+                self.assertEqual(d.find(b"second"), raw.find(b"second"))
+                self.assertTrue(d.startswith(b"first"))
+                self.assertTrue(d.endswith(b"\0\0\0\0"))
+
 
 if __name__ == "__main__":
     unittest.main()

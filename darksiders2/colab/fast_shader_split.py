@@ -1,5 +1,5 @@
 """D2DE2iOS: original NXNative scan, one isolated Linux worker per file/range.
-No native CRILAYLA override. Only scheduling, cache and an equivalent raw prefilter
+No native CRILAYLA override. Scheduling, cache and a full mmap raw UPAK scan
 are changed; upstream still generates the shader package and tables.
 """
 import concurrent.futures as futures
@@ -19,6 +19,7 @@ from concurrent.futures.process import BrokenProcessPool
 SPLIT = None
 CACHE = None
 CONTEXT_KEY = ""
+LEGACY_CONTEXT_KEY = ""
 REAL_POOL = futures.ProcessPoolExecutor
 LARGE = 128 << 20
 
@@ -46,9 +47,9 @@ def memory_state():
     return out
 
 
-def cache_key(job, initargs):
+def cache_key(job, initargs, context=None):
     st = SPLIT.os.stat(job[0])
-    return hashlib.sha256(pickle.dumps((CONTEXT_KEY, job, st.st_size,
+    return hashlib.sha256(pickle.dumps((CONTEXT_KEY if context is None else context, job, st.st_size,
                                        st.st_mtime_ns, initargs), protocol=5)).hexdigest()
 
 
@@ -100,6 +101,10 @@ class IsolatedPool:
         key = cache_key(job, self.initargs)
         path = CACHE / (key + ".pickle")
         result = load_result(path)
+        if result is None and LEGACY_CONTEXT_KEY:
+            # Old successful results used the identical upstream readers. Failed files have no valid marker.
+            old = CACHE / (cache_key(job, self.initargs, LEGACY_CONTEXT_KEY) + ".pickle")
+            result = load_result(old)
         if result is not None and result[0] == job[1]:
             print(f"[D2DE2iOS] checkpoint reused: {job[1]} ({len(result[1])} shaders)", flush=True)
             return result
@@ -158,6 +163,69 @@ class Probe:
         return self.mapping.find(needle) >= 0
 
 
+
+class MappedBytes(Probe):
+    """Read-only buffer for the existing shader readers, never a whole-file bytes copy."""
+    def __len__(self):
+        return len(self.mapping)
+
+    def __buffer__(self, flags):
+        return memoryview(self.mapping)
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            start, stop, step = key.indices(len(self))
+            n = len(range(start, stop, step))
+            if n > 128 << 20:
+                raise RuntimeError(f"Unverified shader candidate requests {n} bytes at {start:#x}; refusing giant allocation")
+        return self.mapping[key]
+
+    def find(self, needle, start=0, end=None):
+        return self.mapping.find(needle, start, len(self) if end is None else end)
+
+    def rfind(self, needle, start=0, end=None):
+        return self.mapping.rfind(needle, start, len(self) if end is None else end)
+
+    def startswith(self, prefix, start=0, end=None):
+        if isinstance(prefix, tuple):
+            return any(self.startswith(p, start, end) for p in prefix)
+        a, b, _ = slice(start, end).indices(len(self))
+        return a + len(prefix) <= b and self[a:a + len(prefix)] == prefix
+
+    def endswith(self, suffix, start=0, end=None):
+        if isinstance(suffix, tuple):
+            return any(self.endswith(p, start, end) for p in suffix)
+        a, b, _ = slice(start, end).indices(len(self))
+        return b - len(suffix) >= a and self[b - len(suffix):b] == suffix
+
+
+def mapped_raw_scan(path, rel, head, found, trees):
+    """Run the exact original raw-reader tail over the full mapped archive.
+
+    Offsets are absolute, even over 4 GiB. The buffer protocol allows struct
+    and re to read directly; only validated sections are copied. No UPAK
+    member decompression is claimed: this preserves upstream raw scan scope.
+    """
+    from romfs import mmap
+    import unityfs
+    with SPLIT.open(path, "rb") as stream:
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
+            d = MappedBytes(mapping)
+            # These top-level formats need actual decompression or a different
+            # reader. Do not silently return zero or allocate the whole UPAK.
+            if (head[:4] in (SPLIT.ZSTD_MAGIC, b"Yaz0")
+                    or head[:3] == b"\x1f\x8b\x08"
+                    or (head[4:5] == b"\x78" and path.endswith(".gz"))
+                    or head[4:8] in (SPLIT.ZSTD_MAGIC, SPLIT.LZ4_FRAME_MAGIC)
+                    or head[:3] == b"XNB" or head[:8] == b"UnityFS\0"
+                    or (head[8:11] == b"\0\0\0" and unityfs.is_serialized(d))):
+                raise RuntimeError(f"{rel}: mapped raw reader cannot decode a top-level compressed container")
+            print(f"[D2DE2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
+            result = SPLIT._d2de_mapped_tail(path, rel, head, found, trees, d)
+            print(f"[D2DE2iOS] mapped scan completed: {rel} | {len(result[1])} shaders", flush=True)
+            return result
+
+
 # Exact upstream negative prefilter at the pinned engine revision.
 NEGATIVE = r"""b'BNSH\0\0\0\0' not in d and b'BAHS' not in d and d[:4] != b'MSHD' and d[:4] != b'NDSR' and d[:4] != b'NARC' and d[:4] != b'NDVE' and not (d[:4] == b'SARC' and b'Yaz0' in d) and b'\x91\x68\x86\x19' not in d and MGFX not in d and NEEDLE not in d and d[:8] != PACX4 and d[:8] != SUMO_MUX and SUMO_NX not in d and NVNSH not in d"""
 
@@ -194,17 +262,26 @@ def raw_no_shader(path, head):
 def install_prefilter(module):
     src = inspect.getsource(module.scan_file_in)
     anchor = "    else:\n        with open(path, 'rb') as f: d = f.read()\n    if d[:4] == b'SHN!'"
-    if src.count(anchor) != 1 or "elif " + NEGATIVE + ": return rel, {}, set(), {}" not in src:
-        raise RuntimeError("Pinned shader scanner differs; refusing unverified prefilter transform")
-    replacement = ("    else:\n        if _d2de_raw_no_shader(path, head): return rel, {}, set(), {}\n"
-                   "        with open(path, 'rb') as f: d = f.read()\n    if d[:4] == b'SHN!'")
+    tail_anchor = "    if d[:4] == b'SHN!'"
+    if src.count(anchor) != 1 or src.count(tail_anchor) != 1 or "elif " + NEGATIVE + ": return rel, {}, set(), {}" not in src:
+        raise RuntimeError("Pinned shader scanner differs; refusing unverified mapped transform")
+    # Extract the original post-read code verbatim: all format dispatch,
+    # shader checks, offsets, pairs and keys are exactly upstream's.
+    tail = src[src.index(tail_anchor):]
     module.__dict__["_d2de_raw_no_shader"] = raw_no_shader
+    module.__dict__["_d2de_mapped_raw_scan"] = mapped_raw_scan
+    exec(compile("def _d2de_mapped_tail(path, rel, head, found, trees, d):\n" + tail,
+                 module.scan_file_in.__code__.co_filename, "exec"), module.__dict__)
+    replacement = ("    else:\n"
+                   "        if path.lower().endswith('.upak') and os.path.getsize(path) >= 128 << 20:\n"
+                   "            return _d2de_mapped_raw_scan(path, rel, head, found, trees)\n"
+                   "        if _d2de_raw_no_shader(path, head): return rel, {}, set(), {}\n"
+                   "        with open(path, 'rb') as f: d = f.read()\n    if d[:4] == b'SHN!'")
     exec(compile(src.replace(anchor, replacement), module.scan_file_in.__code__.co_filename, "exec"), module.__dict__)
 
-
-def context_key(original, args):
+def context_key(original, args, wrapper_bytes=None):
     engine = original.parents[3]
-    h = hashlib.sha256(Path(__file__).read_bytes())
+    h = hashlib.sha256(Path(__file__).read_bytes() if wrapper_bytes is None else wrapper_bytes)
     for folder in (original.parent, engine / "dm/tools", engine / "dm/games"):
         for p in sorted(folder.glob("*.py")):
             h.update(str(p.relative_to(engine)).encode())
@@ -221,7 +298,7 @@ def context_key(original, args):
 
 
 def main():
-    global SPLIT, CACHE, CONTEXT_KEY
+    global SPLIT, CACHE, CONTEXT_KEY, LEGACY_CONTEXT_KEY
     import faulthandler
     faulthandler.enable(all_threads=True)
     original = Path(sys.argv.pop(1)).resolve()
@@ -231,6 +308,7 @@ def main():
     import shader_split
     SPLIT = shader_split
     CONTEXT_KEY = context_key(original, sys.argv[1:])
+    LEGACY_CONTEXT_KEY = context_key(original, sys.argv[1:], Path(__file__).with_name("shader_guard_v1_reference.txt").read_bytes())
     # pkg.partial/pkg is discarded by the builder after each attempt, so
     # place durable per-file checkpoints beside it, not inside it.
     CACHE = Path(sys.argv[3]).parent.parent / "scan-checkpoints-v1"
