@@ -1,4 +1,4 @@
-name: D2DE2iOS - Darksiders II: Deathinitive Edition iOS 26
+name: "D2DE2iOS - Darksiders II: Deathinitive Edition iOS 26"
 on:
   push:
     branches: [D2DE2iOS]
@@ -73,7 +73,7 @@ jobs:
               assert item['id'] and int(item['size']) > 0
               assert re.fullmatch(r'[0-9a-f]{64}',item['sha256'])
           assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 1 and p['input_dlc_nsp_count'] == 0
-          assert len(d['game_data']['aoc']) == len(p['aoc_images'])
+          assert not d['game_data']['aoc'] and not p['aoc_images']
           assert p['graphics'] in ('nvn','gl','vulkan')
           assert isinstance(p['source_capture_flags'], list)
           assert isinstance(p['mac_host_stages'], list)
