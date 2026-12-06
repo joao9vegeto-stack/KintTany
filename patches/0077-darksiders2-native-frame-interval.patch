@@ -16,10 +16,10 @@ diff --git a/dm/host/hle_fpslock.c b/dm/host/hle_fpslock.c
 @@ -53,4 +53,9 @@
      { "a48c0de3bc353efa0e4d359bde05ef24", "FIFA frame regulator", 0xda20e38, 0x8, FPS_F64, 2, 0 },
 +    // Darksiders II 1.0.0: 1/2 vsyncs at [main+0x34380c8]+0xf14 (public 60/30 FPS codes).
-+    { "173e2edea9e5d9408b125f2cb34364223", "Darksiders II native frame interval", 0x34380c8, 0xf14, VSYNCS_I32, 1, 0 },
++    { "173e2edea9e5d9408b125f2cb3436422", "Darksiders II native frame interval", 0x34380c8, 0xf14, VSYNCS_I32, 1, 0 },
 +    // FPSLocker-Warehouse v4: dynamic-resolution thresholds are 930/870 times the target frame time in ms.
-+    { "173e2edea9e5d9408b125f2cb34364223", "Darksiders II dynamic resolution high threshold", 0, 0x3293f94, TICKS_U32, 1, 930000 },
-+    { "173e2edea9e5d9408b125f2cb34364223", "Darksiders II dynamic resolution low threshold", 0, 0x3293f98, TICKS_U32, 1, 870000 },
++    { "173e2edea9e5d9408b125f2cb3436422", "Darksiders II dynamic resolution high threshold", 0, 0x3293f94, TICKS_U32, 1, 930000 },
++    { "173e2edea9e5d9408b125f2cb3436422", "Darksiders II dynamic resolution low threshold", 0, 0x3293f98, TICKS_U32, 1, 870000 },
  };
  #define NLOCKS ((int)(sizeof k_locks / sizeof k_locks[0]))
  #define MAX_LOCKS (NLOCKS + 7)   // target, Monolith, four Unreal rows, Unity targetFrameRate

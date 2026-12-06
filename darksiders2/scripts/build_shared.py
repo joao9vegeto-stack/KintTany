@@ -498,7 +498,7 @@ def main() -> None:
             "runtime_validation": {"fps_cap": "native Oblivion interval and dynamic-resolution thresholds; device timing validation pending"},
             "reused_compiled_shaders": bool(args.reuse_shaders_from),
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
-                                  "native_interval_patch": "173e2edea9e5d9408b125f2cb34364223",
+                                  "native_interval_patch": "173e2edea9e5d9408b125f2cb3436422",
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},
             "controller_mapping": "Shared Shell per-game PadMap; A/B and X/Y individually",

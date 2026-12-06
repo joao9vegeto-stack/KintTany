@@ -52,9 +52,12 @@ def transfer(token):
     api_url="https://api.github.com/repos/"+REPO
     def get(path,**kwargs):
         r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
-    runs=get("/actions/workflows/darksiders2.yml/runs",params={"branch":"D2DE2iOS","status":"success","per_page":100}).json()["workflow_runs"]
+    runs=[]
+    for workflow in ("darksiders2.yml","darksiders2-repack.yml"):
+        response=get(f"/actions/workflows/{workflow}/runs",params={"branch":"D2DE2iOS","status":"success","per_page":100})
+        runs.extend(response.json()["workflow_runs"])
     if not runs: raise RuntimeError("Ainda não existe build D2DE2iOS bem-sucedido.")
-    runs.sort(key=lambda x:(x["run_number"],x["id"]),reverse=True)
+    runs.sort(key=lambda x:x["id"],reverse=True)
     run=runs[0]
     arts=get(f"/actions/runs/{run['id']}/artifacts",params={"per_page":100}).json()["artifacts"]
     valid=[a for a in arts if a["name"]==f"D2DE2iOS-DarksidersII-{run['run_number']}" and not a["expired"]]
