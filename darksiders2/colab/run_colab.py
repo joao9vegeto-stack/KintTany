@@ -98,6 +98,10 @@ def download_drive_file(api, item: dict, destination: Path) -> dict:
 
 def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
     from googleapiclient.http import MediaFileUpload
+    prior = existing_upload(api, path, parent_id, name)
+    if prior:
+        print(f"[D2DE2iOS] Upload verificado reaproveitado: {name}", flush=True)
+        return prior
     started = time.monotonic()
     size = path.stat().st_size
     print(f"[D2DE2iOS] Enviando {name}: {size:,} bytes ({size / 1024**3:.2f} GiB)...", flush=True)
@@ -106,20 +110,20 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
     request = api.files().create(
         body={"name": name, "parents": [parent_id]},
         media_body=media,
-        fields="id,name,size",
+        fields="id,name,size,md5Checksum",
         supportsAllDrives=True,
     )
     result = None
     while result is None:
-        status, result = request.next_chunk()
+        status, result = request.next_chunk(num_retries=5)
         if status:
             print(
                 f"[D2DE2iOS] Upload {name}: {status.progress() * 100:.1f}%",
                 flush=True,
             )
     size = path.stat().st_size
-    if int(result.get("size", -1)) != size:
-        fail(f"Drive upload size mismatch for {name}")
+    if int(result.get("size", -1)) != size or result.get("md5Checksum") != md5_file(path):
+        fail(f"Drive upload size/MD5 mismatch for {name}")
     elapsed = max(time.monotonic() - started, 0.001)
     print(
         f"[D2DE2iOS] Upload verificado: {name} — {size:,} bytes em {elapsed:.1f}s "
@@ -137,6 +141,8 @@ def build_work_archive(work: Path, destination: Path) -> None:
         "--exclude=./nsp",
         "--exclude=./tools",
         "--exclude=./tmp",
+        "--exclude=./shader/scan-checkpoints-v1",
+        "--exclude=./shader/pkg.partial",
         "--exclude=./aoc/*.img",
         "--exclude=./extract/*/RomFS.img",
         "--exclude=./extract/*/RomFS.original.img",
@@ -416,6 +422,96 @@ def prepare(args, api=None) -> dict:
     work = root / "work"
     prep = run_preparation(argparse.Namespace(nx2apple_root=nx, nsp_dir=Path(source["package_dir"]),
         keys=Path(source["keys_path"]), work_dir=work))
+    return publish_prepared(api, root, nx, source, prep)
+
+
+def save_publication_state(path, state):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def check_drive_quota(api, required):
+    quota = api.about().get(fields="storageQuota(limit,usage,usageInDrive,usageInDriveTrash)").execute().get("storageQuota", {})
+    if "limit" not in quota:
+        print("[D2DE2iOS] Drive sem limite informado; upload ainda sujeito ao servidor.", flush=True)
+        return
+    available = max(0, int(quota["limit"]) - int(quota.get("usage", 0)))
+    print(f"[D2DE2iOS] Drive livre: {available/2**30:.2f} GiB | necessário: {required/2**30:.2f} GiB (inclui reserva de 1 GiB para IPA).", flush=True)
+    if available < required:
+        fail(f"Quota Drive insuficiente: libere pelo menos {(required-available)/2**30:.2f} GiB adicionais. "
+             "Esvazie apenas a lixeira de itens que não precisa. Preparação local preservada. "
+             "Depois execute resume_upload(args, api); não refaça o Linux.")
+
+
+def get_or_create_folder(api, name, parent):
+    items = [x for x in list_children(api, parent) if x["name"] == name and x["mimeType"] == "application/vnd.google-apps.folder"]
+    if len(items) > 1:
+        fail(f"Duplicate output folders: {name}")
+    return items[0]["id"] if items else create_folder(api, name, parent)
+
+
+def md5_file(path):
+    h = hashlib.md5()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(16 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def existing_upload(api, path, parent, name):
+    items = [x for x in list_children(api, parent) if x["name"] == name]
+    if not items:
+        return None
+    if len(items) != 1 or int(items[0].get("size", -1)) != path.stat().st_size or items[0].get("md5Checksum") != md5_file(path):
+        fail(f"Existing output {name} does not match local file; refusing duplicate or overwrite")
+    return {"name": name, "id": items[0]["id"], "size": path.stat().st_size, "sha256": sha256_file(path)}
+
+
+def resume_upload(args, api=None):
+    """Publish the already completed local Linux workspace, without builder invocation."""
+    from source_archive import GAME_FOLDER_ID
+    api = api or drive_api()
+    root = Path("/content/darksiders2")
+    work = root / "work"
+    nx = root / "NX2Apple"
+    manifest = work / "darksiders2-linux-prep.json"
+    if not manifest.is_file():
+        fail("Completed local Linux manifest not found. Preserve the Colab runtime; use prepare only if genuinely missing.")
+    prep = json.loads(manifest.read_text())
+    if (prep.get("project") != "D2DE2iOS" or prep.get("branch") != BRANCH
+            or prep.get("engine_pin") != ENGINE_PIN or prep.get("package_version") != "v0"):
+        fail("Wrong local preparation manifest")
+    if prep.get("graphics") == "nvn" and prep.get("shader_split_stage") == "linux_complete":
+        if not re.fullmatch(r"[0-9a-f]{64}", prep.get("shader_package_key") or "") or not (work / "shader/pkg").is_dir():
+            fail("Missing completed shader package")
+    if not (nx / ".upstream-ref").is_file() or (nx / ".upstream-ref").read_text().strip() != ENGINE_PIN:
+        fail("Missing pinned source checkout")
+    nsp = root / "input-packages/000_base_darksiders2.nsp"
+    if not nsp.is_file():
+        fail("Local base NSP missing; do not delete source data before publication")
+    with nsp.open("rb") as f:
+        if f.read(4) != b"PFS0":
+            fail("Local source is not PFS0")
+    folders = list_children(api, args.drive_folder_id)
+    if not any(x["id"] == GAME_FOLDER_ID and x["name"].casefold() == "darksiders2" for x in folders):
+        fail("Wrong Drive parent")
+    items = [x for x in list_children(api, GAME_FOLDER_ID) if x["name"].casefold() == "base.nsp"]
+    if len(items) > 1:
+        fail("Duplicate base NSP")
+    if items and (int(items[0].get("size", -1)) != nsp.stat().st_size
+                  or items[0].get("md5Checksum") != md5_file(nsp)):
+        fail("Drive base NSP differs from local source")
+    source = {"game_folder_id": GAME_FOLDER_ID, "package_count": 1,
+              "dlc_nsp_count": 0, "source_files": {"base": {
+                  "id": items[0]["id"] if items else None, "name": "base.nsp",
+                  "size": nsp.stat().st_size, "sha256": sha256_file(nsp)}, "dlcs": []}}
+    print("[D2DE2iOS] Retomada APENAS do upload; nenhuma extração, rewrite ou shader split.", flush=True)
+    return publish_prepared(api, root, nx, source, prep)
+
+
+def publish_prepared(api, root, nx, source, prep):
+    work = root / "work"
     if (prep["title_id"] != TITLE_ID
             or not re.fullmatch(r"v0", prep["package_version"])
             or prep.get("input_package_count") != source["package_count"] or prep.get("input_update_count") != 0 or prep.get("input_dlc_nsp_count") != source["dlc_nsp_count"] or prep.get("input_dlc_count", 0) != 0):
@@ -427,10 +523,42 @@ def prepare(args, api=None) -> dict:
     aoc_actual = sorted(x.name for x in (work / "aoc").glob("*.img"))
     if sorted(item["name"] for item in aoc_entries) != aoc_actual:
         fail("NXNative AOC inventory changed since Linux preparation")
-    request_id = str(uuid.uuid4())
-    output_id = create_folder(api, f"D2DE2iOS_DarksidersII_{request_id[:8]}", source["game_folder_id"])
-    pipeline_id = create_folder(api, "pipeline", output_id)
-    game_id = create_folder(api, TITLE_ID, create_folder(api, "games", output_id))
+    # This stage is deliberately separate from the Linux builder.
+    archive = root / "darksiders2-work.tar.zst"
+    state_path = root / "darksiders2-publication.json"
+    manifest = work / "darksiders2-linux-prep.json"
+    identity = json.loads((work / prep["romfs_id_relative_path"]).read_text())
+    if (identity.get("title") != TITLE_ID.lower() or identity.get("version") != "v0"
+            or identity.get("bytes") != romfs.stat().st_size
+            or identity.get("sha256") != sha256_file(romfs)):
+        fail("Local RomFS identity failed; no upload attempted")
+    fingerprint = hashlib.sha256((sha256_file(manifest) + identity["sha256"]
+                                  + source["source_files"]["base"]["sha256"]).encode()).hexdigest()
+    state = json.loads(state_path.read_text()) if state_path.is_file() else {}
+    if state.get("fingerprint") != fingerprint:
+        state = {"fingerprint": fingerprint, "request_id": str(uuid.uuid4())}
+    if not (archive.is_file() and state.get("archive_sha256")
+            and sha256_file(archive) == state["archive_sha256"]):
+        archive.unlink(missing_ok=True)
+        print("[D2DE2iOS] Compactando apenas workspace já preparado (sem RomFS).", flush=True)
+        build_work_archive(work, archive)
+        state["archive_sha256"] = sha256_file(archive)
+    save_publication_state(state_path, state)
+    request_id = state["request_id"]
+    # Account quota must come from this Colab OAuth identity, not a connector.
+    required = romfs.stat().st_size + archive.stat().st_size + (1 << 30)
+    # If the run already uploaded a verified file, don't count it twice.
+    for folder_key, path, name in (("game_id", romfs, "romfs.img"),
+                                  ("pipeline_id", archive, archive.name)):
+        if state.get(folder_key) and existing_upload(api, path, state[folder_key], name):
+            required -= path.stat().st_size
+    check_drive_quota(api, required)
+    output_id = state.get("output_id") or get_or_create_folder(api, f"D2DE2iOS_DarksidersII_{request_id[:8]}", source["game_folder_id"])
+    state["output_id"] = output_id
+    pipeline_id = state.get("pipeline_id") or get_or_create_folder(api, "pipeline", output_id)
+    game_id = state.get("game_id") or get_or_create_folder(api, TITLE_ID, get_or_create_folder(api, "games", output_id))
+    state.update(pipeline_id=pipeline_id, game_id=game_id)
+    save_publication_state(state_path, state)
     print("[D2DE2iOS] Enviando RomFS externa (a IPA não a incorporará).")
     romfs_record = upload_drive_file(api, romfs, game_id, "romfs.img")
     # NXNative may require shader content from more than one program version.
@@ -455,8 +583,6 @@ def prepare(args, api=None) -> dict:
             if not aoc_image.is_file() or aoc_image.stat().st_size != item["size"]:
                 fail(f"AOC image differs from Linux provenance: {item['name']}")
             aoc_records.append(upload_drive_file(api, aoc_image, aoc_folder_id, item["name"]))
-    archive = root / "darksiders2-work.tar.zst"
-    build_work_archive(work, archive)
     archive_record = upload_drive_file(api, archive, pipeline_id, archive.name)
     handoff = {
         "format": 1, "project": "D2DE2iOS", "branch": BRANCH,
@@ -476,6 +602,13 @@ def prepare(args, api=None) -> dict:
         "prepared": prep, "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     path = Path("/content/darksiders2-handoff.json")
+    if path.is_file():
+        try:
+            previous = json.loads(path.read_text())
+            if previous.get("request_id") == request_id:
+                handoff["created_utc"] = previous["created_utc"]
+        except (OSError, ValueError, KeyError):
+            pass
     path.write_text(json.dumps(handoff, indent=2) + "\n", encoding="utf-8")
     upload_drive_file(api, path, output_id, "handoff.json")
     print("[D2DE2iOS] PREPARAÇÃO E UPLOAD VERIFICADOS.")
