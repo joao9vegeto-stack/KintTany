@@ -79,12 +79,42 @@ def create_folder(api, name: str, parent_id: str) -> str:
     return result["id"]
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
+# Cache only within this process, keyed by the file's actual stat identity.
+_FILE_HASHES = {}
+
+
+def file_hashes(path: Path):
+    path = Path(path)
+    st = path.stat()
+    key = (str(path.resolve()), st.st_dev, st.st_ino, st.st_size,
+           st.st_mtime_ns, st.st_ctime_ns)
+    if key in _FILE_HASHES:
+        return _FILE_HASHES[key]
+    sha, md5 = hashlib.sha256(), hashlib.md5()
+    done, started, shown = 0, time.monotonic(), 0.0
+    large = st.st_size >= 64 * 1024 * 1024
+    if large:
+        print(f"[D2DE2iOS] Verificando SHA-256 + MD5: {path.name} | {st.st_size/2**30:.2f} GiB", flush=True)
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(16 * 1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+            sha.update(block)
+            md5.update(block)
+            done += len(block)
+            now = time.monotonic()
+            if large and (now - shown >= 5 or done == st.st_size):
+                print(f"[D2DE2iOS] Hash {path.name}: {done/st.st_size:.1%} | "
+                      f"{done/2**30:.2f}/{st.st_size/2**30:.2f} GiB | "
+                      f"{done/max(now-started,0.001)/2**20:.1f} MiB/s", flush=True)
+                shown = now
+    end = path.stat()
+    if (done, end.st_dev, end.st_ino, end.st_size, end.st_mtime_ns, end.st_ctime_ns) != (st.st_size, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns):
+        fail(f"File changed while hashing: {path.name}")
+    _FILE_HASHES[key] = (sha.hexdigest(), md5.hexdigest())
+    return _FILE_HASHES[key]
+
+
+def sha256_file(path: Path) -> str:
+    return file_hashes(path)[0]
 
 
 # Use the identical chunked downloader for Colab recovery and source transfers.
@@ -149,19 +179,42 @@ def build_work_archive(work: Path, destination: Path) -> None:
         "--exclude=./extract/*/RomFS.original.img.id",
         "-cf", "-", ".",
     ]
+    partial = destination.with_suffix(destination.suffix + ".partial")
+    partial.unlink(missing_ok=True)
     tar = subprocess.Popen(command, stdout=subprocess.PIPE)
     assert tar.stdout is not None
+    compressed = None
+    started = time.monotonic()
     try:
-        compressed = subprocess.run(
-            ["zstd", "-T0", "-8", "-o", str(destination)],
-            stdin=tar.stdout, check=False,
+        compressed = subprocess.Popen(
+            ["zstd", "-T0", "-8", "-o", str(partial)],
+            stdin=tar.stdout,
         )
+        tar.stdout.close()
+        while True:
+            try:
+                rc = compressed.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                size = partial.stat().st_size if partial.exists() else 0
+                print(f"[D2DE2iOS] Compactando workspace: {size/2**20:.1f} MiB gerados | "
+                      f"{time.monotonic()-started:.0f}s | tar/zstd ativos", flush=True)
+        if tar.wait() != 0 or rc != 0:
+            fail("could not create the zstd work archive.")
+        if not partial.is_file() or partial.stat().st_size == 0:
+            fail("work archive is empty.")
+        partial.replace(destination)
     finally:
         tar.stdout.close()
-    if tar.wait() != 0 or compressed.returncode != 0:
-        fail("could not create the zstd work archive.")
-    if not destination.is_file() or destination.stat().st_size == 0:
-        fail("work archive is empty.")
+        for proc in (compressed, tar):
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        partial.unlink(missing_ok=True)
 
 
 def install_linux_dependencies(root: Path) -> None:
@@ -432,7 +485,8 @@ def save_publication_state(path, state):
 
 
 def check_drive_quota(api, required):
-    quota = api.about().get(fields="storageQuota(limit,usage,usageInDrive,usageInDriveTrash)").execute().get("storageQuota", {})
+    print("[D2DE2iOS] Consultando quota do Google Drive...", flush=True)
+    quota = api.about().get(fields="storageQuota(limit,usage,usageInDrive,usageInDriveTrash)").execute(num_retries=3).get("storageQuota", {})
     if "limit" not in quota:
         print("[D2DE2iOS] Drive sem limite informado; upload ainda sujeito ao servidor.", flush=True)
         return
@@ -452,11 +506,7 @@ def get_or_create_folder(api, name, parent):
 
 
 def md5_file(path):
-    h = hashlib.md5()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(16 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+    return file_hashes(path)[1]
 
 
 def existing_upload(api, path, parent, name):
@@ -470,6 +520,7 @@ def existing_upload(api, path, parent, name):
 
 def resume_upload(args, api=None):
     """Publish the already completed local Linux workspace, without builder invocation."""
+    print("[D2DE2iOS] Retomada iniciada: conferindo manifesto e arquivos locais (sem recompilar).", flush=True)
     from source_archive import GAME_FOLDER_ID
     api = api or drive_api()
     root = Path("/content/darksiders2")
@@ -493,6 +544,11 @@ def resume_upload(args, api=None):
     with nsp.open("rb") as f:
         if f.read(4) != b"PFS0":
             fail("Local source is not PFS0")
+    print("[D2DE2iOS] Consultando Google Drive e quota da conta autenticada...", flush=True)
+    publication = root / "darksiders2-publication.json"
+    # Early lower bound only on the first publication; an existing run may already own the RomFS.
+    if not publication.is_file():
+        check_drive_quota(api, (work / prep["romfs_relative_path"]).stat().st_size + (1 << 30))
     folders = list_children(api, args.drive_folder_id)
     if not any(x["id"] == GAME_FOLDER_ID and x["name"].casefold() == "darksiders2" for x in folders):
         fail("Wrong Drive parent")
