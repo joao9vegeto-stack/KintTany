@@ -304,6 +304,7 @@ def prepare(args, api=None) -> dict:
     subprocess.run([sys.executable, "-m", "unittest", "discover",
                     "-s", str(checkout / "darksiders2/tests"),
                     "-p", "test_port_stages.py", "-v"], check=True)
+    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(checkout / "darksiders2/tests"), "-p", "test_shader_guard.py", "-v"], check=True)
     print("[D2DE2iOS] Source and Linux/Mac handoff regressions verified "
           "before NSP download.", flush=True)
     for module_name, name in (("googleapiclient.discovery", "google-api-python-client"),
