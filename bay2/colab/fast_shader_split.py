@@ -100,17 +100,36 @@ def install():
     cpk.crilayla=checked_decode
 
 def cpu_workers():
-    count=len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 2)
+    # Linux is the real scanner host; the regression suite also runs on macOS.
+    count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
     try:
-        quota,period=Path("/sys/fs/cgroup/cpu.max").read_text().split()
-        if quota!="max": count=min(count,max(1,(int(quota)+int(period)-1)//int(period)))
-    except (OSError,ValueError): pass
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max":
+            count = min(count, max(1, (int(quota) + int(period) - 1) // int(period)))
+    except (OSError, ValueError, ZeroDivisionError):
+        pass
+    limits = []
     try:
-        mem=int(Path("/sys/fs/cgroup/memory.max").read_text())
-    except (OSError,ValueError):
-        mem=int(next(l.split()[1] for l in Path("/proc/meminfo").read_text().splitlines() if l.startswith("MemTotal:")))*1024
-    return max(1,min(count,4,max(1,(mem-2*1024**3)//(3*1024**3))))
-
+        limits.append(int(Path("/sys/fs/cgroup/memory.max").read_text()))
+    except (OSError, ValueError):
+        pass
+    try:
+        limits.append(int(next(l.split()[1] for l in Path("/proc/meminfo").read_text().splitlines()
+                               if l.startswith("MemTotal:"))) * 1024)
+    except (OSError, ValueError, StopIteration):
+        pass
+    if not limits:
+        try:
+            limits.append(int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE")))
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not limits and sys.platform == "darwin":
+        try:
+            limits.append(int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True)))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    mem = min((n for n in limits if n > 0), default=0)
+    return max(1, min(count, 4, max(1, (mem - 2*1024**3) // (3*1024**3))))
 
 
 def sha_file(path):
@@ -179,7 +198,7 @@ class IsolatedPool:
     """Compatible with the two uses of ProcessPoolExecutor in upstream main."""
     def __init__(self, workers, *, initializer, initargs):
         self.initializer, self.initargs = initializer, initargs
-        self.workers = max(1, min(int(workers), cpu_workers()))
+        self.workers = 1 if int(workers) <= 1 else max(1, min(int(workers), cpu_workers()))
 
     def __enter__(self):
         return self
@@ -242,8 +261,10 @@ class IsolatedPool:
             return
         # Keep batches small: release accumulated native/Python buffers regularly.
         # Parallelize the CPK ranges and small files, isolate large raw files.
-        for start in range(0, len(jobs), self.workers * 4):
+        start = 0
+        while start < len(jobs):
             batch = jobs[start:start + self.workers * 4]
+            start += len(batch)
             results = [None] * len(batch)
             pending = []
             for i, job in enumerate(batch):

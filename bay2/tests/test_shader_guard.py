@@ -67,6 +67,14 @@ class GuardTests(unittest.TestCase):
                 guard.SPLIT.scan_file = die
                 self.assertEqual([x[0] for x in pool.scan_many(jobs)], [j[1] for j in jobs])
 
+    def test_worker_count_without_linux_procfs(self):
+        with patch.object(guard.Path, "read_text", side_effect=FileNotFoundError), \
+             patch.object(guard.os, "sysconf", side_effect=ValueError), \
+             patch.object(guard.subprocess, "check_output", side_effect=OSError):
+            self.assertEqual(guard.cpu_workers(), 1)
+            with patch.object(guard, "cpu_workers", side_effect=AssertionError("serial pool needs no probe")):
+                self.assertEqual(guard.IsolatedPool(1, initializer=init, initargs=()).workers, 1)
+
     def test_progress_counts_successes_only(self):
         class P:
             def scan(self, job):

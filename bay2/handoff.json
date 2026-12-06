@@ -123,5 +123,10 @@
       "provisional_heap_and_region_checks_skipped_on_linux"
     ]
   },
-  "created_utc": "2026-12-06T08:29:44.227176+00:00"
+  "created_utc": "2026-12-06T08:29:44.227176+00:00",
+  "build_retry": {
+    "attempt": 2,
+    "previous_run_id": 47628221473,
+    "reason": "portable worker detection for macOS preflight; reuse unchanged verified Linux outputs"
+  }
 }
