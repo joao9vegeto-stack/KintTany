@@ -547,13 +547,13 @@ def download_translation(url: str, destination: Path):
     import zipfile
     from html.parser import HTMLParser
     from urllib.parse import urlsplit, urljoin
-    from translation import mod_files
+    from translation import translation_sets
 
     def validate(path):
         with zipfile.ZipFile(path) as z:
             require(z.testzip() is None, "Invalid translation ZIP CRC")
-            mods, title = mod_files(z)
-            print("Validated PT-BR ZIP:", len(mods), "files for", title, flush=True)
+            groups = translation_sets(z)
+            print("Validated PT-BR ZIP releases:", {v: len(g["romfs"]) for v,g in groups.items()}, flush=True)
 
     class DownloadLink(HTMLParser):
         href = None
@@ -579,7 +579,7 @@ def download_translation(url: str, destination: Path):
     headers = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"}
     failures = []
     with requests.Session() as session:
-        for mode in (("direct", "public-page") if is_mediafire else ("direct",)):
+        for mode in (("public-page", "direct") if is_mediafire else ("direct",)):
             for attempt in range(1, 4):
                 partial.unlink(missing_ok=True)
                 try:
@@ -643,7 +643,7 @@ def download_translation(url: str, destination: Path):
 
 def ingest(api, parent_folder_id, base_urls, update_url, translation_url, root="/content/xenox"):
     import zipfile
-    from translation import mod_files
+    from translation import translation_sets
     root = Path(root) / "ingest"
     root.mkdir(parents=True, exist_ok=True)
     require(any(x["id"] == GAME_FOLDER_ID and x["name"] == "xenox" for x in list_children(api,parent_folder_id)), "Wrong Drive parent")
@@ -669,7 +669,7 @@ def ingest(api, parent_folder_id, base_urls, update_url, translation_url, root="
         download_translation(translation_url, archive)
         with zipfile.ZipFile(archive) as z:
             require(z.testzip() is None, "Invalid translation ZIP CRC")
-            mods, title = mod_files(z)
-            print("Validated PT-BR ZIP:", len(mods), "files for", title, flush=True)
+            groups = translation_sets(z)
+            print("Validated PT-BR ZIP releases:", {v: len(g["romfs"]) for v,g in groups.items()}, flush=True)
         upload_checked(api, archive, "translation.zip")
         _remove_verified_rar(archive)
