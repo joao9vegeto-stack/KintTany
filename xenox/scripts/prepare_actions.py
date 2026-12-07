@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download only the Colab-prepared Route C workspace and external Bayonetta 2 game data."""
+"""Download only the Colab-prepared Route C workspace and external Xenoblade Chronicles X: Definitive Edition game data."""
 from __future__ import annotations
 
 import argparse
@@ -15,13 +15,13 @@ import time
 from pathlib import Path, PurePosixPath
 
 
-TITLE_ID = "01007960049A0000"
-NX2APPLE_REF = "Bay2iOs"
+TITLE_ID = "0100453019AA8000"
+NX2APPLE_REF = "XCXDE2iOS"
 ENGINE_PIN = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
 
 
 def fail(message: str) -> None:
-    raise SystemExit("[Bay2iOs] ERROR: " + message)
+    raise SystemExit("[XCXDE2iOS] ERROR: " + message)
 
 
 # Identical six-worker Range downloader used by Colab.
@@ -70,7 +70,7 @@ def main() -> None:
     parser.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
     d = json.loads(args.handoff.read_text())
-    if d.get("project") != "Bay2iOs" or d.get("branch") != "Bay2iOs" or d.get("title_id") != TITLE_ID:
+    if d.get("project") != "XCXDE2iOS" or d.get("branch") != "XCXDE2iOS" or d.get("title_id") != TITLE_ID:
         fail("wrong game/project/branch")
     version = d.get("package_version", "")
     if not re.fullmatch(r"v[1-9][0-9]*", version) or d.get("engine_pin") != ENGINE_PIN:
@@ -93,12 +93,12 @@ def main() -> None:
     root = args.destination.resolve()
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
-    archive = root / "bay2-work.tar.zst"
+    archive = root / "xenox-work.tar.zst"
     download_drive_file(api, d["work_archive"], archive)
     work = root / "work"
     extract_verified_archive(archive, work)
     archive.unlink()
-    recorded = work / "bay2-linux-prep.json"
+    recorded = work / "xenox-linux-prep.json"
     if not recorded.is_file():
         fail("missing Linux preparation manifest")
     real = json.loads(recorded.read_text())
@@ -182,9 +182,9 @@ def main() -> None:
             fail("AOC Drive image has wrong size")
         download_drive_file(api, entry, work / "aoc" / name)
     manifest = {
-        "project": "Bay2iOs", "branch": "Bay2iOs",
+        "project": "XCXDE2iOS", "branch": "XCXDE2iOS",
         "request_id": d["request_id"], "title_id": TITLE_ID,
-        "package_version": version, "source_ref": "Bay2iOs",
+        "package_version": version, "source_ref": "XCXDE2iOS",
         "engine_pin": ENGINE_PIN, "graphics": real["graphics"],
         "work_dir": str(work), "romfs_path": str(romfs),
         "romfs_id_path": str(identity), "shader_chain": real["shader_chain"],
@@ -200,7 +200,7 @@ def main() -> None:
         "source_files": d.get("source_files", {}),
     }
     (root / "actions-input.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print("[Bay2iOs] Original NSP and prod.keys were NOT downloaded into Actions.")
+    print("[XCXDE2iOS] Original NSP and prod.keys were NOT downloaded into Actions.")
     print(json.dumps(manifest, indent=2))
 
 

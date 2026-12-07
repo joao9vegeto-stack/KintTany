@@ -1,6 +1,6 @@
-"""Bayonetta 2 per-game settings: every option maps to a supported NXNative variable."""
+"""Xenoblade Chronicles X: Definitive Edition per-game settings: every option maps to a supported NXNative variable."""
 def configure_launcher(data):
-    if data.get("game", "").upper() != "01007960049A0000":
+    if data.get("game", "").upper() != "0100453019AA8000":
         raise ValueError("Wrong launcher title")
     rows = data.get("settings")
     if not isinstance(rows, list):

@@ -2,7 +2,7 @@
 import hashlib, json, os, shutil, stat, zipfile
 from pathlib import Path, PurePosixPath
 
-USA="01007960049A0000"
+USA="0100453019AA8000"
 ASIA=USA
 
 def sha256(path):
@@ -31,7 +31,7 @@ def mod_files(z):
         if not rel or rel in result: raise ValueError("Duplicate/empty translation member: "+rel)
         result[rel]=member
     if len(roots)!=1 or not result:
-        raise ValueError("Expected exact Bayonetta 2 Title ID / romfs subtree")
+        raise ValueError("Expected exact Xenoblade Chronicles X: Definitive Edition Title ID / romfs subtree")
     return result,next(iter(roots))
 
 def ensure_identity(directory,title,version):

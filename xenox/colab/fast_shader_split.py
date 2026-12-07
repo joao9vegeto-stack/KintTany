@@ -1,7 +1,7 @@
-"""D2DE2iOS: original NXNative scan, one isolated Linux worker per file/range.
-No native CRILAYLA override. Scheduling, cache and a full mmap raw UPAK scan
-are changed; upstream still generates the shader package and tables.
-"""
+"""XCXDE2iOS: native CRILAYLA and bounded checkpointed parallel shader scan."""
+import ctypes
+import struct
+import subprocess
 import concurrent.futures as futures
 import contextlib
 import hashlib
@@ -20,8 +20,116 @@ SPLIT = None
 CACHE = None
 CONTEXT_KEY = ""
 LEGACY_CONTEXT_KEY = ""
+PREVIOUS_CONTEXT_KEY = ""
 REAL_POOL = futures.ProcessPoolExecutor
 LARGE = 128 << 20
+
+
+LIB=None
+REFERENCE=None
+CHECKED=0
+
+
+
+def native_decode(data):
+    if len(data)<272 or data[:8]!=b"CRILAYLA":
+        raise ValueError("not CRILAYLA")
+    us,cs=struct.unpack_from("<II",data,8)
+    if cs>len(data)-272:
+        raise ValueError("CRILAYLA truncated input")
+    # A valid stream emits at most 270+ bytes per 8-bit continuation.
+    # This generous bound prevents a corrupt length from requesting GiBs.
+    if us>cs*300+256:
+        raise ValueError("CRILAYLA impossible expansion")
+    out=ctypes.create_string_buffer(us+256)
+    rc=LIB(data,len(data),out,len(out))
+    if rc:
+        raise ValueError(f"CRILAYLA native rejected corrupt stream ({rc})")
+    return out.raw
+
+def checked_decode(data):
+    global CHECKED
+    result=native_decode(data)
+    # Compare actual game samples with the original reference implementation
+    # in every worker, not just a synthetic stream.
+    if CHECKED<3 and len(result)<=2*1024*1024:
+        if result!=REFERENCE(data):
+            raise RuntimeError("CRILAYLA native/reference mismatch; refusing shader split")
+        CHECKED+=1
+        if CHECKED==3:
+            print(f"[XCXDE2iOS] CRILAYLA worker {os.getpid()}: 3 real entries byte-identical to NXNative Python",flush=True)
+    return result
+
+def fixture(bits,n):
+    bits+="0"*(-len(bits)%8)
+    payload=bytes(int(bits[i:i+8],2) for i in range(0,len(bits),8))[::-1]
+    return b"CRILAYLA"+struct.pack("<II",n,len(payload))+payload+b"H"*256
+
+def verify_decoder():
+    import random
+    rng=random.Random(42)
+    for n in (0,1,3,256,8192):
+        raw=rng.randbytes(n)
+        data=fixture("".join("0"+f"{v:08b}" for v in raw[::-1]),n)
+        if native_decode(data)!=REFERENCE(data) or native_decode(data)!=b"H"*256+raw:
+            raise RuntimeError("CRILAYLA literal test failed")
+    for raw,bits,n in (
+        (b"ABC"*5,"".join("0"+f"{v:08b}" for v in b"CBA")+"1"+"0"*13+"11"+"110",15),
+        (b"DEFABCDEF","".join("0"+f"{v:08b}" for v in b"FEDCBA")+"1"+f"{3:013b}"+"00",9),
+        (b"A"*303,"".join("0"+f"{v:08b}" for v in b"AAA")+"1"+"0"*13+"11"+"111"+"11111"+"11111111"+"00000001",303),
+    ):
+        data=fixture(bits,n)
+        if native_decode(data)!=REFERENCE(data) or native_decode(data)!=b"H"*256+raw:
+            raise RuntimeError("CRILAYLA match test failed")
+    try: native_decode(fixture("1"+"0"*13+"00",3))
+    except ValueError: pass
+    else: raise RuntimeError("CRILAYLA invalid backreference accepted")
+
+def install():
+    global LIB,REFERENCE,CHECKED
+    import cpk
+    if REFERENCE is None:
+        REFERENCE=cpk.crilayla
+    path=os.environ["XCXDE_CRILAYLA_LIB"]
+    lib=ctypes.CDLL(path)
+    fn=lib.winx_crilayla
+    fn.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_void_p,ctypes.c_size_t]
+    fn.restype=ctypes.c_int
+    LIB=fn
+    CHECKED=0
+    cpk.crilayla=checked_decode
+
+def cpu_workers():
+    # Linux is the real scanner host; the regression suite also runs on macOS.
+    count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max":
+            count = min(count, max(1, (int(quota) + int(period) - 1) // int(period)))
+    except (OSError, ValueError, ZeroDivisionError):
+        pass
+    limits = []
+    try:
+        limits.append(int(Path("/sys/fs/cgroup/memory.max").read_text()))
+    except (OSError, ValueError):
+        pass
+    try:
+        limits.append(int(next(l.split()[1] for l in Path("/proc/meminfo").read_text().splitlines()
+                               if l.startswith("MemTotal:"))) * 1024)
+    except (OSError, ValueError, StopIteration):
+        pass
+    if not limits:
+        try:
+            limits.append(int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE")))
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not limits and sys.platform == "darwin":
+        try:
+            limits.append(int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True)))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    mem = min((n for n in limits if n > 0), default=0)
+    return max(1, min(count, 4, max(1, (mem - 2*1024**3) // (3*1024**3))))
 
 
 def sha_file(path):
@@ -90,6 +198,7 @@ class IsolatedPool:
     """Compatible with the two uses of ProcessPoolExecutor in upstream main."""
     def __init__(self, workers, *, initializer, initargs):
         self.initializer, self.initargs = initializer, initargs
+        self.workers = 1 if int(workers) <= 1 else max(1, min(int(workers), cpu_workers()))
 
     def __enter__(self):
         return self
@@ -97,19 +206,25 @@ class IsolatedPool:
     def __exit__(self, *exc):
         return False
 
-    def scan(self, job):
+    def cached(self, job):
         key = cache_key(job, self.initargs)
         path = CACHE / (key + ".pickle")
         result = load_result(path)
-        if result is None and LEGACY_CONTEXT_KEY:
-            # Old successful results used the identical upstream readers. Failed files have no valid marker.
-            old = CACHE / (cache_key(job, self.initargs, LEGACY_CONTEXT_KEY) + ".pickle")
-            result = load_result(old)
+        for context in (PREVIOUS_CONTEXT_KEY, LEGACY_CONTEXT_KEY):
+            if result is None and context:
+                old = CACHE / (cache_key(job, self.initargs, context) + ".pickle")
+                result = load_result(old)
         if result is not None and result[0] == job[1]:
-            print(f"[D2DE2iOS] checkpoint reused: {job[1]} ({len(result[1])} shaders)", flush=True)
+            print(f"[XCXDE2iOS] checkpoint reused: {job[1]} ({len(result[1])} shaders)", flush=True)
+            return path, result
+        return path, None
+
+    def scan(self, job):
+        path, result = self.cached(job)
+        if result is not None:
             return result
         size = SPLIT.os.stat(job[0]).st_size
-        print(f"[D2DE2iOS] scanning {job[1]} | source {size / 2**20:.1f} MiB | J=1", flush=True)
+        print(f"[XCXDE2iOS] scanning {job[1]} | source {size / 2**20:.1f} MiB | J=1", flush=True)
         before = memory_state()
         started = time.monotonic()
         try:
@@ -125,28 +240,79 @@ class IsolatedPool:
                     except futures.TimeoutError:
                         if task.done():
                             raise
-                        print(f"[D2DE2iOS] active {job[1]} | {time.monotonic()-started:.0f}s | {memory_state()}", flush=True)
+                        print(f"[XCXDE2iOS] active {job[1]} | {time.monotonic()-started:.0f}s | {memory_state()}", flush=True)
         except (BrokenProcessPool, MemoryError) as exc:
-            print(f"[D2DE2iOS] FAILED FILE: {job[1]} | {size} bytes\nbefore={before}\nafter={memory_state()}", flush=True)
+            print(f"[XCXDE2iOS] FAILED FILE: {job[1]} | {size} bytes\nbefore={before}\nafter={memory_state()}", flush=True)
             raise RuntimeError(f"Worker died scanning {job[1]}; completed checkpoints retained. "
                                "Compare memory.events (oom_kill) above; if a single file exceeds RAM, use high-RAM or a format-specific reader.") from exc
         result = load_result(path)
         if result is None or result[0] != job[1]:
             raise RuntimeError(f"Missing or invalid shader checkpoint: {job[1]}")
-        print(f"[D2DE2iOS] verified {job[1]}: {len(result[1])} shaders | {time.monotonic()-started:.1f}s", flush=True)
+        print(f"[XCXDE2iOS] verified {job[1]}: {len(result[1])} shaders | {time.monotonic()-started:.1f}s", flush=True)
         return result
+
+
+    def scan_many(self, jobs):
+        """Preserve job order, bounded in-flight tasks; recycle workers each batch."""
+        jobs = list(jobs)
+        if self.workers == 1:
+            for job in jobs:
+                yield self.scan(job)
+            return
+        # Keep batches small: release accumulated native/Python buffers regularly.
+        # Parallelize the CPK ranges and small files, isolate large raw files.
+        start = 0
+        while start < len(jobs):
+            batch = jobs[start:start + self.workers * 4]
+            start += len(batch)
+            results = [None] * len(batch)
+            pending = []
+            for i, job in enumerate(batch):
+                path, result = self.cached(job)
+                if result is not None:
+                    results[i] = result
+                elif len(job) == 2 and SPLIT.os.stat(job[0]).st_size >= LARGE:
+                    results[i] = self.scan(job)
+                else:
+                    pending.append((i, job, path))
+            if pending:
+                try:
+                    with REAL_POOL(max_workers=self.workers, mp_context=mp.get_context("fork"),
+                                   initializer=self.initializer, initargs=self.initargs) as pool:
+                        tasks = {pool.submit(write_result, job, path):(i, job, path)
+                                 for i, job, path in pending}
+                        while tasks:
+                            done, _ = futures.wait(tasks, timeout=30, return_when=futures.FIRST_COMPLETED)
+                            if not done:
+                                print(f"[XCXDE2iOS] Active batch: {len(tasks)} pending | {memory_state()}", flush=True)
+                            for task in done:
+                                i, job, path = tasks.pop(task)
+                                task.result()
+                                result = load_result(path)
+                                if result is None or result[0] != job[1]:
+                                    raise RuntimeError(f"Invalid shader checkpoint: {job[1]}")
+                                results[i] = result
+                                print(f"[XCXDE2iOS] Verified {job[1]}: {len(result[1])} shaders", flush=True)
+                except (BrokenProcessPool, MemoryError):
+                    # Reuse successful writes; isolate remaining jobs and lower RAM pressure.
+                    self.workers = 1
+                    print("[XCXDE2iOS] Parallel worker failed; reverting to isolated scans, preserving checkpoints.", flush=True)
+                    for i, job, path in pending:
+                        if results[i] is None:
+                            results[i] = self.scan(job)
+            yield from results
 
     def map(self, fn, jobs):
         if fn is not SPLIT.scan_file:
             raise RuntimeError("Unexpected upstream shader executor map function")
-        for job in jobs:
-            yield self.scan(job)
+        yield from self.scan_many(jobs)
 
 
 def pooled(ex, jobs, total, start=0, chunk=1):
     results = []
-    for i, job in enumerate(jobs, start + 1):
-        results.append(ex.scan(job))
+    scans = ex.scan_many(jobs) if hasattr(ex, 'scan_many') else (ex.scan(job) for job in jobs)
+    for i, result in enumerate(scans, start + 1):
+        results.append(result)
         print(f"progress: {i}/{total}", flush=True)
     return results
 
@@ -220,9 +386,9 @@ def mapped_raw_scan(path, rel, head, found, trees):
                     or head[:3] == b"XNB" or head[:8] == b"UnityFS\0"
                     or (head[8:11] == b"\0\0\0" and unityfs.is_serialized(d))):
                 raise RuntimeError(f"{rel}: mapped raw reader cannot decode a top-level compressed container")
-            print(f"[D2DE2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
+            print(f"[XCXDE2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
             result = SPLIT._d2de_mapped_tail(path, rel, head, found, trees, d)
-            print(f"[D2DE2iOS] mapped scan completed: {rel} | {len(result[1])} shaders", flush=True)
+            print(f"[XCXDE2iOS] mapped scan completed: {rel} | {len(result[1])} shaders", flush=True)
             return result
 
 
@@ -255,7 +421,7 @@ def raw_no_shader(path, head):
             # scans the full mapped bytes; no filename/size-based omission.
             empty = eval(NEGATIVE, SPLIT.__dict__, {"d": d})
     if empty:
-        print(f"[D2DE2iOS] full mmap prefilter (no matching shader markers): {path}", flush=True)
+        print(f"[XCXDE2iOS] full mmap prefilter (no matching shader markers): {path}", flush=True)
     return empty
 
 
@@ -298,7 +464,7 @@ def context_key(original, args, wrapper_bytes=None):
 
 
 def main():
-    global SPLIT, CACHE, CONTEXT_KEY, LEGACY_CONTEXT_KEY
+    global SPLIT, CACHE, CONTEXT_KEY, LEGACY_CONTEXT_KEY, PREVIOUS_CONTEXT_KEY
     import faulthandler
     faulthandler.enable(all_threads=True)
     original = Path(sys.argv.pop(1)).resolve()
@@ -308,7 +474,21 @@ def main():
     import shader_split
     SPLIT = shader_split
     CONTEXT_KEY = context_key(original, sys.argv[1:])
-    LEGACY_CONTEXT_KEY = context_key(original, sys.argv[1:], Path(__file__).with_name("shader_guard_v1_reference.txt").read_bytes())
+    LEGACY_CONTEXT_KEY = ""
+    PREVIOUS_CONTEXT_KEY = ""
+    source = Path(__file__).with_name("crilayla.c")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+    cache = Path("/content/xenox/native-tools/crilayla") / digest
+    cache.mkdir(parents=True, exist_ok=True)
+    library = cache / "crilayla.so"
+    if not library.is_file():
+        temp = library.with_suffix(".part")
+        subprocess.run(["gcc", "-O3", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+                        str(source), "-o", str(temp)], check=True)
+        temp.replace(library)
+    os.environ["XCXDE_CRILAYLA_LIB"] = str(library)
+    install()
+    verify_decoder()
     # pkg.partial/pkg is discarded by the builder after each attempt, so
     # place durable per-file checkpoints beside it, not inside it.
     CACHE = Path(sys.argv[3]).parent.parent / "scan-checkpoints-v1"
@@ -316,10 +496,12 @@ def main():
     install_prefilter(shader_split)
     shader_split.cf = types.SimpleNamespace(ProcessPoolExecutor=IsolatedPool)
     shader_split.pooled = pooled
-    os.environ["J"] = "1"
-    print(f"[D2DE2iOS] serial isolated shader scan; original decoders; checkpoint={CACHE}; memory={memory_state()}", flush=True)
+    jobs = cpu_workers()
+    os.environ["J"] = str(jobs)
+    shader_split.J = jobs
+    print(f"[XCXDE2iOS] native CRILAYLA verified; J={jobs}; bounded parallel scan; original shader readers; checkpoint={CACHE}; memory={memory_state()}", flush=True)
     shader_split.main()
-    print("[D2DE2iOS] full upstream shader package completed", flush=True)
+    print("[XCXDE2iOS] full upstream shader package completed", flush=True)
 
 
 if __name__ == "__main__":

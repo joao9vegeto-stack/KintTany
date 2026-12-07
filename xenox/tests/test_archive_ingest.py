@@ -17,13 +17,13 @@ class ExtractTests(unittest.TestCase):
     def test_existing_unrar_preferred_and_xci_checked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            for i in range(1,5): (root/f"base.part{i}.rar").write_bytes(b"Rar!"+b"0"*100)
+            for i in range(1,4): (root/f"base.part{i}.rar").write_bytes(b"Rar!"+b"0"*100)
             def run(command,directory,label):
                 self.assertEqual(command[0],"/usr/bin/unrar")
-                (directory/"base.nsp").write_bytes(b"PFS0"+b"0"*256)
+                (directory/"base.xci").write_bytes(b"\0"*256+b"HEAD"+b"0"*256)
                 return 0,"OK"
             with patch.object(arc.shutil,"which",side_effect=lambda k:"/usr/bin/"+k if k in ("unrar","7z") else None), patch.object(arc,"_run_extractor",side_effect=run), patch.object(arc,"_install_rar_reader") as install:
-                files=arc.extract_packages(root/"base.part1.rar",root/"out",".nsp",1)
+                files=arc.extract_packages(root/"base.part1.rar",root/"out",".xci",1)
                 self.assertEqual(len(files),1)
                 install.assert_not_called()
 
@@ -34,7 +34,7 @@ class TranslationDownloadTests(unittest.TestCase):
         from unittest.mock import MagicMock
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,"w") as z:
-            z.writestr("01007960049A0000/romfs/test.bin",b"data")
+            z.writestr("0100453019AA8000/romfs/test.bin",b"data")
         payload=buf.getvalue()
         def response(status, body=b"", text=""):
             r=MagicMock()
