@@ -53,7 +53,7 @@ def transfer(token):
     def get(path,**kwargs):
         r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
     runs=[]
-    for workflow in ("xenox.yml",):
+    for workflow in ("xenox.yml", "xenox-repack.yml"):
         response=get(f"/actions/workflows/{workflow}/runs",params={"branch":"XCXDE2iOS","status":"success","per_page":100})
         runs.extend(response.json()["workflow_runs"])
     if not runs: raise RuntimeError("Ainda não existe build XCXDE2iOS bem-sucedido.")
