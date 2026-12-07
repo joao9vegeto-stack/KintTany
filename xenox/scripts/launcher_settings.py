@@ -11,7 +11,6 @@ def configure_launcher(data):
         choice("DM_FPS_TARGET","Taxa de quadros","30",[["30","30 FPS"],["60","60 FPS"]],
                "30/60 FPS: limite solicitado ao runtime; a taxa real depende do jogo e da carga gráfica.", "Game"),
     ]
-    additions += graphics_settings()
     replaced = {"DM_FPS", "DM_PAD_MAP", *(r["env"] for r in additions)}
     data["settings"] = [r for r in rows if r.get("env") not in replaced] + additions
     return data

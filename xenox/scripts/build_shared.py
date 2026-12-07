@@ -114,11 +114,11 @@ def reuse_proven_nvn_shaders(seed: Path, work: Path, profile, prepared: dict, ch
     report = json.loads((seed / "build-report.json").read_text())
     expected = {"project": "XCXDE2iOS", "title_id": TITLE_ID, "package_version": prepared["package_version"],
                 "engine_pin": ENGINE_PIN, "shader_chain": chain, "graphics": "nvn",
-                "github_sha": "48eab8f66f5f4386903b9aa67b7bec30276c4789"}
+                "github_sha": "c30f68aeaebe84c208ea058285bbd68cf746821a"}
     for k, v in expected.items():
         if report.get(k) != v:
             fail(f"Previous build identity mismatch: {k}")
-    if prepared["shader_package_key"] != "6d9b91c04254176c36eb1163b22787b8ac7ed8f1e97dc9f32cf81686b4da49e1":
+    if prepared["shader_package_key"] != "cefd762f5a3c9e7619d25159e29940e68fcd2c5a63e01adab12812489540cb2f":
         fail("Previous shader inputs differ from the prepared package")
     ipa = seed / report["ipa"]
     with ipa.open("rb") as f:
