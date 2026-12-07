@@ -145,7 +145,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 xenox/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/xenox/handoff.json" --destination "$RUNNER_TEMP/xenox"
-      - name: Compile Xenoblade Chronicles X: Definitive Edition Metal shaders and build thin iOS IPA
+      - name: "Compile Xenoblade Chronicles X: Definitive Edition Metal shaders and build thin iOS IPA"
         run: |
           set -euo pipefail
           python3 xenox/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/xenox/actions-input.json" --output "$RUNNER_TEMP/xenox-output"
