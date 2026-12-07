@@ -86,7 +86,7 @@ def main():
                 return {n:(z.getinfo(n).file_size,z.getinfo(n).CRC) for n in z.namelist() if not n.endswith("/") and n not in allowed and "/_CodeSignature/" not in n}
             require(protected(old)==protected(new),"unexpected changed resources")
             require(new.testzip() is None,"repack CRC failed")
-            require(new.read(prefix+str(fixup.relative_to(app))).decode()==updated,"fixups verification failed")
+            require(json.loads(new.read(prefix+str(launcher.relative_to(app))))==updated,"launcher verification failed")
             require(hashlib.sha256(new.read(prefix+str(fixup.relative_to(app)))).hexdigest()==fixup_before,"frame-step fixups verification failed")
         report.update({"source_run":SOURCE_RUN,"source_commit":SOURCE_SHA,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa":out.name,"ipa_size_bytes":out.stat().st_size,"ipa_sha256":sha(out),"repack":True,"recompiled_game_framework":False,"recompiled_shaders":False,"restored_romfs":False ,"presentation_repack":{"defaults":{"DM_FPS_HOLD":"off","DM_PRESENT_SNAP":"1","DM_PRESENT_DRAIN":"1"},"source_launcher_sha256":before,"embedded_code_unchanged":True,"runtime_validation":"pending device test"},"runtime_validation":"pending device test"})
         report["fps_repack"]["runtime_validation"]="60 fps observed on device; presentation recovery pending"

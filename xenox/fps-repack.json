@@ -1,7 +1,7 @@
 {
   "source_run": 47754721987,
   "source_commit": "e68c9cf7e011f8a2c172250166ed7dd9081277eb",
-  "revision": 2,
+  "revision": 3,
   "reason": "device log: post-cutscene hold loop, direct swapchain presentation",
   "defaults": {
     "DM_FPS_HOLD": "off",
