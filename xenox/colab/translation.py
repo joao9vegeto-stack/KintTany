@@ -73,6 +73,7 @@ def ensure_identity(directory,title,version):
 
 def apply_translation(directory,archive,title,version):
     import romfs_image as ri
+    import xcx_archive as xa
     directory=Path(directory); archive=Path(archive)
     if title!=USA or not version.startswith("v") or not version[1:].isdigit() or int(version[1:]) <= 0: raise ValueError("Translation version/title mismatch")
     image=directory/"RomFS.img"
@@ -91,7 +92,7 @@ def apply_translation(directory,archive,title,version):
           "EXPERIMENTAL RomFS only" if experimental else "matching release",flush=True)
     if report_path.is_file() and original.is_file() and image.is_file() and identity.is_file():
         old=json.loads(report_path.read_text())
-        if old.get("translation_release")==release and old.get("game_display_version")==game_version and old.get("zip_sha256")==zip_hash and old.get("sha256")==sha256(image) and old.get("sha256")==json.loads(identity.read_text()).get("sha256"):
+        if old.get("integration_format")=="arh2-v1" and old.get("translation_release")==release and old.get("game_display_version")==game_version and old.get("zip_sha256")==zip_hash and old.get("sha256")==sha256(image) and old.get("sha256")==json.loads(identity.read_text()).get("sha256"):
             return old
     if original.exists() and not original_id.exists():
         raise RuntimeError("Original RomFS metadata absent")
@@ -100,16 +101,21 @@ def apply_translation(directory,archive,title,version):
         skipped_exefs=exefs_inventory(z,release)
         index=ri.read_index(original if original.exists() else image)
         original_files={k:v for k,v in index.items() if not v[0]}
-        if not any(path in original_files for path in mods): raise ValueError("Translation does not match any existing RomFS file")
-        if experimental:
-            missing=sorted(set(mods)-set(original_files))
-            if missing: raise ValueError("Experimental 2.0.0 translation has missing RomFS targets: "+repr(missing[:20]))
+        plans,packed=xa.make_plans(original if original.exists() else image,index,mods)
+        # Loose game assets still use the RomFS directly; internal files must be
+        # replaced inside ARD, not added as ineffective LayeredFS files.
+        plugin_paths=sorted(p for p in mods if p.lower().startswith(("skyline/","exefs/")))
+        loose={p:m for p,m in mods.items() if p not in packed and p not in plugin_paths}
+        if not packed and not any(p in original_files for p in loose):
+            raise ValueError("No matching ARH2 hashes or loose assets; RomFS entries: "+repr(sorted(original_files)[:60]))
+        unmatched=sorted(p for p in loose if p not in original_files)
+        if unmatched: print("PT-BR: additional loose paths (runtime use unverified):",unmatched[:30],flush=True)
         if not original.exists():
             ensure_identity(directory,title,version)
             image.replace(original)
             shutil.copy2(identity,original_id)
         merged=dict(index)
-        for path in mods:
+        for path in loose:
             if path in merged and merged[path][0]: raise ValueError("Translation replaces a directory: "+path)
             merged[path]=(False,0,0)
             for parent in PurePosixPath(path).parents:
@@ -136,8 +142,13 @@ def apply_translation(directory,archive,title,version):
         changed={}
         with original.open("rb") as inp:
             def copy(path,out):
-                if path in mods:
-                    member=mods[path]; h=hashlib.sha256(); total=0
+                if path in plans:
+                    plan=plans[path]
+                    if path==plan["header"]:
+                        out.write(plan["header_bytes"]); return len(plan["header_bytes"])
+                    return xa.stream_data(plan,inp,out,z,mods)
+                if path in loose:
+                    member=loose[path]; h=hashlib.sha256(); total=0
                     with z.open(member) as source:
                         for block in iter(lambda:source.read(8<<20),b""):
                             out.write(block); h.update(block); total+=len(block)
@@ -163,12 +174,16 @@ def apply_translation(directory,archive,title,version):
                     if not block: raise ValueError("Repacked translation truncated")
                     h.update(block); left-=len(block)
                 if size!=record["bytes"] or h.hexdigest()!=record["sha256"]: raise ValueError("Translation verification failed")
+        archive_records=xa.verify_plans(partial,new_index,plans,z,mods)
+        for path,records in archive_records.items():
+            changed[path]={"bytes":records[0]["bytes"],"sha256":records[0]["sha256"],"archives":records}
+        if set(archive_records)!=packed: raise ValueError("Incomplete ARD replacement verification")
         digest=sha256(partial)
         meta=json.loads(original_id.read_text())
         meta.update(bytes=partial.stat().st_size,sha256=digest,title=title.lower(),version=version,identity=ri.identity(str(partial),title,version))
         partial.replace(image)
         identity.write_text(json.dumps(meta,indent=2)+"\n")
-        report={"title_id":title,"version":version,"language":"pt-BR","game_display_version":game_version,"translation_release":release,"compatibility":"experimental" if experimental else "matching_release","source_title":source_title,"zip_sha256":zip_hash,"sha256":digest,"identity":meta["identity"],"file_count":len(changed),"files":changed,"exefs_not_applied":skipped_exefs,"exefs_status":"requires_native_audit" if skipped_exefs else "none"}
+        report={"title_id":title,"version":version,"language":"pt-BR","game_display_version":game_version,"translation_release":release,"compatibility":"experimental" if experimental else "matching_release","source_title":source_title,"zip_sha256":zip_hash,"sha256":digest,"identity":meta["identity"],"integration_format":"arh2-v1","file_count":len(changed),"archive_file_count":len(archive_records),"loose_unverified":unmatched,"plugins_not_applied":plugin_paths,"files":changed,"exefs_not_applied":skipped_exefs,"exefs_status":"requires_native_audit" if skipped_exefs else "none"}
         report_path.write_text(json.dumps(report,indent=2)+"\n")
         # Cached shader source survey must reflect the translated image.
         for name in ("RomFS.img.sources","RomFS.img.formats"):
