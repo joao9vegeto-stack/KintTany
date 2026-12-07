@@ -1,7 +1,11 @@
 {
-  "source_run": 47740676566,
-  "source_commit": "788a9bd7cf5bdd4b27bf4e4942577fa3e0a50cea",
-  "build_id": "EC4ED46BBC4A9EBB",
-  "reference": "22b0523edbb9fd96fc1e6e6ac38bb227bf07561f",
-  "revision": 1
+  "source_run": 47754721987,
+  "source_commit": "e68c9cf7e011f8a2c172250166ed7dd9081277eb",
+  "revision": 2,
+  "reason": "device log: post-cutscene hold loop, direct swapchain presentation",
+  "defaults": {
+    "DM_FPS_HOLD": "off",
+    "DM_PRESENT_SNAP": "1",
+    "DM_PRESENT_DRAIN": "1"
+  }
 }

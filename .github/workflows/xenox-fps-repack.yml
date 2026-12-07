@@ -1,4 +1,4 @@
-name: "XCXDE2iOS - Native 30/60 frame-step IPA repack"
+name: "XCXDE2iOS - 60 FPS recovery and presentation IPA repack"
 on:
   push:
     branches: [XCXDE2iOS]
@@ -21,18 +21,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Validate ARM64 frame-step encodings
-        run: python3 xenox/scripts/repack_fps.py --selftest
+      - name: Validate presentation and frame pacing defaults
+        run: python3 xenox/scripts/repack_presentation.py --selftest
       - name: Download only previously working IPA
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download 47740676566 --repo "$GITHUB_REPOSITORY" --name XCXDE2iOS-XenobladeXDE-1 --dir "$RUNNER_TEMP/source"
-      - name: Patch verified native timing sites and repack
+          gh run download 47754721987 --repo "$GITHUB_REPOSITORY" --name XCXDE2iOS-XenobladeXDE-1 --dir "$RUNNER_TEMP/source"
+      - name: Repack only presentation defaults and verify embedded code
         run: |
           set -euo pipefail
-          python3 xenox/scripts/repack_fps.py --source "$RUNNER_TEMP/source" --output "$RUNNER_TEMP/xenox-output"
+          python3 xenox/scripts/repack_presentation.py --source "$RUNNER_TEMP/source" --output "$RUNNER_TEMP/xenox-output"
       - name: Publish repacked IPA and report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
