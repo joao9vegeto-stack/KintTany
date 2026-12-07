@@ -24,7 +24,10 @@ def mod_files(z):
         i=ids[-1]
         if len(parts)<=i+1: continue
         if parts[i+1].lower()=="exefs" and not member.is_dir():
-            raise ValueError("Translation contains ExeFS modifications; manual audit required")
+            # Switch executable patches are not compatible with a rewritten iOS executable.
+            # Keep them in the original archive and report them; never apply blindly.
+            print("PT-BR: ExeFS member retained for audit, not applied:", name, flush=True)
+            continue
         if parts[i+1].lower()!="romfs" or member.is_dir(): continue
         roots.add(parts[i].upper())
         rel="/".join(parts[i+2:])
@@ -33,6 +36,18 @@ def mod_files(z):
     if len(roots)!=1 or not result:
         raise ValueError("Expected exact Xenoblade Chronicles X: Definitive Edition Title ID / romfs subtree")
     return result,next(iter(roots))
+
+def exefs_inventory(z):
+    records=[]
+    for member in z.infolist():
+        parts=PurePosixPath(member.filename.replace("\\","/")).parts
+        if member.is_dir() or not any(x.upper()==USA for x in parts): continue
+        if not any(x.lower() in ("exefs","exefs_patches") for x in parts): continue
+        h=hashlib.sha256()
+        with z.open(member) as inp:
+            for block in iter(lambda:inp.read(8<<20),b""): h.update(block)
+        records.append({"path":member.filename,"bytes":member.file_size,"sha256":h.hexdigest(),"status":"not_applied"})
+    return records
 
 def ensure_identity(directory,title,version):
     import romfs_image as ri
@@ -54,7 +69,7 @@ def apply_translation(directory,archive,title,version):
     zip_hash=sha256(archive)
     if report_path.is_file() and original.is_file() and image.is_file() and identity.is_file():
         old=json.loads(report_path.read_text())
-        if old.get("zip_sha256")==zip_hash and old.get("sha256")==sha256(image) and old.get("sha256")==json.loads(identity.read_text()).get("sha256"):
+        if "exefs_status" in old and old.get("zip_sha256")==zip_hash and old.get("sha256")==sha256(image) and old.get("sha256")==json.loads(identity.read_text()).get("sha256"):
             return old
     if not original.exists():
         ensure_identity(directory,title,version)
@@ -64,6 +79,7 @@ def apply_translation(directory,archive,title,version):
         raise RuntimeError("Original RomFS metadata absent")
     with zipfile.ZipFile(archive) as z:
         mods,source_title=mod_files(z)
+        skipped_exefs=exefs_inventory(z)
         index=ri.read_index(original)
         original_files={k:v for k,v in index.items() if not v[0]}
         if not any(path in original_files for path in mods): raise ValueError("Translation does not match any existing RomFS file")
@@ -127,7 +143,7 @@ def apply_translation(directory,archive,title,version):
         meta.update(bytes=partial.stat().st_size,sha256=digest,title=title.lower(),version=version,identity=ri.identity(str(partial),title,version))
         partial.replace(image)
         identity.write_text(json.dumps(meta,indent=2)+"\n")
-        report={"title_id":title,"version":version,"language":"pt-BR","source_title":source_title,"zip_sha256":zip_hash,"sha256":digest,"identity":meta["identity"],"file_count":len(changed),"files":changed}
+        report={"title_id":title,"version":version,"language":"pt-BR","source_title":source_title,"zip_sha256":zip_hash,"sha256":digest,"identity":meta["identity"],"file_count":len(changed),"files":changed,"exefs_not_applied":skipped_exefs,"exefs_status":"requires_native_audit" if skipped_exefs else "none"}
         report_path.write_text(json.dumps(report,indent=2)+"\n")
         # Cached shader source survey must reflect the translated image.
         for name in ("RomFS.img.sources","RomFS.img.formats"):
