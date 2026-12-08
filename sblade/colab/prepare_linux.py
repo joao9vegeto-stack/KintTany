@@ -183,6 +183,12 @@ def run(engine, source, work):
     import build_ipa_from_nsp as b
     instrumented_source(engine / 'dm/tools/patch_nso.py')
     install_rewrite_recovery(b)
+    from checkpoint import rebind_decoded
+    original_decode = b.decode_ue_shaders
+    def restored_decode(repo, dirs, pkg_ver, patched, work, env, logs, g):
+        rebind_decoded(b, repo, dirs, work)
+        return original_decode(repo, dirs, pkg_ver, patched, work, env, logs, g)
+    b.decode_ue_shaders = restored_decode
     print('[SBlade2iOS] Rewrite telemetry syntax and upstream anchors validated.', flush=True)
     # These upstream gates check Apple tooling; the Mac stage executes them unchanged.
     b.check_prereqs=lambda *a,**k: None
