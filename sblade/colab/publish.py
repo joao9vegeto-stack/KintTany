@@ -14,7 +14,7 @@ def publish(api, work, token):
     rom=work/"extract/v0/RomFS.img"
     archive=work.parent/"linux-work.tar"
     with tarfile.open(archive,"w") as t:
-        for name in ("extract","profile","patched_v0","nro_v0","shader","aoc","logs","linux-stage.json"):
+        for name in ("extract","profile","patched_v0","patched_v0.key","nro_v0","nro_v0.key","shader","aoc","logs","linux-stage.json"):
             p=work/name
             if p.exists():
                 t.add(p,arcname=name,filter=lambda x: None if x.name=="extract/v0/RomFS.img" or x.issym() or x.islnk() else x)
