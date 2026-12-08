@@ -16,5 +16,6 @@
     "HookLink2iOS": "c514da9d96dc7e7f02fe27bbd0f5f0727ea7cc25",
     "XCXDE2iOS": "e641c2d135e2c83ca442c4163ce2e4c6cbcb7bd7"
   },
-  "known_upstream_issue": "https://github.com/seedds/nxnative/issues/3782"
+  "known_upstream_issue": "https://github.com/seedds/nxnative/issues/3782",
+  "patch_id": "ue-nvn2-rt-frequency-v1"
 }

@@ -8,7 +8,7 @@ C=json.loads((ROOT/"config.json").read_text())
 def publish(api, work, token):
     work=Path(work)
     stage=json.loads((work/"linux-stage.json").read_text())
-    for k in ("engine_pin","title_id","package_version"):
+    for k in ("engine_pin","title_id","package_version","patch_id"):
         if stage[k]!=C[k]: raise RuntimeError("Linux provenance mismatch")
     # Do not transfer a second copy of the large RomFS inside the workspace.
     rom=work/"extract/v0/RomFS.img"
@@ -20,7 +20,7 @@ def publish(api, work, token):
                 t.add(p,arcname=name,filter=lambda x: None if x.name=="extract/v0/RomFS.img" or x.issym() or x.islnk() else x)
     rom_record=upload_checked(api,rom,"romfs.img")
     work_record=upload_checked(api,archive,"linux-work.tar")
-    h={**{k:C[k] for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id")},"linux_stage":stage["stage"],"romfs":rom_record,"work":work_record}
+    h={**{k:C[k] for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id")},"linux_stage":stage["stage"],"romfs":rom_record,"work":work_record}
     url="https://api.github.com/repos/joao9vegeto-stack/KintTany/contents/sblade/handoff.json"
     headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json"}
     old=requests.get(url,headers=headers,params={"ref":"SBlade2iOS"},timeout=30)

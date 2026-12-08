@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Colab-only Xenoblade Chronicles X: Definitive Edition RAR ingestion: URL -> NSP -> verified Drive -> delete RAR.
+"""Colab-only Stellar Blade RAR ingestion: URL -> NUP -> verified Drive -> delete RAR.
 
 Never run this in GitHub Actions. Large source packages and extraction are Linux work.
 The supplied URLs may be temporary; only this notebook cell carries those URLs.

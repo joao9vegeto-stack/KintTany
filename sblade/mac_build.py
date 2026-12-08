@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parent
 C=json.loads((ROOT/"config.json").read_text())
 def validate():
     h=json.loads((ROOT/"handoff.json").read_text())
-    for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id"):
+    for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]: raise RuntimeError("Handoff mismatch: "+k)
     if h.get("linux_stage") not in ("build_shaders","build_mac_host","build_vk_shaders","build_gl_shaders"): raise RuntimeError("Unverified Linux stage")
     for k in ("work","romfs"):
@@ -39,6 +39,8 @@ def main():
     subprocess.run(["git","-C",str(engine),"fetch","--depth","1",C["engine_repo"],C["engine_pin"]],check=True)
     subprocess.run(["git","-C",str(engine),"checkout","--detach","FETCH_HEAD"],check=True)
     assert subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()==C["engine_pin"]
+    from engine_patch import apply
+    apply(engine)
     icon=work/"extract/v0/icon.jpg"
     if not icon.is_file(): raise RuntimeError("NUP lacks original game icon; supply verified original icon before building")
     ipa=out/"SBlade2iOS.ipa"
@@ -48,5 +50,5 @@ def main():
         names=z.namelist()
         if not any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in names): raise RuntimeError("Invalid IPA")
         if any(n.lower().endswith("/romfs.img") for n in names): raise RuntimeError("Bundled RomFS is not thin")
-    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"]},indent=2))
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"]},indent=2))
 if __name__=="__main__": main()
