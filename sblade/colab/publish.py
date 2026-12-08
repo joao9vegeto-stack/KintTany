@@ -5,7 +5,7 @@ import requests
 from archive_ingest import upload_checked
 ROOT=Path(__file__).resolve().parents[1]
 C=json.loads((ROOT/"config.json").read_text())
-def publish(api, work, token):
+def publish(api, work, token=None):
     work=Path(work)
     stage=json.loads((work/"linux-stage.json").read_text())
     for k in ("engine_pin","title_id","package_version","patch_id"):
@@ -21,6 +21,15 @@ def publish(api, work, token):
     rom_record=upload_checked(api,rom,"romfs.img")
     work_record=upload_checked(api,archive,"linux-work.tar")
     h={**{k:C[k] for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id")},"linux_stage":stage["stage"],"romfs":rom_record,"work":work_record}
+    # Upload a verified manifest even when no GitHub credential exists in Colab.
+    manifest=work.parent/"sblade-handoff-ready.json"
+    manifest.write_text(json.dumps(h,indent=2)+"\n")
+    record=upload_checked(api,manifest,"sblade-handoff-ready.json")
+    print("HANDOFF DRIVE VERIFIED:",record["id"],flush=True)
+    print(json.dumps(h,indent=2),flush=True)
+    if not token:
+        print("GitHub dispatch pending: commit this verified manifest to SBlade2iOS/sblade/handoff.json.",flush=True)
+        return h
     url="https://api.github.com/repos/joao9vegeto-stack/KintTany/contents/sblade/handoff.json"
     headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json"}
     old=requests.get(url,headers=headers,params={"ref":"SBlade2iOS"},timeout=30)
