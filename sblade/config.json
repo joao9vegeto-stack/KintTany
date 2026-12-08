@@ -17,5 +17,6 @@
     "XCXDE2iOS": "e641c2d135e2c83ca442c4163ce2e4c6cbcb7bd7"
   },
   "known_upstream_issue": "https://github.com/seedds/nxnative/issues/3782",
-  "patch_id": "ue-nvn2-rt-frequency-v1"
+  "patch_id": "ue-nvn2-rt-hitgroups-6713c1c-v2",
+  "rt_backport": "6713c1c6102e7a7d71a2e41766097168b82a2d1e"
 }
