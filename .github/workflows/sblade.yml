@@ -39,6 +39,28 @@ jobs:
           xcrun --sdk iphoneos metal --version
           brew install xcodegen zstd glslang
           python -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd xxhash
+      - name: Reclaim unused SDK and simulator storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Before cleanup:"
+          df -h "$RUNNER_TEMP"
+          xcrun simctl runtime delete all || true
+          xcrun simctl delete all || true
+          for candidate in /Applications/Xcode*.app; do
+            [ -d "$candidate" ] || continue
+            if [ "$(cd "$candidate" && pwd -P)/Contents/Developer" = "$(cd "$DEVELOPER_DIR" && pwd -P)" ]; then continue; fi
+            echo "Removing unused Xcode: $candidate"
+            sudo rm -rf "$candidate"
+          done
+          for candidate in "$HOME/Library/Android/sdk" "$HOME/.android" "$HOME/Library/Caches/Homebrew"; do
+            [ ! -d "$candidate" ] || rm -rf "$candidate"
+          done
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          echo "After cleanup:"
+          df -h "$RUNNER_TEMP"
       - name: Restore Linux workspace and build iOS
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
