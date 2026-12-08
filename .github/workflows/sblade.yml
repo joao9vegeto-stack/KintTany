@@ -1,0 +1,61 @@
+name: SBlade2iOS - verified Mac build
+on:
+  push:
+    branches: [SBlade2iOS]
+    paths: ['sblade/handoff.json']
+permissions:
+  contents: read
+concurrency:
+  group: sblade-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/SBlade2iOS'
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      J: '1'
+      DMSH_PROCS: '2'
+      DM_RENDER_SCALE: '1.0'
+      DM_SHOW_FPS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate isolated handoff and native prerequisites
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/SBlade2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile sblade/colab/*.py sblade/mac_build.py
+          python sblade/mac_build.py --validate-only
+          xcodebuild -version
+          xcrun --sdk iphoneos metal --version
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd xxhash
+      - name: Restore Linux workspace and build iOS
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python sblade/mac_build.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBlade2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/sblade-output/*.ipa
+            ${{ runner.temp }}/sblade-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBlade2iOS-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/sblade-work/logs/
+          if-no-files-found: warn

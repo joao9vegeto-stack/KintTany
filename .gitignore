@@ -1,3 +1,10 @@
 __pycache__/
-*.py[cod]
-.DS_Store
+*.pyc
+*.rar
+*.nup
+*.img
+*.ipa
+*.tar
+*.part
+*.keys
+.env
