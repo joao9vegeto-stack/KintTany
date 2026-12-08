@@ -20,5 +20,7 @@
     "size": 3267420160,
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
-  }
+  },
+  "build_attempt": 2,
+  "retry_reason": "runner storage cleanup; sequential verified restoration"
 }
