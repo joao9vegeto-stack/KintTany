@@ -4,6 +4,47 @@ import argparse, importlib.util, json, os, subprocess, sys, platform
 ROOT=Path(__file__).resolve().parents[1]
 C=json.loads((ROOT/"config.json").read_text())
 class MacRequired(BaseException): pass
+def install_rewrite_recovery(builder):
+    """Adapt the existing per-module checkpoint guard to this exact upstream revision."""
+    import inspect, shutil, time
+    from reference import rewrite_guard as guard
+    def recover(tmp, names, src, key, logs, tools):
+        if tmp.is_dir() and not (tmp / guard.STATE).is_file():
+            backup = tmp.with_name(tmp.name + '.recovery-' + str(time.time_ns()))
+            shutil.copytree(tmp, backup)
+            print('[SBlade2iOS] Original partial preserved:', backup, flush=True)
+        return guard.prepare_partial(tmp, names, src, key, logs, tools)
+    source = inspect.getsource(builder.rewrite)
+    anchors = [
+        ("tmp = out.with_name(out.name + '.partial'); rmtree(tmp); tmp.mkdir(parents=True); logs.mkdir(parents=True, exist_ok=True)",
+         "tmp = out.with_name(out.name + '.partial'); logs.mkdir(parents=True, exist_ok=True)\n"
+         "    cached = _sblade_recover(tmp, names, src, key, logs, repo / 'dm/tools')"),
+        ("        proc_group.run_parallel(\n            names, cores,\n            lambda m: [str(py), str(repo / 'dm/tools/patch_nso.py'), str(src[m]), str(tmp), m],\n            lambda m: logs / f'rewrite_{m}.log',\n            env=rewrite_env, tool='patch_nso.py',\n            on_done=lambda done: PROG.set(done=done),\n        )",
+         "        done = len(cached)\n"
+         "        PROG.set(done=done)\n"
+         "        for m in names:\n"
+         "            if m in cached: continue\n"
+         "            PROG.set(step='rewriting ' + m, done=done)\n"
+         "            print('[SBlade2iOS] Starting single-worker rewrite:', m, flush=True)\n"
+         "            proc_group.run_parallel(\n"
+         "                [m], 1,\n"
+         "                lambda m: [str(py), str(repo / 'dm/tools/patch_nso.py'), str(src[m]), str(tmp), m],\n"
+         "                lambda m: logs / f'rewrite_{m}.log',\n"
+         "                env=dict(rewrite_env, DM_REWRITE_J='1', PYTHONUNBUFFERED='1'), tool='patch_nso.py',\n"
+         "                on_done=lambda n: None,\n"
+         "            )\n"
+         "            _sblade_save(tmp, m, src[m], key)\n"
+         "            done += 1\n"
+         "            PROG.set(done=done)"),
+    ]
+    for old, new in anchors:
+        if source.count(old) != 1:
+            raise RuntimeError('Unexpected upstream rewrite; refusing to modify or erase partial data')
+        source = source.replace(old, new, 1)
+    builder.__dict__.update(_sblade_recover=recover, _sblade_save=guard.save_module)
+    exec(compile(source, builder.rewrite.__code__.co_filename, 'exec'), builder.__dict__)
+    print('[SBlade2iOS] Per-module recovery enabled; one process and one worker.', flush=True)
+
 def run(engine, source, work):
     if platform.system()!="Linux" or sys.version_info<(3,12): raise RuntimeError("Linux Python 3.12+ required")
     engine,source,work=map(lambda x: Path(x).resolve(),(engine,source,work))
@@ -14,6 +55,7 @@ def run(engine, source, work):
     os.environ.update(J="1",DMSH_PROCS="2",DM_RENDER_SCALE="1.0",DM_SHOW_FPS="1")
     for p in (engine/"scripts",engine/"dm/tools",engine/"dm/games",engine/"dm/gfx/tools"): sys.path.insert(0,str(p))
     import build_ipa_from_nsp as b
+    install_rewrite_recovery(b)
     # These upstream gates check Apple tooling; the Mac stage executes them unchanged.
     b.check_prereqs=lambda *a,**k: None
     b.check_metal=lambda *a,**k: None
