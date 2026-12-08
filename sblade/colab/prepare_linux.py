@@ -4,6 +4,70 @@ import argparse, importlib.util, json, os, subprocess, sys, platform
 ROOT=Path(__file__).resolve().parents[1]
 C=json.loads((ROOT/"config.json").read_text())
 class MacRequired(BaseException): pass
+def instrumented_worker():
+    # Execute the pinned rewriter in memory: its on-disk source, hashes and cache keys stay unchanged.
+    import time
+    original = Path(os.environ['SBLADE_REWRITER']).resolve()
+    source = original.read_text()
+    anchors = [("MOD = nso.cli_read(src)", "_sblade_trace('Reading NSO')\nMOD = nso.cli_read(src)"),
+        ("PATCHES, PATCH_WHERE = load_patches()", "_sblade_trace('Loading build-specific rules')\nPATCHES, PATCH_WHERE = load_patches()"),
+        ("LIQUID_SITES = fps_target.liquid_render_limit", "_sblade_trace('Scanning engine frame timing')\nLIQUID_SITES = fps_target.liquid_render_limit"),
+        ("UE_CVARS, ue_cvar_why =", "_sblade_trace('Finding Unreal console variables')\nUE_CVARS, ue_cvar_why ="),
+        ("UE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why =", "_sblade_trace('Analyzing Unreal allocator')\nUE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why ="),
+        ("starts = sorted({pc for pc, _ in nso_code.fde_table(IMG) if pc < TEXT_END})", "_sblade_trace('Reading unwind/function tables')\nstarts = sorted({pc for pc, _ in nso_code.fde_table(IMG) if pc < TEXT_END})"),
+        ("DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md)", "_sblade_trace('Identifying non-code blocks')\nDATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md)"),
+        ("ORDERED = set(exclusive_order_sites", "_sblade_trace('Scanning atomic/exclusive instructions')\nORDERED = set(exclusive_order_sites"),
+        ("x18 = find_x18_words()", "_sblade_trace(f'Scanning x18; workers={WORKERS}, text={TEXT_END/2**20:.1f} MiB')\nx18 = find_x18_words()\n_sblade_trace(f'x18 scan complete: {len(x18)} sites')"),
+        ("for o in (o for s, e in CODE_RANGES for o in range(s, e, 4)):", "_sblade_total_words = sum((e-s)//4 for s,e in CODE_RANGES)\nfor _sblade_i, o in enumerate(o for s, e in CODE_RANGES for o in range(s, e, 4)):\n    if _sblade_i % 524288 == 0: _sblade_trace(f'Instruction scan: {_sblade_i:,}/{_sblade_total_words:,} words ({100*_sblade_i/max(1,_sblade_total_words):.1f}%)')"),
+        ("for fa, fb in funcs:\n    insl = disasm_fn(fa, fb)", "for _sblade_i, (fa, fb) in enumerate(funcs):\n    if _sblade_i % max(1,len(funcs)//100) == 0: _sblade_trace(f'Function analysis: {_sblade_i:,}/{len(funcs):,} ({100*_sblade_i/max(1,len(funcs)):.1f}%)')\n    insl = disasm_fn(fa, fb)"),
+        ("    return [T for T in spin_heads[first::step] if spin_region(T, spin_cand[T])]", "    _heads = spin_heads[first::step]\n    _found = []\n    for _i, T in enumerate(_heads):\n        if _i % max(1,len(_heads)//10) == 0: _sblade_trace(f'Spin partition {first+1}/{step}: {_i:,}/{len(_heads):,} candidates')\n        if spin_region(T, spin_cand[T]): _found.append(T)\n    _sblade_trace(f'Spin partition {first+1}/{step}: {len(_heads):,}/{len(_heads):,} complete')\n    return _found"),
+        ("spin_regions = find_spin_regions()", "_sblade_trace(f'Spin wait analysis: {len(spin_heads):,} candidate heads')\nspin_regions = find_spin_regions()"),
+        ("os.makedirs(outdir, exist_ok=True)\nP = lambda ext:", "_sblade_trace('Writing rewritten binary and metadata')\nos.makedirs(outdir, exist_ok=True)\nP = lambda ext:")]
+    for old, new in anchors:
+        if source.count(old) != 1:
+            raise RuntimeError('Rewrite telemetry anchor mismatch: ' + old[:80])
+        source = source.replace(old, new, 1)
+    started = time.monotonic()
+    def trace(message):
+        print(f'[SBlade2iOS main +{time.monotonic()-started:.0f}s] {message}', flush=True)
+    sys.path.insert(0, str(original.parent))
+    globals().update(__file__=str(original), _sblade_trace=trace)
+    exec(compile(source, str(original), 'exec'), globals())
+
+def run_rewrite_worker(builder, py, repo, src, tmp, m, logs, env):
+    import threading, shutil, time
+    workers = int(os.environ.get('SBLADE_REWRITE_WORKERS', '2')) if m == 'main' else 1
+    if workers < 1 or workers > max(1, os.cpu_count() or 1):
+        raise RuntimeError('SBLADE_REWRITE_WORKERS exceeds available CPU count or is invalid')
+    logfile = logs / f'rewrite_{m}.log'
+    if logfile.exists():
+        shutil.copy2(logfile, logfile.with_suffix('.previous-' + str(time.time_ns()) + '.log'))
+    logfile.write_text('')
+    done = threading.Event()
+    def follow():
+        with logfile.open(errors='replace') as log:
+            while True:
+                for line in log:
+                    print(f'[rewrite {m}] {line.rstrip()}', flush=True)
+                if done.wait(1):
+                    for line in log: print(f'[rewrite {m}] {line.rstrip()}', flush=True)
+                    return
+    follower = threading.Thread(target=follow, daemon=True)
+    follower.start()
+    try:
+        print(f'[SBlade2iOS] Starting {m}: {workers} worker(s); one module at a time', flush=True)
+        builder.proc_group.run_parallel(
+            [m], 1,
+            lambda m: [str(py), '-u', str(Path(__file__).resolve()), str(src[m]), str(tmp), m],
+            lambda m: logfile,
+            env=dict(env, DM_REWRITE_J=str(workers), PYTHONUNBUFFERED='1',
+                     SBLADE_REWRITER=str(repo / 'dm/tools/patch_nso.py')), tool='patch_nso.py',
+            on_done=lambda n: None,
+        )
+    finally:
+        done.set()
+        follower.join()
+
 def install_rewrite_recovery(builder):
     """Adapt the existing per-module checkpoint guard to this exact upstream revision."""
     import inspect, shutil, time
@@ -25,14 +89,7 @@ def install_rewrite_recovery(builder):
          "        for m in names:\n"
          "            if m in cached: continue\n"
          "            PROG.set(step='rewriting ' + m, done=done)\n"
-         "            print('[SBlade2iOS] Starting single-worker rewrite:', m, flush=True)\n"
-         "            proc_group.run_parallel(\n"
-         "                [m], 1,\n"
-         "                lambda m: [str(py), str(repo / 'dm/tools/patch_nso.py'), str(src[m]), str(tmp), m],\n"
-         "                lambda m: logs / f'rewrite_{m}.log',\n"
-         "                env=dict(rewrite_env, DM_REWRITE_J='1', PYTHONUNBUFFERED='1'), tool='patch_nso.py',\n"
-         "                on_done=lambda n: None,\n"
-         "            )\n"
+         "            _sblade_run(py, repo, src, tmp, m, logs, rewrite_env)\n"
          "            _sblade_save(tmp, m, src[m], key)\n"
          "            done += 1\n"
          "            PROG.set(done=done)"),
@@ -41,9 +98,9 @@ def install_rewrite_recovery(builder):
         if source.count(old) != 1:
             raise RuntimeError('Unexpected upstream rewrite; refusing to modify or erase partial data')
         source = source.replace(old, new, 1)
-    builder.__dict__.update(_sblade_recover=recover, _sblade_save=guard.save_module)
+    builder.__dict__.update(_sblade_recover=recover, _sblade_save=guard.save_module,\n                            _sblade_run=lambda *args: run_rewrite_worker(builder, *args))
     exec(compile(source, builder.rewrite.__code__.co_filename, 'exec'), builder.__dict__)
-    print('[SBlade2iOS] Per-module recovery enabled; one process and one worker.', flush=True)
+    print('[SBlade2iOS] Per-module recovery enabled; one module at a time, configurable worker count.', flush=True)
 
 def run(engine, source, work):
     if platform.system()!="Linux" or sys.version_info<(3,12): raise RuntimeError("Linux Python 3.12+ required")
@@ -77,6 +134,8 @@ def run(engine, source, work):
         print("Linux milestone:",result,flush=True)
         return result
     raise RuntimeError("Unexpected completion without Apple build boundary")
-if __name__=="__main__":
+if __name__=="__main__" and os.environ.get("SBLADE_REWRITER"):
+    instrumented_worker()
+elif __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("engine");p.add_argument("source");p.add_argument("work")
     a=p.parse_args();run(a.engine,a.source,a.work)
