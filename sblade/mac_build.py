@@ -50,15 +50,20 @@ def main():
     api=build("drive","v3",credentials=cred,cache_discovery=False)
     temp=Path(os.environ["RUNNER_TEMP"]);work=temp/"sblade-work";out=temp/"sblade-output";engine=temp/"sblade-engine"
     work.mkdir();out.mkdir()
-    if shutil.disk_usage(temp).free < int(h["romfs"]["size"])+int(h["work"]["size"])*2+30*2**30: raise RuntimeError("Insufficient Mac disk")
+    free=shutil.disk_usage(temp).free
+    required=int(h["romfs"]["size"])+int(h["work"]["size"])+30*2**30
+    print(f"[SBlade2iOS] Storage after cleanup: {free/2**30:.2f} GiB free; {required/2**30:.2f} GiB required (30 GiB build headroom)",flush=True)
+    if free < required: raise RuntimeError(f"Insufficient Mac disk: {free/2**30:.2f} GiB free; {required/2**30:.2f} GiB required")
     for key,dest in (("work",temp/"sblade-work.tar"),("romfs",temp/"RomFS.img")):
         item=h[key]
         meta=api.files().get(fileId=item["id"],fields="id,name,size,md5Checksum,parents",supportsAllDrives=True).execute()
         if C["drive_folder_id"] not in meta.get("parents",[]): raise RuntimeError("Asset outside project folder")
         download_drive_file(api,{**meta,**item},dest,credentials=cred)
         if digest(dest)!=item["sha256"]: raise RuntimeError("SHA-256 mismatch")
-    with tarfile.open(temp/"sblade-work.tar") as t: t.extractall(work,filter="data")
-    (temp/"sblade-work.tar").unlink()
+        if key=="work":
+            with tarfile.open(dest) as t: t.extractall(work,filter="data")
+            dest.unlink()
+            print("[SBlade2iOS] Workspace restored; temporary tar removed before RomFS download.",flush=True)
     (temp/"RomFS.img").rename(work/"extract/v0/RomFS.img")
     subprocess.run(["git","init",str(engine)],check=True)
     subprocess.run(["git","-C",str(engine),"fetch","--depth","1",C["engine_repo"],C["engine_pin"]],check=True)
