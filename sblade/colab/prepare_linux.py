@@ -21,6 +21,12 @@ def instrumented_source(original):
         ("    return [T for T in spin_heads[first::step] if spin_region(T, spin_cand[T])]", "    _heads = spin_heads[first::step]\n    _found = []\n    for _i, T in enumerate(_heads):\n        if _i % max(1,len(_heads)//10) == 0: _sblade_trace(f'Spin partition {first+1}/{step}: {_i:,}/{len(_heads):,} candidates')\n        if spin_region(T, spin_cand[T]): _found.append(T)\n    _sblade_trace(f'Spin partition {first+1}/{step}: {len(_heads):,}/{len(_heads):,} complete')\n    return _found"),
         ("spin_regions = find_spin_regions()", "_sblade_trace(f'Spin wait analysis: {len(spin_heads):,} candidate heads')\nspin_regions = find_spin_regions()"),
         ("os.makedirs(outdir, exist_ok=True)\nP = lambda ext:", "_sblade_trace('Writing rewritten binary and metadata')\nos.makedirs(outdir, exist_ok=True)\nP = lambda ext:")]
+    anchors += [
+        ("    return out\n# The x18 scan and the spin wait search", "    _sblade_trace(f'X18 done {lo} {hi}')\n    return out\n# The x18 scan and the spin wait search"),
+        ("    words = set()\n    for found in in_parallel(x18_words, pieces):", "    _sblade_trace(f'X18 total {sum(hi-lo for lo,hi in pieces)}')\n    words = set()\n    for found in in_parallel(x18_words, pieces):"),
+        ("    rmid_all |= rmid\nif far_into:", "    rmid_all |= rmid\n_sblade_trace(f'Function analysis: {len(funcs):,}/{len(funcs):,} (100.0%)')\nif far_into:"),
+        ("# Take the instruction table per function, find the windows and jump tables", "_sblade_trace(f'Instruction scan: {_sblade_total_words:,}/{_sblade_total_words:,} words (100.0%)')\n# Take the instruction table per function, find the windows and jump tables"),
+    ]
     for old, new in anchors:
         if source.count(old) != 1:
             raise RuntimeError('Rewrite telemetry anchor mismatch: ' + old[:80])
@@ -49,12 +55,70 @@ def run_rewrite_worker(builder, py, repo, src, tmp, m, logs, env):
     logfile.write_text('')
     done = threading.Event()
     def follow():
+        import re
+        state = {'x18_total': 0, 'x18_done': 0, 'pieces': set(), 'spin_total': 0, 'spin': {}, 'last': {}, 'began': {}}
+        def duration(seconds):
+            seconds = max(0, int(seconds))
+            h, rem = divmod(seconds, 3600)
+            minutes, sec = divmod(rem, 60)
+            return f'{h}:{minutes:02d}:{sec:02d}' if h else f'{minutes:02d}:{sec:02d}'
+        def report(label, n, total, stamp):
+            if total <= 0: return
+            n = min(max(n, 0), total)
+            pct = 100 * n / total
+            if label not in state['began']:
+                state['began'][label] = (stamp, n)
+            t0, n0 = state['began'][label]
+            elapsed = max(0, stamp - t0)
+            last = state['last'].get(label)
+            bucket = int(pct // 5)
+            if last and (n <= last[2] or (bucket == last[0] and stamp-last[1] < 30)) and n != total: return
+            if last and n == total and last[2] == n: return
+            state['last'][label] = (bucket, stamp, n)
+            eta = duration(elapsed * (total-n)/(n-n0)) if n > n0 and elapsed > 0 else 'calculando'
+            if n == total: eta = '00:00'
+            print(f'[SBlade2iOS] {m} | {label}: {pct:.1f}% ({n:,}/{total:,}) | {duration(elapsed)} | ETA {eta}', flush=True)
+        def consume(line):
+            match = re.search(r'\[SBlade2iOS main \+(\d+)s\] (.*)', line)
+            if not match:
+                if '[RED]' in line or 'Traceback (most recent call last)' in line:
+                    print(f'[rewrite {m}] {line.rstrip()}', flush=True)
+                return
+            stamp, msg = int(match[1]), match[2]
+            if msg == 'Reading NSO':
+                state.update(x18_total=0, x18_done=0, pieces=set(), spin_total=0, spin={}, last={}, began={})
+                print(f'[SBlade2iOS] {m} | Preparacao: percentual/ETA indisponiveis', flush=True)
+            elif msg.startswith('X18 total '):
+                state['x18_total'] = int(msg.split()[-1])
+                report('Varredura x18 (bytes)', 0, state['x18_total'], stamp)
+            elif msg.startswith('X18 done '):
+                lo, hi = map(int, msg.split()[-2:])
+                if (lo, hi) not in state['pieces']:
+                    state['pieces'].add((lo, hi))
+                    state['x18_done'] += hi-lo
+                report('Varredura x18 (bytes)', state['x18_done'], state['x18_total'], stamp)
+            elif msg.startswith('Spin wait analysis:'):
+                state['spin_total'] = int(re.search(r'([\d,]+) candidate heads', msg)[1].replace(',', ''))
+                report('Spin waits (candidatos)', 0, state['spin_total'], stamp)
+            elif msg.startswith('Spin partition '):
+                p = re.search(r'Spin partition (\d+)/(\d+): ([\d,]+)/([\d,]+)', msg)
+                if p:
+                    index = int(p[1])
+                    count = int(p[3].replace(',', ''))
+                    state['spin'][index] = max(count, state['spin'].get(index, 0))
+                    report('Spin waits (candidatos)', sum(state['spin'].values()), state['spin_total'], stamp)
+            elif msg.startswith(('Instruction scan:', 'Function analysis:')):
+                p = re.search(r'([\d,]+)/([\d,]+)', msg)
+                if p:
+                    label = 'Instrucoes ARM64' if msg.startswith('Instruction') else 'Funcoes'
+                    report(label, int(p[1].replace(',', '')), int(p[2].replace(',', '')), stamp)
+            elif msg == 'Writing rewritten binary and metadata':
+                print(f'[SBlade2iOS] {m} | Gravando binario e metadados', flush=True)
         with logfile.open(errors='replace') as log:
             while True:
-                for line in log:
-                    print(f'[rewrite {m}] {line.rstrip()}', flush=True)
+                for line in log: consume(line)
                 if done.wait(1):
-                    for line in log: print(f'[rewrite {m}] {line.rstrip()}', flush=True)
+                    for line in log: consume(line)
                     return
     follower = threading.Thread(target=follow, daemon=True)
     follower.start()
