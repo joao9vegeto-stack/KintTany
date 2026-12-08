@@ -4,10 +4,8 @@ import argparse, importlib.util, json, os, subprocess, sys, platform
 ROOT=Path(__file__).resolve().parents[1]
 C=json.loads((ROOT/"config.json").read_text())
 class MacRequired(BaseException): pass
-def instrumented_worker():
-    # Execute the pinned rewriter in memory: its on-disk source, hashes and cache keys stay unchanged.
-    import time
-    original = Path(os.environ['SBLADE_REWRITER']).resolve()
+def instrumented_source(original):
+    # Build and compile the telemetry-only patch without editing the upstream file.
     source = original.read_text()
     anchors = [("MOD = nso.cli_read(src)", "_sblade_trace('Reading NSO')\nMOD = nso.cli_read(src)"),
         ("PATCHES, PATCH_WHERE = load_patches()", "_sblade_trace('Loading build-specific rules')\nPATCHES, PATCH_WHERE = load_patches()"),
@@ -27,12 +25,18 @@ def instrumented_worker():
         if source.count(old) != 1:
             raise RuntimeError('Rewrite telemetry anchor mismatch: ' + old[:80])
         source = source.replace(old, new, 1)
+    return compile(source, str(original), 'exec')
+
+def instrumented_worker():
+    import time
+    original = Path(os.environ['SBLADE_REWRITER']).resolve()
+    code = instrumented_source(original)
     started = time.monotonic()
     def trace(message):
         print(f'[SBlade2iOS main +{time.monotonic()-started:.0f}s] {message}', flush=True)
     sys.path.insert(0, str(original.parent))
     globals().update(__file__=str(original), _sblade_trace=trace)
-    exec(compile(source, str(original), 'exec'), globals())
+    exec(code, globals())
 
 def run_rewrite_worker(builder, py, repo, src, tmp, m, logs, env):
     import threading, shutil, time
@@ -98,7 +102,8 @@ def install_rewrite_recovery(builder):
         if source.count(old) != 1:
             raise RuntimeError('Unexpected upstream rewrite; refusing to modify or erase partial data')
         source = source.replace(old, new, 1)
-    builder.__dict__.update(_sblade_recover=recover, _sblade_save=guard.save_module,\n                            _sblade_run=lambda *args: run_rewrite_worker(builder, *args))
+    builder.__dict__.update(_sblade_recover=recover, _sblade_save=guard.save_module,
+                            _sblade_run=lambda *args: run_rewrite_worker(builder, *args))
     exec(compile(source, builder.rewrite.__code__.co_filename, 'exec'), builder.__dict__)
     print('[SBlade2iOS] Per-module recovery enabled; one module at a time, configurable worker count.', flush=True)
 
@@ -112,7 +117,9 @@ def run(engine, source, work):
     os.environ.update(J="1",DMSH_PROCS="2",DM_RENDER_SCALE="1.0",DM_SHOW_FPS="1")
     for p in (engine/"scripts",engine/"dm/tools",engine/"dm/games",engine/"dm/gfx/tools"): sys.path.insert(0,str(p))
     import build_ipa_from_nsp as b
+    instrumented_source(engine / 'dm/tools/patch_nso.py')
     install_rewrite_recovery(b)
+    print('[SBlade2iOS] Rewrite telemetry syntax and upstream anchors validated.', flush=True)
     # These upstream gates check Apple tooling; the Mac stage executes them unchanged.
     b.check_prereqs=lambda *a,**k: None
     b.check_metal=lambda *a,**k: None
