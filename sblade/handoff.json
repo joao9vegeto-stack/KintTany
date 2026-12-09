@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 11,
-  "retry_reason": "Run 10 failed before native relink because IPHONEOS_DEPLOYMENT_TARGET leaked into the macOS shader verifier. Compile explicit arm64-apple-macos15.0 with sanitized host environment, check LC_BUILD_VERSION platform via vtool, preserve shader verifier output in artifact; keep all Run 10 renderer, memory and Quit changes.",
+  "build_attempt": 12,
+  "retry_reason": "Run 9 rendered after reinstall: 1158 shaders prepared; 30.6–43.2 fps in later windows, GPU p95 up to 54.34 ms, 640x360 temporal input, pool 768 MB cap. Preserve device-tested Run 9 base, reinstate render backports, retain Run 11 image validation, add metadata-gated native 30/60 FPS and bounded texture budget controls, compatible present backports.",
   "mode": "runtime-repack-v2"
 }
