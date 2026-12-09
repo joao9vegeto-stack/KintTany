@@ -361,8 +361,19 @@ def main():
     verifier_src=work/"verify_shader_image.c"
     verifier_src.write_text("#include <stdio.h>\n#include \"dm/gfx/nvn/msl_image.h\"\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    romfs_img *m=romfs_image_open(argv[1]);\n    if (!m) { perror(\"DMROMFS1 index rejected\"); return 3; }\n    const char *keys[]={\"304c68d11aeeb684_b\", \"79b2caf46dbb2e66_b\", \"e72f9f837db7e6c9_b\", \"dcecf40df191b86e_b\"};\n    for (unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);i++) {\n        char name[128]; snprintf(name,sizeof(name),\"%s.metallib\",keys[i]);\n        const img_ent *x=msl_image_find(m,name);\n        if (!x || x->b<4 || x->flags) { fprintf(stderr,\"missing or damaged: %s\\n\",name); return 4; }\n        char magic[4];\n        if (!romfs_image_read(m->fd,magic,sizeof magic,(off_t)x->a) || memcmp(magic,\"MTLB\",4)) { fprintf(stderr,\"invalid metallib: %s\\n\",name); return 5; }\n        snprintf(name,sizeof(name),\"%s.json\",keys[i]);\n        x=msl_image_find(m,name);\n        if (!x || !x->b || x->flags) { fprintf(stderr,\"missing reflection: %s\\n\",name); return 6; }\n    }\n    printf(\"DMROMFS1 validated: %llu entries; 4 actual menu/compute shaders and reflection files verified\\n\",(unsigned long long)m->n);\n    romfs_image_close(m); return 0;\n}\n")
     verifier=work/"verify_shader_image"
-    cmd(["xcrun","--sdk","macosx","clang","-std=gnu11","-I",engine,verifier_src,"-o",verifier])
-    cmd([verifier,package/libname])
+    # This executable runs on the Mac runner, not on the iPhone.
+    host_env=dict(os.environ)
+    for k in ("IPHONEOS_DEPLOYMENT_TARGET","SDKROOT","TVOS_DEPLOYMENT_TARGET","WATCHOS_DEPLOYMENT_TARGET","XROS_DEPLOYMENT_TARGET"):
+        host_env.pop(k,None)
+    host_env["MACOSX_DEPLOYMENT_TARGET"]="15.0"
+    checklog=work/"logs/shader-image-verification.log"
+    cmd(["xcrun","--sdk","macosx","clang","-target","arm64-apple-macos15.0","-std=gnu11","-I",engine,verifier_src,"-o",verifier],env=host_env,log=checklog)
+    buildinfo=subprocess.check_output(["xcrun","--sdk","macosx","vtool","-show-build",str(verifier)],env=host_env,text=True)
+    with checklog.open("a") as f:f.write(buildinfo+"\n")
+    if not re.search(r"\bplatform\s+MACOS\b",buildinfo,re.I):
+        fail("shader verifier was not linked for macOS: "+buildinfo)
+    cmd([verifier,package/libname],env=host_env,log=checklog)
+    print(checklog.read_text(errors="replace"),flush=True)
     apply_runtime(engine)
     profile=engine/"dm/games"/TITLE;profile.mkdir(exist_ok=True)
     (profile/"game.tsv").write_text(PROFILE)

@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 10,
-  "retry_reason": "Both Run 9 tests fail to load 1162 distinct shaders; no pipelines built, independent of spatial MetalFX. Run 7 and Run 9 shader image digest identical in reports; isolate experimental Run 8 render backports, preserve Run 7 memory protections and Quit/launcher, validate actual DMROMFS1 reader and four menu/compute shader pairs before native relink, log device index and errno.",
+  "build_attempt": 11,
+  "retry_reason": "Run 10 failed before native relink because IPHONEOS_DEPLOYMENT_TARGET leaked into the macOS shader verifier. Compile explicit arm64-apple-macos15.0 with sanitized host environment, check LC_BUILD_VERSION platform via vtool, preserve shader verifier output in artifact; keep all Run 10 renderer, memory and Quit changes.",
   "mode": "runtime-repack-v2"
 }
