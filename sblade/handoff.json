@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 8,
-  "retry_reason": "Run 7 passes pod and reaches frame 15600 with clean suspend and 7 saves. Retain geometry/memory guard; backport 14794ea, f942464, e5bb1d9 host-only layered clear, subresource ordering and batched RT mirrors; default spatial MetalFX for fresh settings; preserve verified run 7 IPA and exact shader ABI.",
+  "build_attempt": 9,
+  "retry_reason": "Run 8 build succeeded, not yet device tested. Reuse verified Run 7 IPA; preserve all Run 8 host rendering patches, add confirmed graceful Quit via native lifecycle, ensure gear remains reachable, clarify bundled spatial MetalFX vs game temporal reconstruction, name IPA by run/commit and verify launcher after packaging.",
   "mode": "runtime-repack-v2"
 }

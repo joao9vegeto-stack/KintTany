@@ -306,6 +306,7 @@ def apply_runtime(engine):
     replace_one(engine/"dm/ios/Sources/front_ios.m","void front_program_handoff(int index, const char *name) {","// SBlade2iOS: use the host lifecycle shutdown, never force-commit a guest save.\nvoid front_game_quit_confirm(void) {\n    dispatch_async(dispatch_get_main_queue(), ^{\n        if (!g_root || !g_root.game) return;\n        UIViewController *presenter = g_root;\n        while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)\n            presenter = presenter.presentedViewController;\n        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@\"Sair do jogo\"\n            message:@\"O jogo será encerrado. O progresso desde o último salvamento poderá ser perdido. Abra o aplicativo novamente para continuar.\"\n            preferredStyle:UIAlertControllerStyleAlert];\n        [alert addAction:[UIAlertAction actionWithTitle:@\"Cancelar\" style:UIAlertActionStyleCancel handler:nil]];\n        [alert addAction:[UIAlertAction actionWithTitle:@\"Sair\" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {\n            (void)action;\n            static _Atomic int quitting;\n            if (atomic_exchange(&quitting, 1)) return;\n            LOG(\"SBlade2iOS: player requested graceful exit from in-game menu\");\n            UIApplication.sharedApplication.idleTimerDisabled = NO;\n            handoff_notice(@\"Encerrando o jogo…\");\n            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{\n                dm_host_shutdown(\"SBlade2iOS in-game Quit\");\n            });\n        }]];\n        [presenter presentViewController:alert animated:YES completion:nil];\n    });\n}\nvoid front_program_handoff(int index, const char *name) {")
     replace_one(engine/"dm/ios/Sources/GameMenu.swift","    return items\n}\n\nprivate func touchControlsMenu()","    let quit = UIAction(title: \"Sair do jogo\", image: UIImage(systemName: \"rectangle.portrait.and.arrow.right\"), attributes: .destructive) { _ in\n        front_game_quit_confirm()\n    }\n    items.append(UIMenu(options: .displayInline, children: [quit]))\n    return items\n}\n\nprivate func touchControlsMenu()")
     replace_one(engine/"dm/ios/Sources/DmGameMenu.h","void front_screenshot_take(void);","void front_game_quit_confirm(void);   // SBlade2iOS: confirmation on the main thread, then native graceful shutdown\nvoid front_screenshot_take(void);")
+    replace_one(engine/'dm/ios/Sources/DmGamepad.m',"        _menu.hidden = _menuMode == DmMenuModeOff;","        if (_menuMode == DmMenuModeOff) _menuMode = DmMenuModeDim;\n        _menu.hidden = NO;")
     # No translator or game shader build is used here. The matching library
     # was verified on device; retain its ABI header, not upstream's new ABI.
     (engine/"dm/gfx/nvn/dmsh_chain.h").write_text('#define DMSH_CHAIN "'+CHAIN+'"\n')
@@ -376,14 +377,33 @@ def main():
     else:
         ent.write_bytes(plistlib.dumps({"com.apple.developer.kernel.increased-memory-limit":True}))
     shutil.copy2(executable,oldexe);oldexe.chmod(0o755)
-    # Preserve the original launcher, icon, Metal libraries and all game files.
+    # Edit the actual bundled launcher, not the unused settings.tsv.
+    launcher=app/"dm/launcher.json"
+    cfg=json.loads(launcher.read_text())
+    assert cfg["game"].upper()==TITLE
+    rows={row["env"]:row for row in cfg["settings"]}
+    up=rows["DM_PRESENT_UPSCALE"]
+    assert up["kind"]=="choice" and {o[0] for o in up["options"]}=={"off","metalfx"}
+    up["label"]="Ampliação final da imagem"
+    up["note"]="Standard: menor consumo. MetalFX: ampliação espacial. A reconstrução temporal interna do jogo é independente. Alterações exigem reiniciar o jogo."
+    up["options"]=[["off","Standard"],["metalfx","MetalFX"]]
+    up["level"]="basic"
+    menu=rows["DM_MENU_BUTTON"]
+    assert menu["kind"]=="choice" and {"dim","fade"}.issubset({o[0] for o in menu["options"]})
+    menu["options"]=[["dim","Sempre visível (atenuado)"],["fade","Ocultar automaticamente"]]
+    if menu["default"] not in {"dim","fade"}:menu["default"]="dim"
+    menu["label"]="Engrenagem durante o jogo"
+    menu["note"]="Abre as configurações e a opção Sair do jogo."
+    launcher.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    print("[SBlade2iOS] bundled launcher: final upscaling clarified, Quit menu accessible, saved choices preserved",flush=True)
+    # Preserve the original icon, Metal libraries and all game files.
     # Keep user-selectable operating mode; recommend handheld separately.
     for fw in sorted((app/"Frameworks").glob("*.framework")):
         cmd(["codesign","--force","--sign","-","--timestamp=none",fw])
     cmd(["codesign","--force","--sign","-","--timestamp=none","--entitlements",ent,app])
     cmd(["codesign","--verify","--deep","--strict",app])
     checked=assert_guest_pages_identical(original,oldexe)
-    ipa=out/"SBlade2iOS.ipa"
+    ipa=out/f"SBlade2iOS-{os.environ['GITHUB_RUN_NUMBER']}-{os.environ['GITHUB_SHA'][:8]}.ipa"
     with zipfile.ZipFile(ipa,"w",allowZip64=True) as z:
         for p in sorted((package/"Payload").rglob("*")):
             if p.is_file():
@@ -393,8 +413,9 @@ def main():
     with zipfile.ZipFile(ipa) as z:
         assert z.read(BUNDLE+"romfs.id")==marker
         assert shader_digest(z,libname)==libhash
+        assert json.loads(z.read(BUNDLE+"dm/launcher.json"))==cfg
         assert not any(n.lower().endswith("/romfs.img") for n in z.namelist())
-    report={**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":sha256(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":handoff["romfs"]["sha256"],"repack_base_sha256":BASE["sha256"],"source_run":7,"shader_chain":CHAIN,"shader_image_sha256":libhash,"shader_recompiled":0,"guest_sections_verified":checked,"game_code_rewritten":False,"romfs_downloaded":False,"runtime_patch":"c3fb279 TextureBuffer + compute fallback + 01e621b CPU/GPU texture coherence + 7f7fb66 MetalFX motion vectors + proactive memory trim + UE streaming pool cap (if registered) + low-memory prewarm cap + thermal FPS overlay + geometry scratch backpressure and 8 MiB allocation floor + non-hoisted geometry + 14794ea layered clears + f942464 subresource/RT ordering + e5bb1d9 batched mirror barriers + in-game graceful Quit confirmation","device_tested":False}
+    report={**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":sha256(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":handoff["romfs"]["sha256"],"repack_base_sha256":BASE["sha256"],"source_run":7,"shader_chain":CHAIN,"shader_image_sha256":libhash,"shader_recompiled":0,"guest_sections_verified":checked,"game_code_rewritten":False,"romfs_downloaded":False,"runtime_patch":"c3fb279 TextureBuffer + compute fallback + 01e621b CPU/GPU texture coherence + 7f7fb66 MetalFX motion vectors + proactive memory trim + UE streaming pool cap (if registered) + low-memory prewarm cap + thermal FPS overlay + geometry scratch backpressure and 8 MiB allocation floor + non-hoisted geometry + 14794ea layered clears + f942464 subresource/RT ordering + e5bb1d9 batched mirror barriers + in-game graceful Quit confirmation + verified bundled launcher labels and reachable menu","device_tested":False}
     (out/"build-report.json").write_text(json.dumps(report,indent=2))
     print("[SBlade2iOS] HOST-ONLY REPACK OK: unchanged guest sections and Metal SHA-256; zero guest shaders recompiled.",flush=True)
 if __name__=="__main__":main()
