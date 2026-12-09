@@ -315,6 +315,9 @@ def apply_runtime(engine):
             for h in f['hunks']:
                 replace_one(engine/f['path'],h['old'],h['new'])
         print('[SBlade2iOS] applied present backport:',patch['sha'],flush=True)
+    # Run 13: fix skipped large-volume initialization and bound iOS compiler concurrency.
+    replace_one(m,"    if (need > (64u << 20)) { static int big; if (!big++) MLOG(\"new-texture zeroing: %lux%lux%lu exceeds 64 MB, not cleared\", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)mt.depth); return; }","    // The Switch reads zero from new storage. Stellar Blade creates a 512x512x1024\n    // volume (256 MiB of texels); skipping it leaves undefined data in lighting.\n    // The existing loop copies bounded slices from the same 4 MiB zero buffer.\n    size_t zero_limit = (64ull << 20);\n#if TARGET_OS_IPHONE\n    if (tt == MTLTextureType3D) zero_limit = (512ull << 20);\n#endif\n    if (need > zero_limit) { static int big; if (!big++) MLOG(\"new-texture zeroing: %lux%lux%lu exceeds bounded zero limit, not cleared\", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)mt.depth); return; }\n    if (need > (64ull << 20)) { static unsigned nz; if (nz++ < 8) MLOG(\"SBlade2iOS: zeroing large volume %lux%lux%lu (%llu MiB) in bounded slices\", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)mt.depth, (unsigned long long)(need >> 20)); }")
+    replace_one(m,"    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2; }\n    return n;\n}\nstatic void warm_prepare","    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2;\n#if TARGET_OS_IPHONE\n        // Run 12 lost entire archive epochs to an interrupted compiler service with 6 workers.\n        n = MIN(n, 2);\n#endif\n    }\n    return n;\n}\nstatic void warm_prepare")
     # No translator or game shader build is used here. The matching library
     # was verified on device; retain its ABI header, not upstream's new ABI.
     (engine/"dm/gfx/nvn/dmsh_chain.h").write_text('#define DMSH_CHAIN "'+CHAIN+'"\n')
@@ -431,6 +434,14 @@ def main():
     cfg["settings"].insert(1,{"env":"DM_SB_TEXTURE_POOL_CAP","kind":"choice","section":"Game","label":"Orçamento de texturas","note":"768 MB preserva a configuração estável. 896 MB permite mais mips quando há memória, mas aumenta o risco de encerramento no iOS. 640 MB é a opção de menor consumo.","default":"768","options":[["640","640 MB (leve)"],["768","768 MB (estável)"],["896","896 MB (experimental)"]],"level":"basic"})
     rows["DM_OPMODE"]["note"]="Handheld: saída 720p na gameplay, menor carga. Docked: pode aumentar a resolução e o custo gráfico; para testar nitidez, combine com 30 FPS. A resolução interna do jogo pode variar."
     print("[SBlade2iOS] native FPS metadata:",fps_supported,flush=True)
+    # Independent, reversible correctness controls; not quality presets.
+    extra=[
+      {"env":"DM_NVN_FAMILY_NOCOMPRESS","kind":"choice","section":"Diagnóstico gráfico","label":"Famílias de resolução","note":"Sem compressão usa os mesmos pixels, mas pode consumir mais memória. Teste apenas para isolar flicker de aliasing.","default":"0","options":[["0","Automático"],["1","Sem compressão (teste)"]]},
+      {"env":"DM_NVN_RT_CONTINUE","kind":"choice","section":"Diagnóstico gráfico","label":"Continuação de passes","note":"Separados preserva a ordem conservadora de renderização, podendo custar FPS. Não altera resolução nem efeitos.","default":"0","options":[["0","Separados (segurança)"],["1","Agrupados (desempenho)"]]},
+      {"env":"DM_PSO_PREPARE_THREADS","kind":"choice","section":"Performance","label":"Compilação inicial de pipelines","note":"Limita a concorrência do compilador Metal; menos interrupções e melhor chance de preservar o cache. Não altera shaders.","default":"2","options":[["1","1 worker"],["2","2 workers"],["3","3 workers (teste)"]]}
+    ]
+    assert not any(x["env"] in rows for x in extra)
+    cfg["settings"].extend(extra)
     launcher.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print("[SBlade2iOS] bundled launcher: final upscaling clarified, Quit menu accessible, saved choices preserved",flush=True)
     # Preserve the original icon, Metal libraries and all game files.

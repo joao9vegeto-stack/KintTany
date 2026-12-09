@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 12,
-  "retry_reason": "Run 9 rendered after reinstall: 1158 shaders prepared; 30.6–43.2 fps in later windows, GPU p95 up to 54.34 ms, 640x360 temporal input, pool 768 MB cap. Preserve device-tested Run 9 base, reinstate render backports, retain Run 11 image validation, add metadata-gated native 30/60 FPS and bounded texture budget controls, compatible present backports.",
+  "build_attempt": 13,
+  "retry_reason": "Run 12 recorded seven incompatible bindless 2D TextureBuffer IDs and visible flicker, large 512x512x1024 volume skipped initialization, two Metal compiler-service interruptions, 1685.82 ms frame and GPU p95 59.62 ms. Preserve shader ABI and Run 9 IPA, initialize large 3D volumes using bounded existing staging, limit default prepare workers to two, conservative RT continuation default with reversible launcher choice and optional lossless-family compression isolation. Keep texture quality, memory protections, FPS and Quit. Buffer-type mismatch needs shader-level proof; no fabricated view.",
   "mode": "runtime-repack-v2"
 }
