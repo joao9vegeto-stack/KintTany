@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 5,
-  "retry_reason": "run 4 gameplay confirms compute fallback and TextureBuffer optimization; backport 01e621b CPU texture coherence and 7f7fb66 MetalFX motion vectors; proactive safe cache trims with 6 GiB process ceiling; reuse exact run 4 IPA",
+  "build_attempt": 6,
+  "retry_reason": "Run 5 repeatable capsule exit crash, 449.8 MiB residency spike; preserve tested shader image, cap registered UE texture streaming pool to 768 MiB and prewarm to 1024 rows on tight iOS headroom, add HookLink thermal FPS HUD",
   "mode": "runtime-repack-v2"
 }
