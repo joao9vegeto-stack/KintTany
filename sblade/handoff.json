@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 9,
-  "retry_reason": "Run 8 build succeeded, not yet device tested. Reuse verified Run 7 IPA; preserve all Run 8 host rendering patches, add confirmed graceful Quit via native lifecycle, ensure gear remains reachable, clarify bundled spatial MetalFX vs game temporal reconstruction, name IPA by run/commit and verify launcher after packaging.",
+  "build_attempt": 10,
+  "retry_reason": "Both Run 9 tests fail to load 1162 distinct shaders; no pipelines built, independent of spatial MetalFX. Run 7 and Run 9 shader image digest identical in reports; isolate experimental Run 8 render backports, preserve Run 7 memory protections and Quit/launcher, validate actual DMROMFS1 reader and four menu/compute shader pairs before native relink, log device index and errno.",
   "mode": "runtime-repack-v2"
 }
