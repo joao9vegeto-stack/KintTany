@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 7,
-  "retry_reason": "Run 6: 683.3/687.3 MiB geometry scratch bursts and 5.90 GiB footprint; disable geometry hoisting by default, reduce scratch allocation floor to 8 MiB, reuse completed buffers with bounded backpressure, trim earlier; verified run 6 IPA only",
+  "build_attempt": 8,
+  "retry_reason": "Run 7 passes pod and reaches frame 15600 with clean suspend and 7 saves. Retain geometry/memory guard; backport 14794ea, f942464, e5bb1d9 host-only layered clear, subresource ordering and batched RT mirrors; default spatial MetalFX for fresh settings; preserve verified run 7 IPA and exact shader ABI.",
   "mode": "runtime-repack-v2"
 }
