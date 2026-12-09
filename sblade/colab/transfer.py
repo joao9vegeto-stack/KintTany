@@ -48,8 +48,11 @@ def transfer(api, token, root, wait_seconds=0):
             time.sleep(3*(attempt+1))
     with zipfile.ZipFile(archive) as z:
         for filename in ("SBlade2iOS.ipa","build-report.json"):
-            members=[n for n in z.namelist() if n.rsplit("/",1)[-1]==filename]
-            if len(members)!=1: raise RuntimeError("Missing or duplicate "+filename)
+            accepted={filename}
+            if filename=="SBlade2iOS.ipa":
+                accepted.add(f"{name}-{sha[:8]}.ipa")
+            members=[i.filename for i in z.infolist() if not i.is_dir() and i.filename.rsplit("/",1)[-1] in accepted]
+            if len(members)!=1: raise RuntimeError(f"Missing or duplicate artifact: expected {sorted(accepted)}, got {members}")
             with z.open(members[0]) as f,(root/filename).open("wb") as out: shutil.copyfileobj(f,out,8*1024*1024)
     report=json.loads((root/"build-report.json").read_text())
     for k in ("project","title_id","package_version","engine_pin","patch_id"):
