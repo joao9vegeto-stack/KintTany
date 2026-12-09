@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/SBlade2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile sblade/colab/*.py sblade/mac_build.py
+          python -m py_compile sblade/colab/*.py sblade/mac_build.py sblade/memory_repack.py
           python sblade/mac_build.py --validate-only
           xcodebuild -version
           xcrun --sdk iphoneos metal --version
@@ -64,7 +64,14 @@ jobs:
       - name: Restore Linux workspace and build iOS
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-        run: python sblade/mac_build.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python -c 'import json,sys; sys.exit(json.load(open("sblade/handoff.json")).get("mode")!="memory-repack-v1")'; then
+            python -u sblade/memory_repack.py
+          else
+            python sblade/mac_build.py
+          fi
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
         with:
