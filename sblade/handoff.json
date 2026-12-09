@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 3,
-  "retry_reason": "device abort at nninitStartup; audited region size and Binned3 constructor; reuse verified run-2 Metal library",
-  "mode": "memory-repack-v1"
+  "build_attempt": 4,
+  "retry_reason": "run 3 device gameplay verified; upstream TextureBuffer ownership and incremental pool fix; compute compiler interrupted retry fallback/backoff; preserve guest and Metal sections",
+  "mode": "runtime-repack-v2"
 }
