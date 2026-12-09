@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/SBlade2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile sblade/colab/*.py sblade/mac_build.py sblade/memory_repack.py
+          python -m py_compile sblade/colab/*.py sblade/mac_build.py sblade/memory_repack.py sblade/runtime_repack.py
           python sblade/mac_build.py --validate-only
           xcodebuild -version
           xcrun --sdk iphoneos metal --version
@@ -67,11 +67,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if python -c 'import json,sys; sys.exit(json.load(open("sblade/handoff.json")).get("mode")!="memory-repack-v1")'; then
-            python -u sblade/memory_repack.py
-          else
-            python sblade/mac_build.py
-          fi
+          MODE="$(python -c 'import json; print(json.load(open("sblade/handoff.json")).get("mode","full"))')"
+          case "$MODE" in
+            runtime-repack-v2) python -u sblade/runtime_repack.py ;;
+            memory-repack-v1) python -u sblade/memory_repack.py ;;
+            full) python sblade/mac_build.py ;;
+            *) echo "::error::Unknown mode $MODE; refusing full rebuild"; exit 1 ;;
+          esac
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
         with:
