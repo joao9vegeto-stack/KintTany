@@ -141,16 +141,22 @@ jobs:
           PY
           bash -n engine/dm/ios/tools/build_ipa.sh
           bash -n frontend-ios/Shell/build_shell.sh
+      - name: Restore proven IPA shader payload from successful run 2 (64 MiB ranges)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 ffvii/scripts/fetch_shader_seed.py "$RUNNER_TEMP/ffvii-seed"
       - name: Restore verified Colab workspace and external RomFS using 6 x 64 MiB HTTP Ranges
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
           python3 ffvii/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/ffvii/handoff.json" --destination "$RUNNER_TEMP/ffvii"
-      - name: "Compile Crisis Core: Final Fantasy VII Reunion Metal shaders and build thin iOS IPA"
+      - name: "Rebuild native audio/runtime and shell using verified existing Metal shaders"
         run: |
           set -euo pipefail
-          python3 ffvii/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/ffvii/actions-input.json" --output "$RUNNER_TEMP/ffvii-output"
+          python3 ffvii/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/ffvii/actions-input.json" --output "$RUNNER_TEMP/ffvii-output" --reuse-shaders-from "$RUNNER_TEMP/ffvii-seed"
       - name: Publish FF2iOS IPA and report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

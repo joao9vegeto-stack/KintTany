@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FF2iOS integration <ffvii@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 20:47:00 +0000
+Subject: [PATCH] FF2iOS: use measured direct AudioOut cadence and observe input PCM
+
+---
+diff --git a/dm/host/hle_audio.c b/dm/host/hle_audio.c
+--- a/dm/host/hle_audio.c
++++ b/dm/host/hle_audio.c
+@@ -56,3 +56,4 @@
+     int nlog;                          // Start / Stop / Close lines logged so far (at most 32 per output)
++    uint64_t ffvii_pcm_blocks, ffvii_pcm_frames, ffvii_pcm_silent, ffvii_pcm_nonzero_offsets; // producer-owned, under m
+     _Atomic uint64_t under_n, under_b; // underruns: times the pending queue was empty when the callback needed data / zero-filled bytes
+     uint64_t st_calls, st_count, st_qsum, st_u0, st_ub0; uint32_t st_fmin, st_fmax;   // callback-owned accumulators
+@@ -297,3 +298,9 @@
+         uint32_t hint = atomic_load_explicit(&g_io_buffer_hint_frames, memory_order_acquire);
++        // A session's requested/reported duration is only a hint; after an interruption
++        // RemoteIO may report 21 ms but keep delivering 240 frames. Do not keep early
++        // releasing a direct guest output once real small callbacks are established.
++        if (frames > RATE / 200) a->small_cb_streak = 0;
++        else if (a->small_cb_streak < 64) a->small_cb_streak++;
++        if (!env_mix && !a->sink_pcm && a->small_cb_streak >= 64) hint = 0;
+         if (env_mix && eff_frames < 1024u) eff_frames = 1024u;
+         if (hint > eff_frames) eff_frames = hint;
+@@ -309,4 +316,4 @@
+-        } else if (frames <= RATE / 200 && !env_mix && !hint && cur_target && ++a->small_cb_streak >= 64) {
++        } else if (frames <= RATE / 200 && !env_mix && !hint && cur_target && a->small_cb_streak >= 64) {
+             atomic_compare_exchange_strong_explicit(&a->target_bytes, &cur_target, 0, memory_order_acq_rel, memory_order_relaxed);
+         }
+         if (frames > RATE / 200) a->small_cb_streak = 0;
+@@ -850,2 +857,24 @@
++// Observe the PCM supplied by the game's six-channel direct output. This runs
++// on the producer (never RemoteIO), neither allocates nor changes PCM. It
++// distinguishes silence already in the guest buffer from callback underruns.
++static void ffvii_pcm_probe(aout *a, const aout_buf *b) {
++    if (a->sink_pcm || a->ch != 6 || !b || !b->ptr || b->size > b->cap || b->size % 12 || b->size > 16384u * 12u) return;
++    const int16_t *p = b->ptr;
++    uint64_t frames = b->size / 12u, silent = 0, run = 0, longest = 0;
++    for (uint64_t f = 0; f < frames; f++) {
++        int quiet = 1;
++        for (int c = 0; c < 6; c++) { int v = p[f*6+c]; if (v < -2 || v > 2) { quiet = 0; break; } }
++        if (quiet) { silent++; run++; if (run > longest) longest = run; } else run = 0;
++    }
++    a->ffvii_pcm_blocks++;
++    a->ffvii_pcm_frames += frames; a->ffvii_pcm_silent += silent;
++    a->ffvii_pcm_nonzero_offsets += b->offset != 0;
++    if (a->ffvii_pcm_blocks <= 4 || !(a->ffvii_pcm_blocks % 64))
++        LOG("FF2iOS audio #%d guest PCM block %llu: frames=%llu cap=%llu offset=%llu near-silent=%llu tail=%llu longest=%llu; total silent=%llu/%llu frames, nonzero offsets=%llu",
++            a->id, (unsigned long long)a->ffvii_pcm_blocks, (unsigned long long)frames,
++            (unsigned long long)b->cap, (unsigned long long)b->offset, (unsigned long long)silent,
++            (unsigned long long)run, (unsigned long long)longest, (unsigned long long)a->ffvii_pcm_silent,
++            (unsigned long long)a->ffvii_pcm_frames, (unsigned long long)a->ffvii_pcm_nonzero_offsets);
++}
+ HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBufferE", "append a buffer to play", unsigned, h_au_Append, void *g, aout_buf *b) {
+     aout *a = ao(g);
+@@ -857,3 +886,4 @@
+     int early = 0;
+     pthread_mutex_lock(&a->m);
++    ffvii_pcm_probe(a, b);
+     uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_relaxed);

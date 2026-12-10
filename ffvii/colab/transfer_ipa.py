@@ -65,7 +65,7 @@ def transfer(token):
     art=valid[0]; size=art["size_in_bytes"]; digest=art.get("digest","")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}",digest): raise RuntimeError("GitHub não informou SHA-256 do artefato.")
     print("="*64,flush=True)
-    print("XCXDE2IOS — ÚLTIMA IPA BEM-SUCEDIDA LOCALIZADA",flush=True)
+    print("FF2iOS — ÚLTIMA IPA BEM-SUCEDIDA LOCALIZADA",flush=True)
     print(f"Build: #{run['run_number']} | Run ID: {run['id']}",flush=True)
     print(f"Commit da IPA: {run['head_sha']}",flush=True)
     print(f"Run: https://github.com/{REPO}/actions/runs/{run['id']}",flush=True)

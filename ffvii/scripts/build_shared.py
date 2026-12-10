@@ -114,12 +114,14 @@ def reuse_proven_nvn_shaders(seed: Path, work: Path, profile, prepared: dict, ch
     report = json.loads((seed / "build-report.json").read_text())
     expected = {"project": "FF2iOS", "title_id": TITLE_ID, "package_version": prepared["package_version"],
                 "engine_pin": ENGINE_PIN, "shader_chain": chain, "graphics": "nvn",
-                "github_sha": "c30f68aeaebe84c208ea058285bbd68cf746821a"}
+                "github_sha": "1a1735bd608d2cf0d32bfe1d0d5645b52be330f1", "run_id": "48534779972"}
     for k, v in expected.items():
-        if report.get(k) != v:
+        if str(report.get(k)) != v:
             fail(f"Previous build identity mismatch: {k}")
-    if prepared["shader_package_key"] != "cefd762f5a3c9e7619d25159e29940e68fcd2c5a63e01adab12812489540cb2f":
+    if prepared["shader_package_key"] != "7ba46758a02b2785eab9d4e994736f5919b136377590dc3fc4a96b70075fde93":
         fail("Previous shader inputs differ from the prepared package")
+    if report.get("ipa") != "FF2iOS-CrisisCoreFFVII.ipa":
+        fail("Unexpected seed IPA name")
     ipa = seed / report["ipa"]
     with ipa.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != report["ipa_sha256"]:
@@ -132,6 +134,8 @@ def reuse_proven_nvn_shaders(seed: Path, work: Path, profile, prepared: dict, ch
         if m["title_id"].upper() != TITLE_ID or m["chain"] != "b-" + chain:
             fail("Previous embedded manifest mismatch")
         record = report["shader_payload"]
+        if record.get("sha256") != "1257af45c677409a07ffd97a979ea8c092cb90eb9e2213910da1b261fee8b989" or record.get("size_bytes") != 2232806107:
+            fail("Seed Metal image differs from the successful build #2")
         target = ios / f"b-{chain}.img"
         with z.open(prefix + f"msl/{target.name}") as src, target.open("wb") as out:
             shutil.copyfileobj(src, out, length=8 << 20)
@@ -177,7 +181,7 @@ def stage_nvn_shader_payload(ios: Path, framework: Path, chain: str) -> dict:
     return result
 
 
-def configure_ffvii_frame_rate_menu(framework: Path) -> None:
+def configure_ffvii_frame_rate_menu(framework: Path, metal4_ready: bool = False) -> None:
     """The real engine FPS target and direct A/B swap, shared with IPA repack."""
     manifest_path = framework / "game.manifest.json"
     if not manifest_path.is_file():
@@ -190,7 +194,7 @@ def configure_ffvii_frame_rate_menu(framework: Path) -> None:
     if not path.is_file():
         fail(f"framework missing launcher settings: {path}")
     from launcher_settings import configure_launcher
-    data = configure_launcher(json.loads(path.read_text(encoding="utf-8")))
+    data = configure_launcher(json.loads(path.read_text(encoding="utf-8")), metal4_ready=metal4_ready)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print("[FF2iOS] FPS 30/60 target, per-game native controller mapping retained.", flush=True)
 
@@ -288,6 +292,7 @@ def main() -> None:
         package_key, extra_roots = complete(
             builder, engine, version, patched, work, env, logs,
             profile, prep, py, facts)
+        metal4_ready = False
         if gfx == "nvn":
             builder.check_metal(py, engine, env)
             gpus = builder.ios_gpus("none", profile)
@@ -301,6 +306,10 @@ def main() -> None:
             chain_lib = ios / f"b-{actual_chain}"
             if not (chain_lib.is_dir() or Path(str(chain_lib) + ".img").is_file()):
                 fail("NVN iOS Metal shader library missing")
+            import shader_lib
+            pulling_count = sum(1 for _ in shader_lib.view(chain_lib).glob("*_bp.metallib"))
+            metal4_ready = bool(pulling_count) and not shader_lib.left_out_pulling(chain_lib)
+            print(f"[FF2iOS] Metal4/hybrid readiness: {metal4_ready}; pulling libraries: {pulling_count}", flush=True)
         elif gfx == "gl":
             ios = builder.build_gl_shaders(
                 py, engine,
@@ -362,7 +371,7 @@ def main() -> None:
         for rel in (exe, "profile.tsv", "dm/shader_map.tsv"):
             if not (fw / rel).is_file():
                 fail(f"missing framework component {rel}")
-        configure_ffvii_frame_rate_menu(fw)
+        configure_ffvii_frame_rate_menu(fw, metal4_ready)
         # The framework-only builder removes msl/, but the iOS Shell requires
         # it unless a DMMSLTR1 trailer was appended to the external RomFS.
         # Never declare an IPA successful with only shader_map.tsv.
@@ -497,6 +506,9 @@ def main() -> None:
             "requested_language": "pt-BR", "selected_language": language, "translation": prep["translation"],
             "runtime_validation": {"fps_cap": "30/60 runtime target; native frame pacing and device performance not yet validated"},
             "reused_compiled_shaders": bool(args.reuse_shaders_from),
+            "shader_package_key": prepared["shader_package_key"],
+            "metal4_hybrid_default": metal4_ready,
+            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm"],
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},

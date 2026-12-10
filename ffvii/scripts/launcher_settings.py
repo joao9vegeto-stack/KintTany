@@ -1,5 +1,5 @@
 """Crisis Core: Final Fantasy VII Reunion per-game settings: every option maps to a supported NXNative variable."""
-def configure_launcher(data):
+def configure_launcher(data, metal4_ready=False):
     if data.get("game", "").upper() != "01004BC0166CC000":
         raise ValueError("Wrong launcher title")
     rows = data.get("settings")
@@ -11,6 +11,11 @@ def configure_launcher(data):
         choice("DM_FPS_TARGET","Taxa de quadros","30",[["30","30 FPS"],["60","60 FPS"]],
                "30/60 FPS: limite solicitado ao runtime; a taxa real depende do jogo e da carga gráfica.", "Game"),
     ]
+    additions.append(choice("DM_PSO_PREPARE","Preparar pipelines","1",[["1","Antes de jogar"],["0","Em segundo plano"]],
+               "Prepara a lista de pipelines conhecida antes do primeiro quadro; mantém o cache do aparelho."))
+    if metal4_ready:
+        additions.append(choice("DM_PSO_MTL4","Pipelines Metal 4","1",[["1","Híbrido e cache persistente"],["0","Metal tradicional"]],
+               "Usa as variantes pulling presentes na IPA; volte ao Metal tradicional se houver regressão."))
     replaced = {"DM_FPS", "DM_PAD_MAP", *(r["env"] for r in additions)}
     data["settings"] = [r for r in rows if r.get("env") not in replaced] + additions
     return data
