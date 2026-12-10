@@ -113,6 +113,48 @@ class GuardTests(unittest.TestCase):
             guard.SPLIT.scan_file = die
             self.assertEqual(pool.scan(job)[1], {"key": b"data"})
 
+    def test_romfs_export_lifetime_on_reader_error(self):
+        import mmap, re
+        if sys.version_info < (3, 12):
+            self.skipTest("Python buffer protocol requires 3.12")
+        class RomMap:
+            def __init__(self, fd):
+                self.mapping=mmap.mmap(fd,0,access=mmap.ACCESS_READ)
+                self.view=memoryview(self.mapping)[1:]
+            def __buffer__(self, flags): return self.view
+            def close(self):
+                self.view.release()
+                self.mapping.close()
+        def reader(d):
+            offsets=(hit.start() for hit in re.finditer(b"abc",d))
+            for h in offsets:
+                raise ValueError("real underlying failure")
+        with tempfile.TemporaryFile() as f:
+            f.write(b"xabcabc"); f.flush()
+            mapping=RomMap(f.fileno())
+            with self.assertRaisesRegex(RuntimeError,"real underlying failure"):
+                guard.run_mapped_reader(reader,mapping,"test.ucas")
+            mapping.close()
+
+    def test_romfs_export_lifetime_on_success(self):
+        import mmap, re, struct
+        if sys.version_info < (3, 12):
+            self.skipTest("Python buffer protocol requires 3.12")
+        class RomMap:
+            def __init__(self, fd):
+                self.mapping=mmap.mmap(fd,0,access=mmap.ACCESS_READ)
+                self.view=memoryview(self.mapping)[1:]
+            def __buffer__(self, flags): return self.view
+            def close(self):
+                self.view.release()
+                self.mapping.close()
+        with tempfile.TemporaryFile() as f:
+            f.write(b"xabcabc"); f.flush()
+            mapping=RomMap(f.fileno())
+            self.assertEqual(guard.run_mapped_reader(
+                lambda d: [m.start() for m in re.finditer(b"abc",d)],mapping,"test.ucas"),[0,3])
+            mapping.close()
+
     def test_probe_bytes(self):
         class M:
             def __init__(self):

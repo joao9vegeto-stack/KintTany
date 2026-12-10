@@ -336,7 +336,13 @@ class MappedBytes(Probe):
         return len(self.mapping)
 
     def __buffer__(self, flags):
-        return memoryview(self.mapping)
+        # romfs._Map already owns a bounded view. Export an independent
+        # slice, not another Python-level export of its persistent view.
+        view = getattr(self.mapping, "view", None)
+        return view[:] if view is not None else memoryview(self.mapping)
+
+    def __release_buffer__(self, view):
+        view.release()
 
     def __getitem__(self, key):
         if isinstance(key, slice):
@@ -365,6 +371,24 @@ class MappedBytes(Probe):
         return b - len(suffix) >= a and self[b - len(suffix):b] == suffix
 
 
+def run_mapped_reader(reader, mapping, rel):
+    """Release exception-owned regex generators before the mmap is closed."""
+    import gc
+    import traceback
+    failure = None
+    try:
+        return reader(MappedBytes(mapping))
+    except (Exception, SystemExit) as exc:
+        failure = f"{type(exc).__name__}: {exc}"
+        print(f"[FF2iOS] ORIGINAL MAPPED SCAN ERROR {rel}: {failure}", flush=True)
+        traceback.print_exception(exc)
+        traceback.clear_frames(exc.__traceback__)
+        # A suspended regex generator in a failing reader retains a Py_buffer.
+        # Clear the traceback and collect before closing the RomFS mapping.
+    gc.collect()
+    raise RuntimeError(f"{rel}: mapped reader failed: {failure}") from None
+
+
 def mapped_raw_scan(path, rel, head, found, trees):
     """Run the exact original raw-reader tail over the full mapped archive.
 
@@ -376,18 +400,17 @@ def mapped_raw_scan(path, rel, head, found, trees):
     import unityfs
     with SPLIT.open(path, "rb") as stream:
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
-            d = MappedBytes(mapping)
-            # These top-level formats need actual decompression or a different
-            # reader. Do not silently return zero or allocate the whole UPAK.
-            if (head[:4] in (SPLIT.ZSTD_MAGIC, b"Yaz0")
-                    or head[:3] == b"\x1f\x8b\x08"
-                    or (head[4:5] == b"\x78" and path.endswith(".gz"))
-                    or head[4:8] in (SPLIT.ZSTD_MAGIC, SPLIT.LZ4_FRAME_MAGIC)
-                    or head[:3] == b"XNB" or head[:8] == b"UnityFS\0"
-                    or (head[8:11] == b"\0\0\0" and unityfs.is_serialized(d))):
-                raise RuntimeError(f"{rel}: mapped raw reader cannot decode a top-level compressed container")
-            print(f"[FF2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
-            result = SPLIT._d2de_mapped_tail(path, rel, head, found, trees, d)
+            def reader(d):
+                if (head[:4] in (SPLIT.ZSTD_MAGIC, b"Yaz0")
+                        or head[:3] == b"\x1f\x8b\x08"
+                        or (head[4:5] == b"\x78" and path.endswith(".gz"))
+                        or head[4:8] in (SPLIT.ZSTD_MAGIC, SPLIT.LZ4_FRAME_MAGIC)
+                        or head[:3] == b"XNB" or head[:8] == b"UnityFS\0"
+                        or (head[8:11] == b"\0\0\0" and unityfs.is_serialized(d))):
+                    raise RuntimeError(f"{rel}: mapped raw reader cannot decode a top-level compressed container")
+                print(f"[FF2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
+                return SPLIT._d2de_mapped_tail(path, rel, head, found, trees, d)
+            result = run_mapped_reader(reader, mapping, rel)
             print(f"[FF2iOS] mapped scan completed: {rel} | {len(result[1])} shaders", flush=True)
             return result
 
@@ -432,7 +455,21 @@ def use_mapped_raw(path, size):
     return size >= LARGE and str(path).lower().endswith((".upak", ".ucas", ".pak"))
 
 
+def install_glslc_bounds(module):
+    """Move the upstream fallback range checks ahead of the bytes copies."""
+    src = inspect.getsource(module.glslc_shaders)
+    old = ("        ctl, code = d[c:c + nctl], d[c + nctl:c + nctl + ncode]\n"
+           "        st = glslc_stage(ctl, code) if nctl >= 0x760 and not nctl & 3 and c + nctl + ncode <= h + size else None")
+    new = ("        if nctl < 0x760 or nctl & 3 or c + nctl + ncode > h + size: continue\n"
+           "        ctl, code = d[c:c + nctl], d[c + nctl:c + nctl + ncode]\n"
+           "        st = glslc_stage(ctl, code)")
+    if src.count(old) != 1:
+        raise RuntimeError("Pinned GLSLC fallback differs; refusing unsafe transform")
+    exec(compile(src.replace(old, new, 1), module.glslc_shaders.__code__.co_filename, "exec"), module.__dict__)
+
+
 def install_prefilter(module):
+    install_glslc_bounds(module)
     src = inspect.getsource(module.scan_file_in)
     anchor = "    else:\n        with open(path, 'rb') as f: d = f.read()\n    if d[:4] == b'SHN!'"
     tail_anchor = "    if d[:4] == b'SHN!'"
@@ -482,14 +519,17 @@ def main():
     import shader_split
     SPLIT = shader_split
     CONTEXT_KEY = context_key(original, sys.argv[1:])
-    LEGACY_CONTEXT_KEY = ""
     # Preserve verified per-file checkpoints from the exact previous reader.
     # Recompute the OLD context using its actual bytes plus current engine,
     # profile, inputs, metadata and environment; never accept a foreign cache.
     previous = Path(__file__).with_name("cache_compat") / "fast_shader_split.v1"
     if not previous.is_file():
         raise RuntimeError("Previous shader reader fingerprint source missing")
-    PREVIOUS_CONTEXT_KEY = context_key(original, sys.argv[1:], previous.read_bytes())
+    LEGACY_CONTEXT_KEY = context_key(original, sys.argv[1:], previous.read_bytes())
+    previous_v2 = previous.with_name("fast_shader_split.v2")
+    if not previous_v2.is_file():
+        raise RuntimeError("Second shader reader fingerprint source missing")
+    PREVIOUS_CONTEXT_KEY = context_key(original, sys.argv[1:], previous_v2.read_bytes())
     source = Path(__file__).with_name("crilayla.c")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     cache = Path("/content/ffvii/native-tools/crilayla") / digest
