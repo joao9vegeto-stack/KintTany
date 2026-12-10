@@ -179,7 +179,7 @@ def generate_and_build(engine,work,patch_dir,original_app_plist,original_binary)
     if "HEADER_SEARCH_PATHS" not in xconfig_text or "DM_FRAMEWORKS" not in xconfig_text:
         fail("native host source/SDK generation is incomplete")
     outroot=(work/"XcodeDerived").resolve()
-    xconfig_text+="\nOTHER_LDFLAGS = $(inherited) $(DM_FRAMEWORKS) "+embed.stdout.strip()+"\n"
+    xconfig_text+="\nOTHER_LDFLAGS = $(inherited) $(DM_FRAMEWORKS) -lz "+embed.stdout.strip()+"\n"
     xconfig_text+="DM_XCODE_OUTPUT_ROOT = "+str(outroot)+"\n"
     (gen/"dm.xcconfig").write_text(xconfig_text,encoding="utf-8")
     # Restore original tables and the exact launcher from original IPA in Gen/dm.
@@ -320,6 +320,8 @@ def apply_runtime(engine):
     replace_one(m,"    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2; }\n    return n;\n}\nstatic void warm_prepare","    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2;\n#if TARGET_OS_IPHONE\n        // Run 12 lost entire archive epochs to an interrupted compiler service with 6 workers.\n        n = MIN(n, 2);\n#endif\n    }\n    return n;\n}\nstatic void warm_prepare")
     from run14_quality import patch_host
     patch_host(engine, replace_one)
+    from run16_render import patch_host as patch_render16
+    patch_render16(engine, replace_one)
     from automatic_pso import patch_boot
     patch_boot(engine, replace_one)
     # No translator or game shader build is used here. The matching library
@@ -399,7 +401,11 @@ def main():
     for p in origdm.iterdir():
         if p.is_file() and p.name in ("shader_map.tsv","shader_pairs.tsv","pso_pairs.tsv","c1_full.tsv","cb_extent.tsv","pso_manifest.tsv.gz","pso_manifest.tsv"):
             shutil.copy2(p,profile/p.name)
+    from run16_render import install_recorded_pairs
+    recorded_pair_report=install_recorded_pairs(package/BUNDLE)
+    print('[SBlade2iOS] recorded PSO seed:', recorded_pair_report, flush=True)
     pso_report=prepare_pso(engine, work, package/BUNDLE, profile, CHAIN, cmd)
+    pso_report['recorded_pair_seed']=recorded_pair_report
     from automatic_pso import pack_resources
     pso_report['automatic_resources']=pack_resources(package/BUNDLE)
     pso_report['bundled']=False  # no raw GPU Mach-O inside signed app
@@ -458,6 +464,10 @@ def main():
       {"env":"DM_SB_PREWARM_CAP","kind":"choice","section":"Performance","label":"Preparação de pipelines","note":"Limite inicial de linhas reais do manifesto, priorizando o cache local. A proteção de memória continua ativa.","default":"2048","options":[["1024","1024 (baixo consumo)"],["2048","2048 (equilibrado)"],["4096","4096 (teste)"]]},
       {"env":"DM_NVN_DLSS_BILINEAR","kind":"choice","section":"Diagnóstico gráfico","label":"Reconstrução temporal","note":"MetalFX temporal é recomendado. Bilinear é somente um teste para isolar corrupção temporal.","default":"0","options":[["0","MetalFX temporal"],["1","Bilinear (diagnóstico)"]]}
     ])
+    extra.extend([
+      {"env":"DM_SB_DLSS_ATLAS","kind":"choice","section":"Diagnóstico gráfico","label":"DLSS: superfície de 2048 linhas","note":"Experimental: somente a rede 1280x720 com backing 1280x2048 e retângulos válidos. Original preserva o comportamento anterior.","default":"0","options":[["0","Original"],["1","Corrigir retângulo (teste)"]]},
+      {"env":"DM_SB_DLSS_QUALITY","kind":"choice","section":"Game","label":"Resolução DLSS solicitada","note":"Altera a resposta real de GetOptimalSettings se o jogo consultar a rede portátil. Verifique a resolução efetiva no log. Original não altera o jogo.","default":"0","options":[["0","Original"],["60","60%"],["67","67%"],["75","75%"]],"level":"basic"}
+    ])
     cfg["settings"].extend(extra)
     launcher.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print("[SBlade2iOS] bundled launcher: final upscaling clarified, Quit menu accessible, saved choices preserved",flush=True)
@@ -483,7 +493,8 @@ def main():
     report={**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":sha256(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":handoff["romfs"]["sha256"],"repack_base_sha256":BASE["sha256"],"source_run":9,"shader_chain":CHAIN,"shader_image_sha256":libhash,"shader_recompiled":0,"guest_sections_verified":checked,"game_code_rewritten":False,"romfs_downloaded":False,"runtime_patch":"c3fb279 TextureBuffer + compute fallback + 01e621b CPU/GPU texture coherence + 7f7fb66 MetalFX motion vectors + proactive memory trim + UE streaming pool cap (if registered) + low-memory prewarm cap + thermal FPS overlay + geometry scratch backpressure and 8 MiB allocation floor + non-hoisted geometry + Run 9 render backports restored + native FPS and texture budget controls + present backports 5f0c79d, 0da66bd, 972f59a + in-game graceful Quit confirmation + verified bundled launcher labels and reachable menu + DMROMFS1 runtime/CI shader index probes","device_tested":False}
     report["run14_quality"]=quality
     report["run14_offline_pso"]=pso_report
-    report["runtime_patch"] += " + Run 14 bounded PSO capture/prepare, observed compute archive, metadata-gated screen percentage and scaler diagnostics"
+    report["run16_render"]={"atlas_opt_in":True,"dlss_optimal_query_opt_in":True,"recorded_pair_seed":recorded_pair_report,"automatic_pso":True,"shader_abi_unchanged":True}
+    report["runtime_patch"] += " + Run 14 bounded PSO capture/prepare, observed compute archive, metadata-gated screen percentage and scaler diagnostics + Run 16 real recorded render pairs, guarded DLSS rectangle and optimal-size experiments, automatic GPU archive resources"
     (out/"build-report.json").write_text(json.dumps(report,indent=2))
     print("[SBlade2iOS] HOST-ONLY REPACK OK: unchanged guest sections and Metal SHA-256; zero guest shaders recompiled.",flush=True)
 if __name__=="__main__":main()

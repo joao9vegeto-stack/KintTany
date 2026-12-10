@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 15,
-  "retry_reason": "Run 14 IPA installed via LiveContainer fails signing pso/applegpu_g18p.mtl4a (GPU Mach-O, not an iOS executable). Repack exact Run 14 artifact without compiling host, game, shaders, or pipelines. External optional verified archive in Documents/pso-offline, retain local on-device warmup fallback and all Run 14 runtime changes.",
-  "mode": "lc-pso-repack-v1"
+  "build_attempt": 16,
+  "retry_reason": "Run 15 log confirms 191 offline compute hits, 1099 render prewarm, 2450.9 ms long frame (2379.1 ms pipeline creation), 6 bindless TextureBuffer/type2 warnings, 640x360 DLSS and invalid 1280x2048 backing. Preserve guest/shader ABI/Run 15 settings; real recorded render pair preparation, opt-in narrowly guarded atlas staging and genuine DLSS optimal-size query control, automatic bundled gzip GPU resources, no manual sidecar. No fabricated buffer reinterpretation.",
+  "mode": "runtime-repack-v2"
 }
