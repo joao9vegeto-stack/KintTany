@@ -1,5 +1,6 @@
 """Retrieve only the latest successful FF2iOS IPA, verify, and upload to Drive."""
-import hashlib, json, os, re, time, zipfile
+import hashlib, json, os, re, time, zipfile, getpass
+from urllib.parse import urlsplit
 from pathlib import Path
 import requests
 from run_colab import drive_api, list_children, create_folder
@@ -47,11 +48,56 @@ def sha(path):
     with path.open("rb") as f:
         for b in iter(lambda:f.read(8<<20),b""): h.update(b)
     return h.hexdigest()
-def transfer(token):
-    headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+def normalize_token(value):
+    # Accept a copied token or a copied Authorization value, not a shell command.
+    value = (value or "").strip().strip("\"'").strip()
+    value = re.sub(r"^(?:Authorization:\s*)?(?:Bearer|token)\s+", "", value, flags=re.I).strip().strip("\"'").strip()
+    return value if value and not any(c.isspace() for c in value) else ""
+
+class ExplicitAuth(requests.auth.AuthBase):
+    def __init__(self, token=""):
+        self.token = token
+    def __call__(self, request):
+        # Explicit auth prevents requests from silently using ~/.netrc instead.
+        if self.token:
+            request.headers["Authorization"] = "Bearer " + self.token
+        else:
+            request.headers.pop("Authorization", None)
+        return request
+
+def artifact_redirect(artifact_id, token=None, prompt=getpass.getpass):
+    endpoint=f"https://api.github.com/repos/{REPO}/actions/artifacts/{artifact_id}/zip"
+    headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+    candidate=normalize_token(token)
+    for attempt in range(3):
+        if not candidate:
+            candidate=normalize_token(prompt("GitHub PAT (Actions: read; não cole o comando inteiro): "))
+            if not candidate:
+                print("PAT vazio ou contém espaços internos; tente novamente.",flush=True)
+                continue
+        r=requests.get(endpoint,headers=headers,auth=ExplicitAuth(candidate),timeout=60,allow_redirects=False)
+        if r.status_code==302 and urlsplit(r.headers.get("Location","")).scheme=="https":
+            return r.headers["Location"],candidate
+        if r.status_code in (401,403,404):
+            remaining=r.headers.get("X-RateLimit-Remaining")
+            if r.status_code==403 and remaining=="0":
+                raise RuntimeError("GitHub: limite de API atingido. Não é erro de PAT.")
+            print(f"GitHub recusou o acesso ao artefato (HTTP {r.status_code}). 401: credencial não aceita; 403/404: confira acesso ao repositório e Actions: read. O token não será exibido.",flush=True)
+            candidate=""
+            continue
+        r.raise_for_status()
+        raise RuntimeError(f"GitHub: redirecionamento inesperado ({r.status_code})")
+    raise RuntimeError("Não foi possível autorizar o ZIP. Abra a página do run exibida acima com sua conta GitHub e baixe o artefato pelo navegador.")
+
+def transfer(token=None):
+    headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
     api_url="https://api.github.com/repos/"+REPO
     def get(path,**kwargs):
-        r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
+        # Public workflow metadata needs no PAT. Never let an invalid secret
+        # block discovering the latest successful run.
+        r=requests.get(api_url+path,headers=headers,auth=ExplicitAuth(),timeout=60,**kwargs)
+        r.raise_for_status()
+        return r
     runs=[]
     for workflow in ("ffvii.yml",):
         response=get(f"/actions/workflows/{workflow}/runs",params={"branch":"FF2iOS","status":"success","per_page":100})
@@ -87,12 +133,16 @@ def transfer(token):
         initial=done
         started=time.monotonic()
         if initial: print(f"Retomando download em {initial/2**20:,.0f} MiB já armazenados.",flush=True)
+        # Validate the actual download permission before the range retry loop.
+        # If a saved secret was refused, ask for a fresh value in the same cell.
+        url,token=artifact_redirect(art["id"],token)
+        print("GitHub: acesso ao ZIP autorizado.",flush=True)
         while done<size:
             end=min(size,done+CHUNK)-1
             for attempt in range(5):
                 try:
-                    red=get(f"/actions/artifacts/{art['id']}/zip",allow_redirects=False)
-                    url=red.headers["Location"]
+                    if done!=initial or attempt:
+                        url,token=artifact_redirect(art["id"],token)
                     with requests.get(url,headers={"Range":f"bytes={done}-{end}","Accept-Encoding":"identity"},stream=True,timeout=(30,180)) as resp:
                         if resp.status_code!=206 or resp.headers.get("Content-Range")!=f"bytes {done}-{end}/{size}": raise RuntimeError("Range inválido")
                         with partial.open("ab") as out:
