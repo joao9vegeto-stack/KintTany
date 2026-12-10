@@ -1,5 +1,5 @@
 """Retrieve only the latest successful FF2iOS IPA, verify, and upload to Drive."""
-import hashlib, json, os, re, time, zipfile, getpass
+import hashlib, json, os, re, time, zipfile, shutil, subprocess, tempfile
 from urllib.parse import urlsplit
 from pathlib import Path
 import requests
@@ -65,29 +65,64 @@ class ExplicitAuth(requests.auth.AuthBase):
             request.headers.pop("Authorization", None)
         return request
 
-def artifact_redirect(artifact_id, token=None, prompt=getpass.getpass):
+def github_browser_token():
+    """Authenticate via official GitHub CLI device flow; never print/store a PAT."""
+    if not shutil.which("gh"):
+        print("Instalando GitHub CLI oficial pelo gerenciador de pacotes...",flush=True)
+        subprocess.run(["apt-get","update","-qq"],check=True)
+        subprocess.run(["apt-get","install","-y","-qq","gh"],check=True)
+    if not shutil.which("gh"):
+        raise RuntimeError("GitHub CLI indisponível.")
+    env=os.environ.copy()
+    for key in ("GH_TOKEN","GITHUB_TOKEN","GH_ENTERPRISE_TOKEN","GITHUB_ENTERPRISE_TOKEN","GH_HOST","GH_DEBUG","GH_FORCE_TTY"):
+        env.pop(key,None)
+    env.update({"GH_BROWSER":"/bin/true","BROWSER":"/bin/true","GH_PROMPT_DISABLED":"1","NO_COLOR":"1"})
+    print("Abra https://github.com/login/device no Safari, entre na sua conta GitHub e digite o código exibido abaixo.",flush=True)
+    print("Autorize o GitHub CLI; o notebook continuará após a autorização. Não é necessário colar PAT.",flush=True)
+    # Isolate the CLI's temporary credential storage; delete it after obtaining
+    # the OAuth token. The token is kept only in Python memory for this transfer.
+    with tempfile.TemporaryDirectory(prefix="ffvii-gh-auth-") as cfg:
+        env["GH_CONFIG_DIR"]=cfg
+        proc=subprocess.Popen(["gh","auth","login","--hostname","github.com","--web","--git-protocol","https","--skip-ssh-key"],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
+        try:
+            for line in proc.stdout:
+                print(line.rstrip(),flush=True)
+            if proc.wait()!=0:
+                raise RuntimeError("Login GitHub não concluído; utilize o link direto do artefato ou execute a célula novamente.")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait()
+        token=subprocess.check_output(["gh","auth","token","--hostname","github.com"],env=env,text=True).strip()
+    if not normalize_token(token):
+        raise RuntimeError("GitHub CLI não retornou credencial válida.")
+    return token
+
+def artifact_redirect(artifact_id, token=None, login=None):
     endpoint=f"https://api.github.com/repos/{REPO}/actions/artifacts/{artifact_id}/zip"
     headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
     candidate=normalize_token(token)
-    for attempt in range(3):
+    login=login or github_browser_token
+    used_browser=False
+    while True:
         if not candidate:
-            candidate=normalize_token(prompt("GitHub PAT (Actions: read; não cole o comando inteiro): "))
-            if not candidate:
-                print("PAT vazio ou contém espaços internos; tente novamente.",flush=True)
-                continue
+            if used_browser:
+                raise RuntimeError("OAuth não retornou credencial válida.")
+            candidate=normalize_token(login())
+            used_browser=True
         r=requests.get(endpoint,headers=headers,auth=ExplicitAuth(candidate),timeout=60,allow_redirects=False)
         if r.status_code==302 and urlsplit(r.headers.get("Location","")).scheme=="https":
             return r.headers["Location"],candidate
         if r.status_code in (401,403,404):
-            remaining=r.headers.get("X-RateLimit-Remaining")
-            if r.status_code==403 and remaining=="0":
-                raise RuntimeError("GitHub: limite de API atingido. Não é erro de PAT.")
-            print(f"GitHub recusou o acesso ao artefato (HTTP {r.status_code}). 401: credencial não aceita; 403/404: confira acesso ao repositório e Actions: read. O token não será exibido.",flush=True)
+            if r.status_code==403 and r.headers.get("X-RateLimit-Remaining")=="0":
+                raise RuntimeError("GitHub: limite de API atingido.")
+            if used_browser:
+                raise RuntimeError(f"GitHub recusou o OAuth (HTTP {r.status_code}). Abra a página do run com sua conta GitHub e baixe o ZIP diretamente.")
+            print(f"GitHub recusou a credencial anterior (HTTP {r.status_code}); usando login oficial pelo navegador, sem solicitar PAT.",flush=True)
             candidate=""
             continue
         r.raise_for_status()
         raise RuntimeError(f"GitHub: redirecionamento inesperado ({r.status_code})")
-    raise RuntimeError("Não foi possível autorizar o ZIP. Abra a página do run exibida acima com sua conta GitHub e baixe o artefato pelo navegador.")
 
 def transfer(token=None):
     headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}

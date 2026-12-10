@@ -16,10 +16,16 @@ class AuthTests(unittest.TestCase):
         bad=types.SimpleNamespace(status_code=401,headers={})
         good=types.SimpleNamespace(status_code=302,headers={"Location":"https://example.invalid/archive"})
         with patch.object(mod.requests,"get",side_effect=[bad,good]) as get:
-            url,token=mod.artifact_redirect(123,"old",prompt=lambda _: "new")
+            url,token=mod.artifact_redirect(123,"old",login=lambda: "new")
             self.assertEqual(token,"new")
             self.assertEqual(url,"https://example.invalid/archive")
             self.assertEqual([c.kwargs["auth"].token for c in get.call_args_list],["old","new"])
+    def test_no_pat_starts_oauth(self):
+        good=types.SimpleNamespace(status_code=302,headers={"Location":"https://example.invalid/archive"})
+        with patch.object(mod.requests,"get",return_value=good):
+            url,token=mod.artifact_redirect(123,None,login=lambda: "oauth")
+            self.assertEqual(token,"oauth")
+            self.assertEqual(url,"https://example.invalid/archive")
     def test_public_auth_does_not_leak_token(self):
         req=mod.requests.Request("GET","https://api.github.com",headers={"Authorization":"Bearer old"},auth=mod.ExplicitAuth()).prepare()
         self.assertNotIn("Authorization",req.headers)
