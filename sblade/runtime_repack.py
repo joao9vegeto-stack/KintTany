@@ -398,6 +398,9 @@ def main():
         if p.is_file() and p.name in ("shader_map.tsv","shader_pairs.tsv","pso_pairs.tsv","c1_full.tsv","cb_extent.tsv","pso_manifest.tsv.gz","pso_manifest.tsv"):
             shutil.copy2(p,profile/p.name)
     pso_report=prepare_pso(engine, work, package/BUNDLE, profile, CHAIN, cmd)
+    from lc_pso_repack import externalize_pso
+    pso_report['external']=externalize_pso(package/BUNDLE,out)
+    pso_report['bundled']=False
     os.environ.update(DM_GAMES_DIR=str(profile.parent),DM_GAMES_FIRST="1",DM_GAME=TITLE)
     executable,buildlog,checked=generate_and_build(engine,work,patches,plist,original)
     shutil.copy2(buildlog,work/"logs/native-xcodebuild.log")

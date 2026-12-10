@@ -5,6 +5,7 @@ on:
     paths: ['sblade/handoff.json']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: sblade-${{ github.ref }}
   cancel-in-progress: true
@@ -28,7 +29,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Determine build mode
+        id: mode
+        shell: bash
+        run: |
+          test "$GITHUB_REF" = refs/heads/SBlade2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python sblade/mac_build.py --validate-only
+          python -m py_compile sblade/lc_pso_repack.py
+          echo "value=$(python -c 'import json; print(json.load(open("sblade/handoff.json")).get("mode","full"))')" >> "$GITHUB_OUTPUT"
+      - name: Restore exact Run 14 artifact (no native build)
+        if: steps.mode.outputs.value == 'lc-pso-repack-v1'
+        uses: actions/download-artifact@v4
+        with:
+          name: SBlade2iOS-14
+          run-id: 48439834733
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sblade-source14
+      - name: Repack LiveContainer-compatible IPA and external PSO
+        if: steps.mode.outputs.value == 'lc-pso-repack-v1'
+        shell: bash
+        run: python -u sblade/lc_pso_repack.py
       - name: Validate isolated handoff and native prerequisites
+        if: steps.mode.outputs.value != 'lc-pso-repack-v1'
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/SBlade2iOS
@@ -40,6 +63,7 @@ jobs:
           brew install xcodegen zstd glslang
           python -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd xxhash
       - name: Reclaim unused SDK and simulator storage
+        if: steps.mode.outputs.value != 'lc-pso-repack-v1'
         shell: bash
         run: |
           set -euo pipefail
@@ -62,6 +86,7 @@ jobs:
           echo "After cleanup:"
           df -h "$RUNNER_TEMP"
       - name: Restore Linux workspace and build iOS
+        if: steps.mode.outputs.value != 'lc-pso-repack-v1'
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         shell: bash
@@ -82,6 +107,14 @@ jobs:
             ${{ runner.temp }}/sblade-output/*.ipa
             ${{ runner.temp }}/sblade-output/build-report.json
           if-no-files-found: error
+          compression-level: 0
+      - name: Publish optional external pipeline archive
+        if: always() && hashFiles('sblade/lc_pso_repack.py') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBlade2iOS-pso-${{ github.run_number }}
+          path: ${{ runner.temp }}/sblade-output/pso-offline.zip
+          if-no-files-found: ignore
           compression-level: 0
       - name: Preserve logs
         if: always()
