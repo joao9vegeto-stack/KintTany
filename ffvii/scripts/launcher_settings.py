@@ -11,6 +11,14 @@ def configure_launcher(data, metal4_ready=False):
         choice("DM_FPS_TARGET","Taxa de quadros","30",[["30","30 FPS"],["60","60 FPS"]],
                "30/60 FPS: limite solicitado ao runtime; a taxa real depende do jogo e da carga gráfica.", "Game"),
     ]
+    additions.extend([
+        choice("DM_FFVII_RENDER_PERCENT","Resolução 3D interna","original",
+               [["original","Original dinâmica (padrão)"],["66.666664","480p — desempenho"],["75","540p"],["85","612p"],["100","720p fixo"],["112.5","810p — experimental"],["125","900p — experimental"],["150","1080p — experimental"]],
+               "Escala real da Unreal; modos fixos desativam a resolução dinâmica. Valores nominais, reinicie o jogo. Acima de 720p pode exigir 30 FPS.", "Game"),
+        choice("DM_PRESENT_UPSCALE","Upscaling da imagem","off",
+               [["off","Original / bilinear"],["metalfx","MetalFX espacial"]],
+               "Melhora a ampliação da imagem quando a saída é maior que o buffer do jogo; não altera a resolução 3D. Reinicie o jogo.", "Game"),
+    ])
     additions.append(choice("DM_PSO_PREPARE","Preparar pipelines","1",[["1","Antes de jogar"],["0","Em segundo plano"]],
                "Prepara a lista de pipelines conhecida antes do primeiro quadro; mantém o cache do aparelho."))
     if metal4_ready:

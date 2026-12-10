@@ -60,3 +60,4 @@
 0072-dante2ios-flush-audioout-after-movie-stop.patch
 0076-build-restore-layer-shaders-options-after-from-seed.patch
 0077-ffvii-direct-audio-cadence-and-pcm-probe.patch
+0078-ffvii-build-guarded-native-render-percentage.patch

@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FF2iOS integration <ffvii@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 22:30:00 +0000
+Subject: [PATCH] FF2iOS: build-guarded native render percentage and dynamic resolution
+
+Upstream-Status: fork-only
+Reason: Expose optional real scene resolution choices on the tested Crisis Core 1.0.4 build without changing its original default.
+Issue: FF2iOS device log 20261210-221728 and user request for adjustable internal quality.
+
+---
+diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
+--- a/dm/host/hle_uecvar.c
++++ b/dm/host/hle_uecvar.c
+@@ -14,10 +14,93 @@
+     return 0;
+ }
+ 
++// Crisis Core 1.0.4, build 44D207EA6428E3F1 only. The data pointer
++// chains are documented by sds/retole in NX-60FPS-RES-GFX-Cheats:
++// titles/01004BC0166CC000/cheats/44D207EA6428E3F1.txt.
++// Both Unreal copies of dynamic resolution and render percentage live
++// at +0x44/+0x48 of their respective console variable values.
++// Never patch signed text, assume a fixed heap address, or change the
++// original game settings unless the user explicitly requests a scale.
++static int ffvii_value_pair(module_t *m, uint64_t off, uint64_t *addr, uint32_t pair[2]) {
++    uint64_t ptr = 0;
++    if (!m->base || off < m->data_off || off + sizeof ptr > m->size ||
++        (m->key_page_off && off + sizeof ptr > m->key_page_off)) return 0;
++    if (!rd((uint64_t)(uintptr_t)(m->base + off), &ptr, sizeof ptr) ||
++        ptr < 0x1000 || (ptr & 3) || ptr > UINT64_MAX - 0x4c) return 0;
++    *addr = ptr + 0x44;
++    return rd(*addr, pair, 2 * sizeof(uint32_t));
++}
++static int ffvii_write_pair(uint64_t addr, const uint32_t old[2], uint32_t value) {
++    if (old[0] == value && old[1] == value) return 1;
++    uint32_t pair[2] = {value, value};
++    // The guest's graphics dirty-page tracking must see the write. Use the
++    // kernel copy, like hle_cheats.c, rather than a raw unchecked store.
++    dm_guest_write_prepare((void *)(uintptr_t)addr, sizeof pair);
++    return vm_write(mach_task_self(), (vm_address_t)addr,
++                    (vm_offset_t)(uintptr_t)pair, sizeof pair) == KERN_SUCCESS;
++}
++static void ffvii_render_tick(void) {
++    static int state = -1, applied, failures;
++    static float percent;
++    static module_t *main_mod;
++    if (state == 0) return;
++    if (state < 0) {
++        state = 0;
++        const char *v = getenv("DM_FFVII_RENDER_PERCENT");
++        if (!v || !strcmp(v, "original")) return;
++        static const struct { const char *str; float value; } modes[] = {
++            {"66.666664", 66.666664f}, {"75", 75.f}, {"85", 85.f},
++            {"100", 100.f}, {"112.5", 112.5f}, {"125", 125.f}, {"150", 150.f}
++        };
++        for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; i++)
++            if (!strcmp(v, modes[i].str)) percent = modes[i].value;
++        if (!percent) { LOG("[RED] FF2iOS: invalid internal render percentage; original retained"); return; }
++        for (int i = 0; i < g_nmod; i++) {
++            module_t *m = &g_mod[i];
++            if (!strcmp(m->name, "main") && !strncasecmp(m->build_id, "44D207EA6428E3F1", 16))
++                main_mod = m;
++        }
++        if (!main_mod) { LOG("[RED] FF2iOS: internal resolution build mismatch; original retained"); return; }
++        LOG("FF2iOS: requested internal render %.2f%% (720p reference); waiting for Unreal values", percent);
++        state = 1;
++    }
++    uint64_t dyn_addr, res_addr;
++    uint32_t dyn[2], res[2], bits;
++    float f[2];
++    if (!ffvii_value_pair(main_mod, 0x096FDC38ULL, &dyn_addr, dyn) ||
++        !ffvii_value_pair(main_mod, 0x08EFBF48ULL, &res_addr, res) ||
++        dyn_addr == res_addr || dyn[0] > 2 || dyn[1] > 2) return;
++    memcpy(f, res, sizeof f);
++    // Reject uninitialized, implausible or wrong-type variables.
++    if (!(f[0] >= 25.f && f[0] <= 200.f && f[1] >= 25.f && f[1] <= 200.f)) return;
++    memcpy(&bits, &percent, sizeof bits);
++    int changed = dyn[0] || dyn[1] || res[0] != bits || res[1] != bits;
++    if (!changed && applied) return;
++    if (!ffvii_write_pair(dyn_addr, dyn, 0)) {
++        if (failures++ < 3) LOG("[RED] FF2iOS: dynamic resolution write refused");
++        return;
++    }
++    if (!ffvii_write_pair(res_addr, res, bits)) {
++        // Restore each previous dynamic value if the second write failed.
++        dm_guest_write_prepare((void *)(uintptr_t)dyn_addr, sizeof dyn);
++        vm_write(mach_task_self(), (vm_address_t)dyn_addr, (vm_offset_t)(uintptr_t)dyn, sizeof dyn);
++        if (failures++ < 3) LOG("[RED] FF2iOS: render percentage write refused; original dynamic values restored if writable");
++        return;
++    }
++    uint32_t verify_res[2], verify_dyn[2];
++    if (!rd(res_addr, verify_res, sizeof verify_res) || !rd(dyn_addr, verify_dyn, sizeof verify_dyn) ||
++        verify_res[0] != bits || verify_res[1] != bits || verify_dyn[0] || verify_dyn[1]) return;
++    if (!applied) {
++        applied = 1;
++        LOG("FF2iOS: internal render %.2f%% verified in both Unreal copies (dynamic resolution off; nominal %.0fp)", percent, percent * 7.2f);
++    }
++}
++
+ // ue_texture_pool: r.Streaming.PoolSize, the megabytes Unreal's texture streamer keeps resident; past it the streamer drops the top mips of the textures in view. The game's
+ // device profile sets it (DRAGON QUEST VII Reimagined: 200 on the Switch, 1000 on Windows) and the streaming manager reads it again whenever it changes. The host raises a smaller
+ // value the game sets to the target, whenever the game sets it back; a larger one, or -1 (no pool size: the engine sizes its pool otherwise), stays. The profile key applies on the
+ // Mac; on iOS only DM_UE_TEXTURE_POOL turns it on (Documents/env.txt), until an iPhone run shows the memory fits. DM_UE_TEXTURE_POOL=0 leaves the game's value
+ void dm_ue_cvar_tick(void) {
++    ffvii_render_tick();
+     static int state = -1, target, nlog; static uint64_t obj_off; static const char *src;
+     if (!state) return;

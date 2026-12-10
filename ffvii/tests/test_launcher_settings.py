@@ -15,6 +15,14 @@ class TestLauncher(unittest.TestCase):
             self.assertEqual(rows["DM_PSO_MTL4"]["default"],"1" if ready else "0")
             self.assertEqual(rows["DM_PSO_PREPARE"]["default"],"1")
             self.assertEqual(len(rows),len(d["settings"]))
+    def test_native_resolution_and_upscaler(self):
+        cfg={"game":"01004BC0166CC000","settings":[{"env":"DM_PRESENT_UPSCALE","default":"metalfx"}]}
+        rows={r["env"]:r for r in configure_launcher(cfg)["settings"]}
+        res=rows["DM_FFVII_RENDER_PERCENT"]
+        self.assertEqual(res["default"],"original")
+        self.assertEqual([x[0] for x in res["options"]],["original","66.666664","75","85","100","112.5","125","150"])
+        self.assertEqual(rows["DM_PRESENT_UPSCALE"]["default"],"off")
+        self.assertEqual([x[0] for x in rows["DM_PRESENT_UPSCALE"]["options"]],["off","metalfx"])
     def test_wrong_game(self):
         for wrong in ("other", "0100453019AA8000"):
             with self.subTest(game=wrong), self.assertRaises(ValueError):
