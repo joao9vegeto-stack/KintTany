@@ -89,6 +89,30 @@ class GuardTests(unittest.TestCase):
         self.assertIn("progress: 1/2", out.getvalue())
         self.assertNotIn("progress: 2/2", out.getvalue())
 
+    def test_unindexed_large_iostore_uses_mmap(self):
+        for name in ("pakchunk8-Switch.ucas", "UPPER.UCAS", "data.pak", "data.upak"):
+            self.assertTrue(guard.use_mapped_raw(name, 5815695968))
+            self.assertFalse(guard.use_mapped_raw(name, 4096))
+        self.assertFalse(guard.use_mapped_raw("foo.bin", 5815695968))
+
+    def test_previous_reader_checkpoint_reused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "rom"
+            src.write_bytes(b"fixture")
+            guard.CACHE = root / "cache"
+            guard.CACHE.mkdir()
+            guard.CONTEXT_KEY = "previous"
+            guard.PREVIOUS_CONTEXT_KEY = guard.LEGACY_CONTEXT_KEY = ""
+            guard.SPLIT = types.SimpleNamespace(os=os, scan_file=good)
+            job = (str(src), "completed.ucas")
+            pool = guard.IsolatedPool(1, initializer=init, initargs=())
+            self.assertEqual(pool.scan(job)[1], {"key": b"data"})
+            guard.CONTEXT_KEY = "new"
+            guard.PREVIOUS_CONTEXT_KEY = "previous"
+            guard.SPLIT.scan_file = die
+            self.assertEqual(pool.scan(job)[1], {"key": b"data"})
+
     def test_probe_bytes(self):
         class M:
             def __init__(self):

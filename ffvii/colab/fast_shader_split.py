@@ -369,8 +369,8 @@ def mapped_raw_scan(path, rel, head, found, trees):
     """Run the exact original raw-reader tail over the full mapped archive.
 
     Offsets are absolute, even over 4 GiB. The buffer protocol allows struct
-    and re to read directly; only validated sections are copied. No UPAK
-    member decompression is claimed: this preserves upstream raw scan scope.
+    and re to read directly; only validated sections are copied. No archive member decompression is claimed:
+    this preserves upstream raw scan scope for UPAK/UCAS/PAK.
     """
     from romfs import mmap
     import unityfs
@@ -425,6 +425,13 @@ def raw_no_shader(path, head):
     return empty
 
 
+def use_mapped_raw(path, size):
+    # Unreal IoStore data and raw PAKs can be larger than all available RAM.
+    # Indexed jobs have already returned above the raw fallback; preserve
+    # the original scan of unindexed containers, including absolute offsets.
+    return size >= LARGE and str(path).lower().endswith((".upak", ".ucas", ".pak"))
+
+
 def install_prefilter(module):
     src = inspect.getsource(module.scan_file_in)
     anchor = "    else:\n        with open(path, 'rb') as f: d = f.read()\n    if d[:4] == b'SHN!'"
@@ -435,11 +442,12 @@ def install_prefilter(module):
     # shader checks, offsets, pairs and keys are exactly upstream's.
     tail = src[src.index(tail_anchor):]
     module.__dict__["_d2de_raw_no_shader"] = raw_no_shader
+    module.__dict__["_ffvii_use_mapped_raw"] = use_mapped_raw
     module.__dict__["_d2de_mapped_raw_scan"] = mapped_raw_scan
     exec(compile("def _d2de_mapped_tail(path, rel, head, found, trees, d):\n" + tail,
                  module.scan_file_in.__code__.co_filename, "exec"), module.__dict__)
     replacement = ("    else:\n"
-                   "        if path.lower().endswith('.upak') and os.path.getsize(path) >= 128 << 20:\n"
+                   "        if _ffvii_use_mapped_raw(path, os.path.getsize(path)):\n"
                    "            return _d2de_mapped_raw_scan(path, rel, head, found, trees)\n"
                    "        if _d2de_raw_no_shader(path, head): return rel, {}, set(), {}\n"
                    "        with open(path, 'rb') as f: d = f.read()\n    if d[:4] == b'SHN!'")
@@ -475,7 +483,13 @@ def main():
     SPLIT = shader_split
     CONTEXT_KEY = context_key(original, sys.argv[1:])
     LEGACY_CONTEXT_KEY = ""
-    PREVIOUS_CONTEXT_KEY = ""
+    # Preserve verified per-file checkpoints from the exact previous reader.
+    # Recompute the OLD context using its actual bytes plus current engine,
+    # profile, inputs, metadata and environment; never accept a foreign cache.
+    previous = Path(__file__).with_name("cache_compat") / "fast_shader_split.v1"
+    if not previous.is_file():
+        raise RuntimeError("Previous shader reader fingerprint source missing")
+    PREVIOUS_CONTEXT_KEY = context_key(original, sys.argv[1:], previous.read_bytes())
     source = Path(__file__).with_name("crilayla.c")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     cache = Path("/content/ffvii/native-tools/crilayla") / digest
