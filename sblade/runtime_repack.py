@@ -521,5 +521,6 @@ def main():
     report["run17_polish"]={"launcher":launcher_report,"typed_buffer_cache_validation":True,"bindless_candidate_trace":True,"proactive_trim_ms":{"normal_low_headroom":1500,"emergency":250},"device_tested":False}
     report["runtime_patch"] += " + Run 14 bounded PSO capture/prepare, observed compute archive, metadata-gated screen percentage and scaler diagnostics + Run 16 real recorded render pairs, guarded DLSS rectangle and optimal-size experiments, automatic GPU archive resources"
     (out/"build-report.json").write_text(json.dumps(report,indent=2))
+    print("[SBlade2iOS] Run 19 R16UI native readback gate, strict texture snapshots, fallback header offsets",flush=True)
     print("[SBlade2iOS] HOST-ONLY REPACK OK: unchanged guest sections and Metal SHA-256; zero guest shaders recompiled.",flush=True)
 if __name__=="__main__":main()

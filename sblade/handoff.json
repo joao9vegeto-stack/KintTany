@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 18,
-  "retry_reason": "Run 17 log reached frame 17036 and save #6; memory headroom fell to 200 MiB and GPU allocation reached 4240 MB. Verified 720p atlas ran in legacy mode and MetalFX failed, six bindless type reports (five buffers, one other texture) remain unproven per-shader. Enable guarded atlas by default including bounded bilinear fallback; shrink compiler archive failure domain to 64; emergency-only streaming cap with opt-out. Preserve original resolution settings, guest bytes and shader chain; no fabricated bindless reinterpretation.",
+  "build_attempt": 19,
+  "retry_reason": "Run 18 graceful exit: two R16UI TextureBuffer pool IDs (1435, 18990), existing float-class pool_buffer_view refuses R16Uint, potentially sending wrapped fetches to dummy rows. Add precompiled host GPU bit-readback probe, enable native resource only on exact four-channel match, preserve element bias and guest shader chain. Strict pool generation reuse, correct interior fallback header offsets. No guest shader recompile, no RomFS change.",
   "mode": "runtime-repack-v2"
 }
