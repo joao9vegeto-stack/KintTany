@@ -25,13 +25,14 @@ def configure(cfg):
     if "DM_SB_SCREEN_PERCENTAGE" in rows:
         rows["DM_SB_SCREEN_PERCENTAGE"].update(section="Diagnóstico gráfico",level="advanced",note="Ajuste mínimo da variável Unreal validada. Não combine com a resolução DLSS personalizada durante diagnóstico.")
     rows["DM_SB_TEXTURE_POOL_CAP"].update(section="Gráficos",level="basic",label="Orçamento de texturas")
-    rows["DM_SB_DLSS_ATLAS"].update(note="Experimental para redes 720p e 1080p em superfície de 2048 linhas: corrige apenas retângulos verificados. Original preserva o caminho anterior.",default="0")
+    rows["DM_SB_DLSS_ATLAS"].update(note="Automático corrige a região ativa das redes 720p/1080p em atlas de 2048 linhas somente quando origem, dimensões e escala são verificadas. Legado serve apenas para comparação.",default="0",options=[["0","Automático (recomendado)"],["1","Automático (compatibilidade)"],["2","Legado (diagnóstico)"]])
     if "DM_HDR" in rows: rows["DM_HDR"].update(section="Gráficos",level="basic",default="0")
     if "DM_FRAMEGEN" in rows: rows["DM_FRAMEGEN"].update(default="0",section="Desempenho",level="advanced",note="Quadros interpolados, se suportados pelo runtime. Não equivalem a 60 FPS reais.")
     if "DM_DISPLAY_RES" in rows: rows["DM_DISPLAY_RES"].update(section="Gráficos",level="basic")
     if "DM_LANG" in rows: rows["DM_LANG"].update(section="Jogo",level="basic")
     for key in ("DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_SB_PREWARM_CAP","DM_PSO_PREPARE_THREADS","DM_SHOW_FPS"):
         if key in rows: rows[key]["section"]="Desempenho"
+    cfg["settings"].append({"env":"DM_SB_EMERGENCY_STREAM","kind":"toggle","section":"Desempenho","label":"Proteção emergencial de memória","note":"Reduz somente o teto de streaming quando a margem real do processo se torna crítica; não altera resolução nem efeitos. Pode reduzir mips até reiniciar. Desativar aumenta o risco de encerramento.","default":"1"})
     pad={"env":"DM_SB_PAD_SWAP","kind":"choice","section":"Controles","label":"Botões físicos A/B e X/Y","note":"Portado do HookLink2iOS, somente controle físico. Reinicie o jogo para aplicar.","default":"0","options":[["0","Original"],["1","Inverter A/B"],["2","Inverter X/Y"],["3","Inverter ambos"]],"level":"basic"}
     cfg["settings"].append(pad)
     cfg["settings"].append({"env":"DM_SB_BINDLESS_TRACE","kind":"toggle","section":"Diagnóstico gráfico","label":"Diagnóstico de TextureBuffers","note":"Registra candidatos a shaders envolvidos nas leituras incompatíveis. Não substitui recursos nem altera seus pixels.","default":"1"})
@@ -43,7 +44,7 @@ def configure(cfg):
     keys=[r["env"] for r in cfg["settings"]]
     assert len(keys)==len(set(keys))
     assert rows["DM_PRESENT_UPSCALE"]["default"]=="off" and rows["DM_SB_DLSS_QUALITY"]["default"]=="0"
-    return {"settings":len(keys),"final_upscale_default":"off","dlss_override_default":"0","theme":"Stellar Blade dark/cyan/amber","physical_face_swap":True,"atlas_opt_in":True}
+    return {"settings":len(keys),"final_upscale_default":"off","dlss_override_default":"0","theme":"Stellar Blade dark/cyan/amber","physical_face_swap":True,"atlas_auto_verified":True,"emergency_stream_opt_out":True}
 
 def selftest():
     def choice(k,values):return {"env":k,"kind":"choice","default":values[0],"options":[[v,v] for v in values],"label":k,"note":""}
@@ -52,5 +53,7 @@ def selftest():
     rows={r["env"]:r for r in cfg["settings"]}
     assert result["final_upscale_default"]=="off" and rows["DM_OPMODE"]["default"]=="0"
     assert len(rows["DM_SB_DLSS_QUALITY"]["options"])==8 and rows["DM_SB_PAD_SWAP"]["options"][-1][0]=="3"
+    assert rows["DM_SB_DLSS_ATLAS"]["options"][-1][0]=="2" and rows["DM_SB_DLSS_ATLAS"]["default"]=="0"
+    assert rows["DM_SB_EMERGENCY_STREAM"]["default"]=="1"
     print("SBlade launcher schema/defaults: self-test passed")
 if __name__=="__main__": selftest()

@@ -293,7 +293,21 @@ def apply_runtime(engine):
     replace_one(engine/"dm/host/hle_uecvar.c","static int state = -1, target, nlog; static uint64_t obj_off; static const char *src;","static int state = -1, target, nlog, cap_mode; static uint64_t obj_off; static const char *src;")
     replace_one(engine/"dm/host/hle_uecvar.c","        if (target <= 0) {","        #if TARGET_OS_IPHONE\n        const char *limit = getenv(\"DM_SB_TEXTURE_POOL_CAP\");\n        if (!e) { target = limit ? atoi(limit) : 768; cap_mode = 1; src = \"SBlade2iOS streaming pool cap\"; }\n        #endif\n        if (target <= 0) {")
     replace_one(engine/"dm/host/hle_uecvar.c","LOG(\"main: Unreal r.Streaming.PoolSize at main+%#llx, raised to %d MB (%s)\", (unsigned long long)obj_off, target, src);","LOG(\"main: Unreal r.Streaming.PoolSize at main+%#llx, %s %d MB (%s)\", (unsigned long long)obj_off, cap_mode ? \"capped at\" : \"raised to\", target, src);")
-    replace_one(engine/"dm/host/hle_uecvar.c","if (!rd((uint64_t)(uintptr_t)p, &cur, sizeof cur) || cur <= 0 || cur >= target) continue;","if (!rd((uint64_t)(uintptr_t)p, &cur, sizeof cur) || cur <= 0 || (cap_mode ? cur <= target : cur >= target)) continue;")
+    replace_one(engine/"dm/host/hle_uecvar.c","if (!rd((uint64_t)(uintptr_t)p, &cur, sizeof cur) || cur <= 0 || cur >= target) continue;",'''#if TARGET_OS_IPHONE
+        // Emergency streaming admission only; never raises the cap during this session.
+        static int sb_emergency_enabled = -1;
+        if (sb_emergency_enabled < 0) { const char *v = getenv("DM_SB_EMERGENCY_STREAM"); sb_emergency_enabled = !v || strcmp(v, "0"); }
+        if (cap_mode && sb_emergency_enabled && target > 512) {
+            extern size_t os_proc_available_memory(void);
+            size_t room = os_proc_available_memory();
+            int emergency = room < (512ull << 20) ? 512 : room < (1024ull << 20) ? 640 : target;
+            if (emergency < target) {
+                LOG("SBlade2iOS emergency streaming cap %d -> %d MB (headroom %llu MiB)", target, emergency, (unsigned long long)(room >> 20));
+                target = emergency;
+            }
+        }
+#endif
+        if (!rd((uint64_t)(uintptr_t)p, &cur, sizeof cur) || cur <= 0 || (cap_mode ? cur <= target : cur >= target)) continue;''')
     replace_one(engine/"dm/gfx/nvn/nvn_mtl.m","    long cap = warm_max_lines();\n    int explicit_manifest = manifest_env && *manifest_env;","    long cap = warm_max_lines();\n#if TARGET_OS_IPHONE\n    if (!g_pre_tool && !cap && os_proc_available_memory() < (7ull << 30)) {\n        const char *e = getenv(\"DM_SB_PREWARM_CAP\");\n        cap = e ? MAX(0, atoi(e)) : 1024;\n        if (cap) MLOG(\"SBlade2iOS: prewarm capped at %ld rows to reserve memory for level streaming\", cap);\n    }\n#endif\n    int explicit_manifest = manifest_env && *manifest_env;")
     # Run 6: geometry scratch reallocation bursts (683/687 MiB) near Jetsam ceiling.
     replace_one(engine/"dm/gfx/nvn/nvn_geometry.inc","static int geo_hoist_on(void) { static int on = -1; if (on < 0) { const char *e = getenv(\"DM_NVN_GEO_HOIST\"); on = !e || strcmp(e, \"0\"); } return on; }","static int geo_hoist_on(void) {\n    static int on = -1;\n    if (on < 0) {\n        const char *e = getenv(\"DM_NVN_GEO_HOIST\");\n#if TARGET_OS_IPHONE\n        on = e && strcmp(e, \"0\");\n        if (!on) MLOG(\"SBlade2iOS: bounded geometry, one draw per capture run (DM_NVN_GEO_HOIST=1 overrides)\");\n#else\n        on = !e || strcmp(e, \"0\");\n#endif\n    }\n    return on;\n}")
@@ -503,7 +517,7 @@ def main():
     report={**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":sha256(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":handoff["romfs"]["sha256"],"repack_base_sha256":BASE["sha256"],"source_run":9,"shader_chain":CHAIN,"shader_image_sha256":libhash,"shader_recompiled":0,"guest_sections_verified":checked,"game_code_rewritten":False,"romfs_downloaded":False,"runtime_patch":"c3fb279 TextureBuffer + compute fallback + 01e621b CPU/GPU texture coherence + 7f7fb66 MetalFX motion vectors + proactive memory trim + UE streaming pool cap (if registered) + low-memory prewarm cap + thermal FPS overlay + geometry scratch backpressure and 8 MiB allocation floor + non-hoisted geometry + Run 9 render backports restored + native FPS and texture budget controls + present backports 5f0c79d, 0da66bd, 972f59a + in-game graceful Quit confirmation + verified bundled launcher labels and reachable menu + DMROMFS1 runtime/CI shader index probes","device_tested":False}
     report["run14_quality"]=quality
     report["run14_offline_pso"]=pso_report
-    report["run16_render"]={"atlas_opt_in":True,"dlss_optimal_query_opt_in":True,"recorded_pair_seed":recorded_pair_report,"automatic_pso":True,"shader_abi_unchanged":True}
+    report["run16_render"]={"atlas_auto_verified":True,"dlss_optimal_query_opt_in":True,"recorded_pair_seed":recorded_pair_report,"automatic_pso":True,"shader_abi_unchanged":True}
     report["run17_polish"]={"launcher":launcher_report,"typed_buffer_cache_validation":True,"bindless_candidate_trace":True,"proactive_trim_ms":{"normal_low_headroom":1500,"emergency":250},"device_tested":False}
     report["runtime_patch"] += " + Run 14 bounded PSO capture/prepare, observed compute archive, metadata-gated screen percentage and scaler diagnostics + Run 16 real recorded render pairs, guarded DLSS rectangle and optimal-size experiments, automatic GPU archive resources"
     (out/"build-report.json").write_text(json.dumps(report,indent=2))

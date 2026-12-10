@@ -15,7 +15,7 @@ def patch_host(engine, replace_one):
     m=engine/"dm/gfx/nvn/nvn_mtl.m"
     # Smaller failure domains. Never accept captures from interrupted compiler epochs.
     replace_one(m, "static int g_arch_period_max = ARCH_PERIOD_MAX;",
-        "#if TARGET_OS_IPHONE\nstatic int g_arch_period_max = 256; // Run 13 lost 378 and 267 captures in interrupted epochs\n#else\nstatic int g_arch_period_max = ARCH_PERIOD_MAX;\n#endif")
+        "#if TARGET_OS_IPHONE\nstatic int g_arch_period_max = 64; // Run 17 lost 130 captures in an interrupted epoch; bound lost work\n#else\nstatic int g_arch_period_max = ARCH_PERIOD_MAX;\n#endif")
     replace_one(m, 'cap = e ? MAX(0, atoi(e)) : 1024;', 'cap = e ? MAX(0, atoi(e)) : 2048;')
     replace_one(m, 'n = MIN(n, 2);', 'n = 1; // Run 13 still interrupted on two workers; explicit launcher overrides remain')
     replace_one(m, 'front_progress("Preparing shaders", g_warm_done, lines);', 'front_progress("Preparing shaders and pipelines", g_warm_done, lines);')

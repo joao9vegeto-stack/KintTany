@@ -21,7 +21,7 @@
     "sha256": "d0d4115e8498e5e00ec22474334fb70b44d32d71ddb211fe83fc67a01ddd38cd",
     "md5": "f77c6997e8f5a92fab52dd3f0430a305"
   },
-  "build_attempt": 17,
-  "retry_reason": "Cold Run 15 showed 530 trim log entries, GPU p95 >40ms at thermal 0, eight TextureBuffer/2D dummy reports and bilinear diagnostic with docked. HookLink-style grouped presets, original presentation off default, true optional DLSS input size requests in handheld/docked, theme and real physical AB/XY mapping. Validate cached typed buffer format/swizzle, bounded shader candidate tracing, throttle redundant proactive trims while preserving OS pressure and emergency cadence, expand guarded 2048-line DLSS rectangle experiment. Preserve source guest and shader chain, no blind buffer reinterpretation.",
+  "build_attempt": 18,
+  "retry_reason": "Run 17 log reached frame 17036 and save #6; memory headroom fell to 200 MiB and GPU allocation reached 4240 MB. Verified 720p atlas ran in legacy mode and MetalFX failed, six bindless type reports (five buffers, one other texture) remain unproven per-shader. Enable guarded atlas by default including bounded bilinear fallback; shrink compiler archive failure domain to 64; emergency-only streaming cap with opt-out. Preserve original resolution settings, guest bytes and shader chain; no fabricated bindless reinterpretation.",
   "mode": "runtime-repack-v2"
 }
