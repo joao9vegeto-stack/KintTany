@@ -1,0 +1,148 @@
+{
+  "format": 1,
+  "project": "FF2iOS",
+  "branch": "FF2iOS",
+  "request_id": "6a79ebd4-6592-4761-94f8-e4aaa0f09ab4",
+  "title_id": "01004BC0166CC000",
+  "package_version": "v262144",
+  "source_ref": "FF2iOS",
+  "source_files": {
+    "base": {
+      "id": "1eEg13fXFhteXV5mkHC6gDLyIVZW48Akb",
+      "name": "base.nsp",
+      "size": 14632472976,
+      "sha256": "2c7dc6f2bba2d502ddf8494c039c23bfa62a89dc65fc4465be88e0224ab339f1"
+    },
+    "update": {
+      "id": "1DtdSrj7Uqp0TAUP29QZ__O1XvdH5JXv5",
+      "name": "update.nsp",
+      "size": 1092863148,
+      "sha256": "0cddfa917218e8acc67f1de3371ad0cf1a8530d96dac9bc4ecb3617b81404bae"
+    },
+    "dlcs": [
+      {
+        "id": "1Up7GvaurIWuSq7VFg_NwBhZLchuhyahm",
+        "name": "dlc-01.nsp",
+        "size": 124112,
+        "sha256": "9b8f128a820d2a807e7e4d70fd8fc2003067f112256ec731aa819727450a286b"
+      }
+    ],
+    "translation": {
+      "id": "1aWz3j1X9X13Z5zl_BCQoXb0guDzpQh55",
+      "name": "translation.zip",
+      "size": 158799535,
+      "sha256": "903907aa2e33fb1c52ae16530eea42867dd33ebdbe084c597e5547381bac92ab"
+    }
+  },
+  "engine_pin": "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb",
+  "source_commit": "f47424d18aa1f732b95dcca0323f80c103d73293",
+  "drive_output_folder_id": "1Q7XPhXg2ISPQ0njhsYHgIWoaCMPnA9NN",
+  "drive_output_folder_url": "https://drive.google.com/drive/folders/1Q7XPhXg2ISPQ0njhsYHgIWoaCMPnA9NN",
+  "work_archive": {
+    "name": "ffvii-work.tar.zst",
+    "id": "1lAegnbT1SLPDGGb5MSKEbLkprDHhqexM",
+    "size": 182543459,
+    "sha256": "9c2811802a2c21e3af60be62229de18b0986ef37919c690be999863f8cd52deb"
+  },
+  "game_data": {
+    "folder_id": "1f2w9jY9ZhziJPKtVaSdpoaX24ej3o2bO",
+    "folder_url": "https://drive.google.com/drive/folders/1f2w9jY9ZhziJPKtVaSdpoaX24ej3o2bO",
+    "romfs": {
+      "name": "romfs.img",
+      "id": "1LLP-DyXxm33mEK4TeblJvWpUOJYATOGI",
+      "size": 14707477736,
+      "sha256": "5cf385735edcb534a7e9253cca7211d0d4ac87b52deb1f0005b3df3dc49cb7e8"
+    },
+    "shader_romfs": [],
+    "aoc": [
+      {
+        "name": "1.img",
+        "id": "1xmZ_C2-LKMQDPfyjN7K1vFkaUqdvtwi3",
+        "size": 399,
+        "sha256": "d4cd52b53c7e5503f825a2967f634160a5600bb7bb03c9327d321547d204746a"
+      }
+    ],
+    "romfs_relative_path": "extract/v262144/RomFS.img"
+  },
+  "prepared": {
+    "format": 1,
+    "project": "FF2iOS",
+    "branch": "FF2iOS",
+    "title_id": "01004BC0166CC000",
+    "package_version": "v262144",
+    "source_ref": "FF2iOS",
+    "engine_pin": "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb",
+    "input_package_count": 3,
+    "input_nsp_count": 3,
+    "input_xci_count": 0,
+    "input_update_count": 1,
+    "base_content_version": 0,
+    "update_content_version": 262144,
+    "input_dlc_count": 1,
+    "input_dlc_nsp_count": 1,
+    "translation": {
+      "title_id": "01004BC0166CC000",
+      "version": "v262144",
+      "language": "pt-BR",
+      "source_title": "01004BC0166CC000",
+      "zip_sha256": "903907aa2e33fb1c52ae16530eea42867dd33ebdbe084c597e5547381bac92ab",
+      "sha256": "5cf385735edcb534a7e9253cca7211d0d4ac87b52deb1f0005b3df3dc49cb7e8",
+      "identity": "DMROMFSID1 title=01004BC0166CC000 version=v262144 build=- size=14707477736 index=ac0f0f7333c401fe",
+      "file_count": 1,
+      "files": {
+        "CCFF7R/Content/Paks/pakchunk8-Switch_TRPKG_1.0_P.pak": {
+          "bytes": 159715490,
+          "sha256": "96a15556a68befae9a22afea4883334a748ad181c9032495a7dad52628cd582d"
+        }
+      }
+    },
+    "provisional": true,
+    "profile_relative_dir": "profile",
+    "graphics": "nvn",
+    "modules": [
+      "main",
+      "subsdk0",
+      "sdk"
+    ],
+    "shader_package_key": "7ba46758a02b2785eab9d4e994736f5919b136377590dc3fc4a96b70075fde93",
+    "shader_chain": "0724088d3779",
+    "shader_split_stage": "linux_complete",
+    "source_capture_flags": [
+      "ue_decode"
+    ],
+    "mac_host_stages": [],
+    "jit_required": false,
+    "linux_ue_decode_complete": true,
+    "shader_versions": [
+      "v262144"
+    ],
+    "romfs_relative_path": "extract/v262144/RomFS.img",
+    "romfs_id_relative_path": "extract/v262144/RomFS.img.id",
+    "aoc_images": [
+      {
+        "name": "1.img",
+        "size": 399
+      }
+    ],
+    "aoc_title_ids": {},
+    "dlc_present": true,
+    "romfs_size": 14707477736,
+    "prepared_stages": [
+      "real_content_metadata_scan",
+      "provisional_profile_survey_if_required",
+      "base_romfs_extraction",
+      "aarch64_rewrite",
+      "offline_nvn_shader_split"
+    ],
+    "deferred_stages": [
+      "ios_metal_shader_compile",
+      "game_framework_build",
+      "shared_shell_xcode_build",
+      "adhoc_sign_and_ipa_pack"
+    ],
+    "limitations": [
+      "provisional_heap_and_region_checks_skipped_on_linux"
+    ]
+  },
+  "created_utc": "2026-12-10T11:19:10.540599+00:00"
+}
