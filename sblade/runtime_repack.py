@@ -320,6 +320,8 @@ def apply_runtime(engine):
     replace_one(m,"    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2; }\n    return n;\n}\nstatic void warm_prepare","    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2;\n#if TARGET_OS_IPHONE\n        // Run 12 lost entire archive epochs to an interrupted compiler service with 6 workers.\n        n = MIN(n, 2);\n#endif\n    }\n    return n;\n}\nstatic void warm_prepare")
     from run14_quality import patch_host
     patch_host(engine, replace_one)
+    from automatic_pso import patch_boot
+    patch_boot(engine, replace_one)
     # No translator or game shader build is used here. The matching library
     # was verified on device; retain its ABI header, not upstream's new ABI.
     (engine/"dm/gfx/nvn/dmsh_chain.h").write_text('#define DMSH_CHAIN "'+CHAIN+'"\n')
@@ -398,9 +400,9 @@ def main():
         if p.is_file() and p.name in ("shader_map.tsv","shader_pairs.tsv","pso_pairs.tsv","c1_full.tsv","cb_extent.tsv","pso_manifest.tsv.gz","pso_manifest.tsv"):
             shutil.copy2(p,profile/p.name)
     pso_report=prepare_pso(engine, work, package/BUNDLE, profile, CHAIN, cmd)
-    from lc_pso_repack import externalize_pso
-    pso_report['external']=externalize_pso(package/BUNDLE,out)
-    pso_report['bundled']=False
+    from automatic_pso import pack_resources
+    pso_report['automatic_resources']=pack_resources(package/BUNDLE)
+    pso_report['bundled']=False  # no raw GPU Mach-O inside signed app
     os.environ.update(DM_GAMES_DIR=str(profile.parent),DM_GAMES_FIRST="1",DM_GAME=TITLE)
     executable,buildlog,checked=generate_and_build(engine,work,patches,plist,original)
     shutil.copy2(buildlog,work/"logs/native-xcodebuild.log")
