@@ -36,8 +36,9 @@ jobs:
           test "$GITHUB_REF" = refs/heads/SBlade2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python sblade/mac_build.py --validate-only
-          python -m py_compile sblade/lc_pso_repack.py sblade/automatic_pso.py sblade/run16_render.py
+          python -m py_compile sblade/lc_pso_repack.py sblade/automatic_pso.py sblade/run16_render.py sblade/run17_polish.py
           python sblade/run16_render.py
+          python sblade/run17_polish.py
           echo "value=$(python -c 'import json; print(json.load(open("sblade/handoff.json")).get("mode","full"))')" >> "$GITHUB_OUTPUT"
       - name: Restore exact Run 14 artifact (no native build)
         if: steps.mode.outputs.value == 'lc-pso-repack-v1'

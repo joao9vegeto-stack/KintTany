@@ -271,11 +271,16 @@ def apply_runtime(engine):
     replace_one(m,"    int lv = atomic_exchange(&g_mp_want, 0);\n    if (!lv) return;\n    uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);","""    int lv = atomic_exchange(&g_mp_want, 0);
     uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #if TARGET_OS_IPHONE
-    static uint64_t last_headroom_trim;
-    if (!lv && (!last_headroom_trim || t0 - last_headroom_trim >= UINT64_C(250000000))) {
+    static uint64_t last_headroom_trim, last_headroom_check;
+    if (lv) last_headroom_trim = t0; // actual OS requests are never suppressed
+    if (!lv && (!last_headroom_check || t0 - last_headroom_check >= UINT64_C(250000000))) {
         uint64_t room = os_proc_available_memory();
-        last_headroom_trim = t0;
-        if (room < (1536ull << 20)) {
+        last_headroom_check = t0;
+        // Run 15 cold test executed hundreds of trims, often releasing no textures
+        // and recreating upload staging. Keep the old emergency cadence below 768 MiB.
+        uint64_t interval = room < (768ull << 20) ? UINT64_C(250000000) : UINT64_C(1500000000);
+        if (room < (1536ull << 20) && (!last_headroom_trim || t0 - last_headroom_trim >= interval)) {
+            last_headroom_trim = t0;
             lv = 2;
             MLOG("[mem] SBlade2iOS proactive safe trim: headroom %llu MB", (unsigned long long)(room >> 20));
         }
@@ -322,6 +327,8 @@ def apply_runtime(engine):
     patch_host(engine, replace_one)
     from run16_render import patch_host as patch_render16
     patch_render16(engine, replace_one)
+    from run17_polish import patch_host as patch_polish17
+    patch_polish17(engine, replace_one)
     from automatic_pso import patch_boot
     patch_boot(engine, replace_one)
     # No translator or game shader build is used here. The matching library
@@ -433,7 +440,7 @@ def main():
     up["note"]="Standard: menor consumo. MetalFX: ampliação espacial. A reconstrução temporal interna do jogo é independente. Alterações exigem reiniciar o jogo."
     up["options"]=[["off","Standard"],["metalfx","MetalFX"]]
     up["level"]="basic"
-    up["default"]="metalfx"
+    up["default"]="off"
     menu=rows["DM_MENU_BUTTON"]
     assert menu["kind"]=="choice" and {"dim","fade"}.issubset({o[0] for o in menu["options"]})
     menu["options"]=[["dim","Sempre visível (atenuado)"],["fade","Ocultar automaticamente"]]
@@ -469,6 +476,9 @@ def main():
       {"env":"DM_SB_DLSS_QUALITY","kind":"choice","section":"Game","label":"Resolução DLSS solicitada","note":"Altera a resposta real de GetOptimalSettings se o jogo consultar a rede portátil. Verifique a resolução efetiva no log. Original não altera o jogo.","default":"0","options":[["0","Original"],["60","60%"],["67","67%"],["75","75%"]],"level":"basic"}
     ])
     cfg["settings"].extend(extra)
+    from run17_polish import configure
+    launcher_report=configure(cfg)
+    # Never lock selectable graphics options through the bundle environment.
     launcher.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print("[SBlade2iOS] bundled launcher: final upscaling clarified, Quit menu accessible, saved choices preserved",flush=True)
     # Preserve the original icon, Metal libraries and all game files.
@@ -494,6 +504,7 @@ def main():
     report["run14_quality"]=quality
     report["run14_offline_pso"]=pso_report
     report["run16_render"]={"atlas_opt_in":True,"dlss_optimal_query_opt_in":True,"recorded_pair_seed":recorded_pair_report,"automatic_pso":True,"shader_abi_unchanged":True}
+    report["run17_polish"]={"launcher":launcher_report,"typed_buffer_cache_validation":True,"bindless_candidate_trace":True,"proactive_trim_ms":{"normal_low_headroom":1500,"emergency":250},"device_tested":False}
     report["runtime_patch"] += " + Run 14 bounded PSO capture/prepare, observed compute archive, metadata-gated screen percentage and scaler diagnostics + Run 16 real recorded render pairs, guarded DLSS rectangle and optimal-size experiments, automatic GPU archive resources"
     (out/"build-report.json").write_text(json.dumps(report,indent=2))
     print("[SBlade2iOS] HOST-ONLY REPACK OK: unchanged guest sections and Metal SHA-256; zero guest shaders recompiled.",flush=True)
