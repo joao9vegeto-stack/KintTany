@@ -1,6 +1,6 @@
-"""Xenoblade Chronicles X: Definitive Edition per-game settings: every option maps to a supported NXNative variable."""
+"""Crisis Core: Final Fantasy VII Reunion per-game settings: every option maps to a supported NXNative variable."""
 def configure_launcher(data):
-    if data.get("game", "").upper() != "0100453019AA8000":
+    if data.get("game", "").upper() != "01004BC0166CC000":
         raise ValueError("Wrong launcher title")
     rows = data.get("settings")
     if not isinstance(rows, list):
@@ -33,7 +33,7 @@ def graphics_settings():
     ]
 
 def configure_graphics_repack(data):
-    if data.get("game","").upper()!="0100453019AA8000": raise ValueError("Wrong launcher title")
+    if data.get("game","").upper()!="01004BC0166CC000": raise ValueError("Wrong launcher title")
     rows=data.get("settings")
     if not isinstance(rows,list): raise ValueError("Invalid launcher")
     new=graphics_settings()

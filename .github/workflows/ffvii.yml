@@ -1,19 +1,19 @@
-name: "XCXDE2iOS - Depth pipeline repair and IPA repack"
+name: "FF2iOS - Crisis Core: Final Fantasy VII Reunion iOS 26"
 on:
   push:
-    branches: [XCXDE2iOS]
-    paths: ['xenox/depth-repair.json']
+    branches: [FF2iOS]
+    paths: ['ffvii/handoff.json']
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: xenox-build-${{ github.ref }}
+  group: ffvii-build-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    if: github.ref == 'refs/heads/XCXDE2iOS'
+    if: github.ref == 'refs/heads/FF2iOS'
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 360
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -39,30 +39,30 @@ jobs:
           import google.auth
           import xxhash
           assert xxhash.xxh64_intdigest(b'') == 0xef46db3751d8e999
-          print("Xenoblade Chronicles X: Definitive Edition validation Python imports OK")
+          print("Crisis Core: Final Fantasy VII Reunion validation Python imports OK")
           PY
       - name: Validate Colab identity, engine and game inputs
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = "refs/heads/XCXDE2iOS"
+          test "$GITHUB_REF" = "refs/heads/FF2iOS"
           test "$(cat .upstream-ref)" = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
-          python3 -m py_compile xenox/colab/romfs_identity.py xenox/scripts/launcher_settings.py xenox/colab/translation.py xenox/colab/xcx_archive.py
-          python3 -m py_compile xenox/port_stages.py xenox/scripts/mac_capture.py xenox/drive_chunks.py xenox/colab/source_archive.py xenox/colab/prepare_linux.py xenox/colab/run_colab.py xenox/scripts/prepare_actions.py xenox/scripts/build_shared.py xenox/colab/archive_ingest.py
-          python3 -m unittest discover -s xenox/tests -p "test_*.py" -v
+          python3 -m py_compile ffvii/colab/romfs_identity.py ffvii/scripts/launcher_settings.py ffvii/colab/translation.py
+          python3 -m py_compile ffvii/port_stages.py ffvii/scripts/mac_capture.py ffvii/drive_chunks.py ffvii/colab/source_archive.py ffvii/colab/prepare_linux.py ffvii/colab/run_colab.py ffvii/scripts/prepare_actions.py ffvii/scripts/build_shared.py ffvii/colab/archive_ingest.py
+          python3 -m unittest discover -s ffvii/tests -p "test_*.py" -v
           python3 - <<'PY'
           from pathlib import Path
           import re, json, uuid
-          d=json.loads(Path('xenox/handoff.json').read_text())
+          d=json.loads(Path('ffvii/handoff.json').read_text())
           p=d['prepared']
-          assert d['project'] == d['branch'] == d['source_ref'] == 'XCXDE2iOS'
-          assert d['title_id'] == p['title_id'] == '0100453019AA8000'
+          assert d['project'] == d['branch'] == d['source_ref'] == 'FF2iOS'
+          assert d['title_id'] == p['title_id'] == '01004BC0166CC000'
           assert d['package_version'] == p['package_version']
           assert re.fullmatch(r'v[1-9][0-9]*', d['package_version'])
           assert p['base_content_version'] == 0
           assert p['update_content_version'] == int(d['package_version'][1:])
-          assert p['input_package_count'] == 2 and p['input_nsp_count'] == 1 and p['input_xci_count'] == 1
-          assert p['input_update_count'] == 1 and p['input_dlc_count'] == 0 and p['input_package_count'] == 2
+          assert p['input_package_count'] == 2 + p['input_dlc_nsp_count'] and p['input_nsp_count'] == p['input_package_count'] and p['input_xci_count'] == 0
+          assert p['input_update_count'] == 1 and p['input_dlc_count'] > 0 and p['input_dlc_nsp_count'] > 0
           assert d['engine_pin'] == p['engine_pin'] == Path('.upstream-ref').read_text().strip()
           assert re.fullmatch(r'[0-9a-f]{40}', d['source_commit'])
           uuid.UUID(d['request_id'])
@@ -77,8 +77,8 @@ jobs:
                        *d['source_files']['dlcs'], d['work_archive'], d['game_data']['romfs'], *additional, *d['game_data']['aoc']):
               assert item['id'] and int(item['size']) > 0
               assert re.fullmatch(r'[0-9a-f]{64}',item['sha256'])
-          assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 2 and p['input_dlc_nsp_count'] == 0
-          assert not d['game_data']['aoc'] and not p['aoc_images']
+          assert len(d['source_files']['dlcs']) == p['input_dlc_nsp_count'] and p['input_package_count'] == 2 + p['input_dlc_nsp_count'] and p['input_dlc_nsp_count'] > 0
+          assert len(d['game_data']['aoc']) == len(p['aoc_images']) <= p['input_dlc_count']
           assert p['graphics'] in ('nvn','gl','vulkan')
           assert isinstance(p['source_capture_flags'], list)
           assert isinstance(p['mac_host_stages'], list)
@@ -94,7 +94,7 @@ jobs:
           else:
               assert p['shader_split_stage'] == 'metal_deferred'
               assert p['shader_package_key'] is None
-          print('XCXDE2iOS metadata verified:', d['title_id'], d['package_version'],
+          print('FF2iOS metadata verified:', d['title_id'], d['package_version'],
                 'Linux shader work:', p['shader_split_stage'], 'Mac-only:', p['mac_host_stages'])
           PY
       - name: Validate patch queue before expensive macOS dependencies
@@ -146,44 +146,37 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
-          python3 xenox/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/xenox/handoff.json" --destination "$RUNNER_TEMP/xenox"
-      - name: Download previously working IPA and report
-        env:
-          GH_TOKEN: ${{ github.token }}
+          python3 ffvii/scripts/prepare_actions.py --handoff "$GITHUB_WORKSPACE/ffvii/handoff.json" --destination "$RUNNER_TEMP/ffvii"
+      - name: "Compile Crisis Core: Final Fantasy VII Reunion Metal shaders and build thin iOS IPA"
         run: |
           set -euo pipefail
-          gh run download 47734240226 --repo "$GITHUB_REPOSITORY" --name XCXDE2iOS-XenobladeXDE-3 --dir "$RUNNER_TEMP/source"
-      - name: Backport depth gating, regenerate two pixel shader variants, rebuild native framework and repack
-        run: |
-          set -euo pipefail
-          python3 -m py_compile xenox/scripts/depth_backport.py xenox/scripts/depth_repair.py
-          python3 xenox/scripts/depth_repair.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/xenox/actions-input.json" --source "$RUNNER_TEMP/source" --output "$RUNNER_TEMP/xenox-output"
-      - name: Publish XCXDE2iOS IPA and report
+          python3 ffvii/scripts/build_shared.py --nx2apple-root "$GITHUB_WORKSPACE" --prepared-json "$RUNNER_TEMP/ffvii/actions-input.json" --output "$RUNNER_TEMP/ffvii-output"
+      - name: Publish FF2iOS IPA and report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: XCXDE2iOS-XenobladeXDE-${{ github.run_number }}
+          name: FF2iOS-CrisisCoreFFVII-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/xenox-output/XCXDE2iOS-XenobladeXDE.ipa
-            ${{ runner.temp }}/xenox-output/build-report.json
+            ${{ runner.temp }}/ffvii-output/FF2iOS-CrisisCoreFFVII.ipa
+            ${{ runner.temp }}/ffvii-output/build-report.json
           if-no-files-found: error
           retention-days: 14
       - name: Preserve native shader and runtime diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: XCXDE2iOS-capture-diagnostics-${{ github.run_number }}
+          name: FF2iOS-capture-diagnostics-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/xenox/work/logs/vk_capture.log
-            ${{ runner.temp }}/xenox/work/logs/vk_shaders.log
+            ${{ runner.temp }}/ffvii/work/logs/vk_capture.log
+            ${{ runner.temp }}/ffvii/work/logs/vk_shaders.log
           if-no-files-found: warn
           retention-days: 14
       - name: Preserve failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: XCXDE2iOS-failure-${{ github.run_number }}
+          name: FF2iOS-failure-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/xenox/work/logs/
-            ${{ runner.temp }}/xenox-output/build-report.json
+            ${{ runner.temp }}/ffvii/work/logs/
+            ${{ runner.temp }}/ffvii-output/build-report.json
           if-no-files-found: warn
           retention-days: 14

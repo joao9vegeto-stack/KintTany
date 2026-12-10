@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Read one base NSP, one update NSP and translation ZIP from Drive/xenox."""
+"""Read one base NSP, one update NSP and translation ZIP from Drive/ffvii."""
 from __future__ import annotations
 import hashlib
 import sys
 from pathlib import Path
 
-TITLE_ID = "0100453019AA8000"
-GAME_FOLDER_ID = "1kZ3VA8OQxlKs3LVbugPsJXjcz9eDWSEs"
+TITLE_ID = "01004BC0166CC000"
+GAME_FOLDER_ID = "17jXX1--KwG4pmo_qPKLFNnVg6vwIBB0b"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from drive_chunks import download_drive_file
 
 def fail(message):
-    raise RuntimeError("[XCXDE2iOS input] " + message)
+    raise RuntimeError("[FF2iOS input] " + message)
 
 def list_children(api, folder):
     items, token = [], None
@@ -37,15 +37,15 @@ def sha256(path):
 def prepare_source(api, drive_folder_id, runtime_root):
     parents = list_children(api, drive_folder_id)
     folders = [x for x in parents if x.get("id") == GAME_FOLDER_ID
-        and x.get("name", "").casefold() == "xenox"
+        and x.get("name", "").casefold() == "ffvii"
         and x.get("mimeType") == FOLDER_MIME]
     if len(folders) != 1:
-        fail("Drive/xenox missing from the configured project parent")
+        fail("Drive/ffvii missing from the configured project parent")
     children = list_children(api, GAME_FOLDER_ID)
     files = [x for x in children if x.get("mimeType") != FOLDER_MIME and x.get("name", "").lower().endswith((".nsp", ".xci"))]
     dlc_names = sorted(x["name"].lower() for x in files if x["name"].lower().startswith("dlc-") and x["name"].lower().endswith(".nsp"))
-    filenames = ["base.xci", "update.nsp", *dlc_names]
-    if dlc_names or sorted(x["name"].lower() for x in files) != sorted(filenames):
+    filenames = ["base.nsp", "update.nsp", *dlc_names]
+    if not dlc_names or sorted(x["name"].lower() for x in files) != sorted(filenames):
         fail(f"Unexpected base/update/DLC file inventory: {[x['name'] for x in files]}")
     mods = [x for x in children if x.get("name", "").lower() == "translation.zip"]
     if len(mods) != 1: fail("Expected exactly one translation.zip")
@@ -56,7 +56,7 @@ def prepare_source(api, drive_folder_id, runtime_root):
                    and x.get("mimeType") != FOLDER_MIME]
     keys = local_keys if local_keys else shared_keys
     if len(keys) != 1:
-        fail("Expected exactly one prod.keys in xenox or shared parent")
+        fail("Expected exactly one prod.keys in ffvii or shared parent")
     root = Path(runtime_root)
     key_path = root / "keys" / "prod.keys"
     download_drive_file(api, keys[0], key_path)
@@ -64,12 +64,12 @@ def prepare_source(api, drive_folder_id, runtime_root):
     nsp_dir.mkdir(parents=True, exist_ok=True)
     records, hashes = {}, set()
     for position, name in enumerate(filenames):
-        if name == "base.xci":
-            local = nsp_dir / "000_base_xenox.xci"
+        if name == "base.nsp":
+            local = nsp_dir / "000_base_ffvii.nsp"
         elif name == "update.nsp":
-            local = nsp_dir / "100_update_xenox.nsp"
+            local = nsp_dir / "100_update_ffvii.nsp"
         else:
-            local = nsp_dir / f"200_dlc_{position-1:02d}_xenox.nsp"
+            local = nsp_dir / f"200_dlc_{position-1:02d}_ffvii.nsp"
         item = by_name[name]
         download_drive_file(api, item, local)
         with local.open("rb") as inp:
@@ -84,14 +84,14 @@ def prepare_source(api, drive_folder_id, runtime_root):
         hashes.add(digest)
         records[name] = {"id": item["id"], "name": name, 
                          "size": local.stat().st_size, "sha256": digest}
-    if {x.name for x in nsp_dir.iterdir() if x.suffix.lower() in (".xci", ".nsp")} != {"000_base_xenox.xci", "100_update_xenox.nsp", *[f"200_dlc_{i:02d}_xenox.nsp" for i in range(1,len(dlc_names)+1)]}:
+    if {x.name for x in nsp_dir.iterdir() if x.suffix.lower() in (".xci", ".nsp")} != {"000_base_ffvii.nsp", "100_update_ffvii.nsp", *[f"200_dlc_{i:02d}_ffvii.nsp" for i in range(1,len(dlc_names)+1)]}:
         fail("Stale package files in local cache")
     translation_zip = root / "translation.zip"
     download_drive_file(api, mods[0], translation_zip)
-    print(f"[XCXDE2iOS] Verified {len(files)} unique source packages and translation ZIP", flush=True)
+    print(f"[FF2iOS] Verified {len(files)} unique source packages and translation ZIP", flush=True)
     return {"package_dir": str(nsp_dir), "keys_path": str(key_path),
             "package_count": len(files), "update_nsp_count": 1, "dlc_nsp_count": len(dlc_names), "translation_zip": str(translation_zip),
             "game_folder_id": GAME_FOLDER_ID,
-            "source_files": {"base": records["base.xci"],
+            "source_files": {"base": records["base.nsp"],
                              "update": records["update.nsp"],
                              "dlcs": [records[name] for name in dlc_names], "translation": {"id": mods[0]["id"], "name": "translation.zip", "size": translation_zip.stat().st_size, "sha256": sha256(translation_zip)}}}

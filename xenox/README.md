@@ -1,3 +1,0 @@
-# XCXDE2iOS — Xenoblade Chronicles X: Definitive Edition
-
-Title ID: `0100453019AA8000`. Base XCI (3 RAR volumes), external update NSP, PT-BR LayeredFS ZIP. Colab downloads, validates and uploads source packages to Drive/xenox; Linux extracts and rewrites modules and splits shaders. The verified handoff alone triggers the isolated macOS workflow. Final IPA uses the original control icon and separate translated RomFS. No inherited handoff or previous game data. 30/60 FPS is a runtime request, not a verified game-specific unlock. The first device test is required before claiming compatibility or a repack baseline.

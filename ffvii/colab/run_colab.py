@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Drive -> Colab/Linux -> Drive -> XCXDE2iOS GitHub handoff."""
+"""Google Drive -> Colab/Linux -> Drive -> FF2iOS GitHub handoff."""
 from __future__ import annotations
 
 import argparse
@@ -19,15 +19,15 @@ import uuid
 from pathlib import Path
 
 REPO = "joao9vegeto-stack/KintTany"
-BRANCH = "XCXDE2iOS"
-TITLE_ID = "0100453019AA8000"
-NX2APPLE_REF = "XCXDE2iOS"
+BRANCH = "FF2iOS"
+TITLE_ID = "01004BC0166CC000"
+NX2APPLE_REF = "FF2iOS"
 ENGINE_PIN = "b526a50b85e4cfa3142c111e1ad491d9fd11f0eb"
 CHUNK = 64 * 1024 * 1024
 
 
 def fail(message: str) -> None:
-    raise SystemExit("[XCXDE2iOS] ERROR: " + message)
+    raise SystemExit("[FF2iOS] ERROR: " + message)
 
 
 def drive_api(credentials=None):
@@ -94,7 +94,7 @@ def file_hashes(path: Path):
     done, started, shown = 0, time.monotonic(), 0.0
     large = st.st_size >= 64 * 1024 * 1024
     if large:
-        print(f"[XCXDE2iOS] Verificando SHA-256 + MD5: {path.name} | {st.st_size/2**30:.2f} GiB", flush=True)
+        print(f"[FF2iOS] Verificando SHA-256 + MD5: {path.name} | {st.st_size/2**30:.2f} GiB", flush=True)
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(16 * 1024 * 1024), b""):
             sha.update(block)
@@ -102,7 +102,7 @@ def file_hashes(path: Path):
             done += len(block)
             now = time.monotonic()
             if large and (now - shown >= 5 or done == st.st_size):
-                print(f"[XCXDE2iOS] Hash {path.name}: {done/st.st_size:.1%} | "
+                print(f"[FF2iOS] Hash {path.name}: {done/st.st_size:.1%} | "
                       f"{done/2**30:.2f}/{st.st_size/2**30:.2f} GiB | "
                       f"{done/max(now-started,0.001)/2**20:.1f} MiB/s", flush=True)
                 shown = now
@@ -130,11 +130,11 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
     from googleapiclient.http import MediaFileUpload
     prior = existing_upload(api, path, parent_id, name)
     if prior:
-        print(f"[XCXDE2iOS] Upload verificado reaproveitado: {name}", flush=True)
+        print(f"[FF2iOS] Upload verificado reaproveitado: {name}", flush=True)
         return prior
     started = time.monotonic()
     size = path.stat().st_size
-    print(f"[XCXDE2iOS] Enviando {name}: {size:,} bytes ({size / 1024**3:.2f} GiB)...", flush=True)
+    print(f"[FF2iOS] Enviando {name}: {size:,} bytes ({size / 1024**3:.2f} GiB)...", flush=True)
     media = MediaFileUpload(str(path), mimetype="application/octet-stream",
                             chunksize=CHUNK, resumable=True)
     request = api.files().create(
@@ -148,7 +148,7 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
         status, result = request.next_chunk(num_retries=5)
         if status:
             print(
-                f"[XCXDE2iOS] Upload {name}: {status.progress() * 100:.1f}%",
+                f"[FF2iOS] Upload {name}: {status.progress() * 100:.1f}%",
                 flush=True,
             )
     size = path.stat().st_size
@@ -156,7 +156,7 @@ def upload_drive_file(api, path: Path, parent_id: str, name: str) -> dict:
         fail(f"Drive upload size/MD5 mismatch for {name}")
     elapsed = max(time.monotonic() - started, 0.001)
     print(
-        f"[XCXDE2iOS] Upload verificado: {name} — {size:,} bytes em {elapsed:.1f}s "
+        f"[FF2iOS] Upload verificado: {name} — {size:,} bytes em {elapsed:.1f}s "
         f"({size / elapsed / 1024**2:.1f} MiB/s).",
         flush=True,
     )
@@ -197,7 +197,7 @@ def build_work_archive(work: Path, destination: Path) -> None:
                 break
             except subprocess.TimeoutExpired:
                 size = partial.stat().st_size if partial.exists() else 0
-                print(f"[XCXDE2iOS] Compactando workspace: {size/2**20:.1f} MiB gerados | "
+                print(f"[FF2iOS] Compactando workspace: {size/2**20:.1f} MiB gerados | "
                       f"{time.monotonic()-started:.0f}s | tar/zstd ativos", flush=True)
         if tar.wait() != 0 or rc != 0:
             fail("could not create the zstd work archive.")
@@ -218,7 +218,7 @@ def build_work_archive(work: Path, destination: Path) -> None:
 
 
 def install_linux_dependencies(root: Path) -> None:
-    print("[XCXDE2iOS] Verificando dependências locais do Colab...")
+    print("[FF2iOS] Verificando dependências locais do Colab...")
 
     # On Ubuntu/Colab the executable is `ninja`, but the APT package is
     # `ninja-build`. Passing `ninja` to apt-get fails with exit status 100.
@@ -248,7 +248,7 @@ def install_linux_dependencies(root: Path) -> None:
     missing_packages = [name for name in apt_packages if not apt_package_installed(name)]
     missing_apt = list(dict.fromkeys([*missing_commands, *missing_packages]))
     if missing_apt:
-        print("[XCXDE2iOS] Instalando pacotes ausentes:", ", ".join(missing_apt))
+        print("[FF2iOS] Instalando pacotes ausentes:", ", ".join(missing_apt))
         subprocess.run(["apt-get", "update", "-qq"], check=True)
         subprocess.run([
             "apt-get", "install", "-y", "--no-install-recommends", *missing_apt,
@@ -260,7 +260,7 @@ def install_linux_dependencies(root: Path) -> None:
             fail("APT completed but required executables are still missing: "
                  + ", ".join(missing_after_install))
     else:
-        print("[XCXDE2iOS] Dependências APT já instaladas; pulando apt-get update/install.")
+        print("[FF2iOS] Dependências APT já instaladas; pulando apt-get update/install.")
 
     python_modules = (
         ("lz4.block", "lz4"),
@@ -281,12 +281,12 @@ def install_linux_dependencies(root: Path) -> None:
             missing_pip.append(package_name)
     if missing_pip:
         packages = list(dict.fromkeys(missing_pip))
-        print("[XCXDE2iOS] Instalando módulos Python ausentes:", ", ".join(packages))
+        print("[FF2iOS] Instalando módulos Python ausentes:", ", ".join(packages))
         subprocess.run([
             sys.executable, "-m", "pip", "install", "-q", *packages,
         ], check=True)
     else:
-        print("[XCXDE2iOS] Módulos Python já instalados; pulando pip install.")
+        print("[FF2iOS] Módulos Python já instalados; pulando pip install.")
 
     dotnet_root = Path("/content/dotnet").resolve()
     dotnet = dotnet_root / "dotnet"
@@ -325,7 +325,7 @@ def install_linux_dependencies(root: Path) -> None:
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True,
         ).stdout
     else:
-        print("[XCXDE2iOS] .NET 10 já instalado; pulando download/instalação.")
+        print("[FF2iOS] .NET 10 já instalado; pulando download/instalação.")
 
     if not dotnet.is_file():
         fail(f".NET 10 não encontrado após a instalação: {dotnet}")
@@ -340,7 +340,7 @@ def install_linux_dependencies(root: Path) -> None:
         "DOTNET_HOST_PATH": str(dotnet),
         "PATH": str(dotnet_root) + os.pathsep + os.environ.get("PATH", ""),
     })
-    print("[XCXDE2iOS] .NET 10 validado para apphost x64:")
+    print("[FF2iOS] .NET 10 validado para apphost x64:")
     print(runtimes.strip())
 
 
@@ -350,22 +350,22 @@ def prepare(args, api=None) -> dict:
     # NSP downloads before checking the exact source of the handoff stages.
     checkout = Path(__file__).resolve().parents[2]
     code = [
-        checkout / "xenox/port_stages.py",
-        checkout / "xenox/colab/prepare_linux.py",
-        checkout / "xenox/colab/fast_shader_split.py",
-        checkout / "xenox/colab/source_archive.py",
-        checkout / "xenox/colab/translation.py",
-        checkout / "xenox/drive_chunks.py",
-        checkout / "xenox/scripts/mac_capture.py",
-        checkout / "xenox/scripts/build_shared.py",
-        checkout / "xenox/scripts/prepare_actions.py",
+        checkout / "ffvii/port_stages.py",
+        checkout / "ffvii/colab/prepare_linux.py",
+        checkout / "ffvii/colab/fast_shader_split.py",
+        checkout / "ffvii/colab/source_archive.py",
+        checkout / "ffvii/colab/translation.py",
+        checkout / "ffvii/drive_chunks.py",
+        checkout / "ffvii/scripts/mac_capture.py",
+        checkout / "ffvii/scripts/build_shared.py",
+        checkout / "ffvii/scripts/prepare_actions.py",
     ]
     subprocess.run([sys.executable, "-m", "py_compile", *map(str, code)], check=True)
     subprocess.run([sys.executable, "-m", "unittest", "discover",
-                    "-s", str(checkout / "xenox/tests"),
+                    "-s", str(checkout / "ffvii/tests"),
                     "-p", "test_port_stages.py", "-v"], check=True)
-    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(checkout / "xenox/tests"), "-p", "test_shader_guard.py", "-v"], check=True)
-    print("[XCXDE2iOS] Source and Linux/Mac handoff regressions verified "
+    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(checkout / "ffvii/tests"), "-p", "test_shader_guard.py", "-v"], check=True)
+    print("[FF2iOS] Source and Linux/Mac handoff regressions verified "
           "before NSP download.", flush=True)
     for module_name, name in (("googleapiclient.discovery", "google-api-python-client"),
                               ("google.auth", "google-auth"), ("requests", "requests")):
@@ -384,10 +384,10 @@ def prepare(args, api=None) -> dict:
     run_preparation = prepare_linux.run_preparation
     from source_archive import prepare_source
     api = api or drive_api()
-    root = Path("/content/xenox")
+    root = Path("/content/ffvii")
     root.mkdir(parents=True, exist_ok=True)
     source = prepare_source(api, args.drive_folder_id, root)
-    if source["package_count"] != 2 or source["update_nsp_count"] != 1 or source["dlc_nsp_count"] != 0:
+    if source["package_count"] != 2 + source["dlc_nsp_count"] or source["update_nsp_count"] != 1 or source["dlc_nsp_count"] < 1:
         fail("Requires base and update NSP")
     install_linux_dependencies(root)
     nx = root / "NX2Apple"
@@ -397,17 +397,17 @@ def prepare(args, api=None) -> dict:
     if checkout_ready and (nx / ".upstream-ref").read_text().strip() != ENGINE_PIN:
         # Only the engine checkout is re-cloned: never remove input-packages,
         # keys, prepared work/, existing RomFS or Drive checkpoints.
-        print("[XCXDE2iOS] Pin changed; replacing only the stale engine checkout.", flush=True)
+        print("[FF2iOS] Pin changed; replacing only the stale engine checkout.", flush=True)
         shutil.rmtree(nx)
         checkout_ready = False
     if not checkout_ready:
         if nx.exists():
             shutil.rmtree(nx)
-        print("[XCXDE2iOS] Cloning the fork's pinned engine/patch sources...", flush=True)
+        print("[FF2iOS] Cloning the fork's pinned engine/patch sources...", flush=True)
         subprocess.run(["git", "clone", "--depth", "1", "--branch", BRANCH,
                         f"https://github.com/{REPO}.git", str(nx)], check=True)
     else:
-        # A resumed Colab may have the game cache from an older XCXDE2iOS commit.
+        # A resumed Colab may have the game cache from an older FF2iOS commit.
         # Refresh only the source checkout, preserving input NSPs, keys and work/.
         subprocess.run(["git", "-C", str(nx), "fetch", "--depth", "1",
                         "origin", BRANCH], check=True)
@@ -416,11 +416,11 @@ def prepare(args, api=None) -> dict:
         remote_head = subprocess.check_output(
             ["git", "-C", str(nx), "rev-parse", "FETCH_HEAD"], text=True).strip()
         if cached_head != remote_head:
-            print(f"[XCXDE2iOS] Refreshing source {cached_head[:12]} -> {remote_head[:12]} "
+            print(f"[FF2iOS] Refreshing source {cached_head[:12]} -> {remote_head[:12]} "
                   "without deleting source game cache.", flush=True)
             subprocess.run(["git", "-C", str(nx), "reset", "--hard", "FETCH_HEAD"], check=True)
     if (nx / ".upstream-ref").read_text().strip() != ENGINE_PIN:
-        fail("XCXDE2iOS checkout points to another NXNative commit")
+        fail("FF2iOS checkout points to another NXNative commit")
 
     # engine.py check builds an extra scratch worktree before materialization.
     # On the Colab Python 3.13/Linux runtime it can return 1 with no engine/
@@ -430,7 +430,7 @@ def prepare(args, api=None) -> dict:
     engine_tool = nx / "tools" / "engine.py"
     def engine_command(command: str, *options: str, accepted=(0,)) -> int:
         argv = [sys.executable, str(engine_tool), command, *options]
-        print("[XCXDE2iOS] +", " ".join(argv), flush=True)
+        print("[FF2iOS] +", " ".join(argv), flush=True)
         result = subprocess.run(argv, cwd=nx, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True,
                                 encoding="utf-8", errors="replace", check=False)
@@ -446,11 +446,11 @@ def prepare(args, api=None) -> dict:
         return result.returncode
 
     if engine_command("stale", accepted=(0, 1)) == 1:
-        print("[XCXDE2iOS] Engine not yet materialized or stale: "
+        print("[FF2iOS] Engine not yet materialized or stale: "
               "syncing all fork patches now, without touching game input cache.", flush=True)
         engine_command("sync")
     else:
-        print("[XCXDE2iOS] Exact NXNative engine + fork patch queue already materialized; reusing.", flush=True)
+        print("[FF2iOS] Exact NXNative engine + fork patch queue already materialized; reusing.", flush=True)
     engine_command("stale")
     required_builder_files = (
         nx / "engine" / "scripts" / "build_ipa_from_nsp.py",
@@ -461,9 +461,9 @@ def prepare(args, api=None) -> dict:
         # A stale stamp alone is not sufficient after a partial checkout,
         # interrupted disk write, or manual cleanup. Retry only engine/;
         # preserve the NSP, extracted game files, keys and work cache.
-        print("[XCXDE2iOS] Engine stamp exists, but builder files are absent: "
+        print("[FF2iOS] Engine stamp exists, but builder files are absent: "
               + ", ".join(map(str, missing_builder_files)), flush=True)
-        print("[XCXDE2iOS] Repairing materialized engine with sync --force ...", flush=True)
+        print("[FF2iOS] Repairing materialized engine with sync --force ...", flush=True)
         engine_command("sync", "--force")
         engine_command("stale")
         missing_builder_files = [p for p in required_builder_files if not p.is_file()]
@@ -471,7 +471,7 @@ def prepare(args, api=None) -> dict:
             fail("NXNative builder is still missing after forced sync: "
                  + ", ".join(map(str, missing_builder_files))
                  + ". See " + str(root / "engine-sync-force.log"))
-    print("[XCXDE2iOS] Engine materialized and verified: "
+    print("[FF2iOS] Engine materialized and verified: "
           + str(required_builder_files[0]), flush=True)
     work = root / "work"
     prep = run_preparation(argparse.Namespace(nx2apple_root=nx, nsp_dir=Path(source["package_dir"]),
@@ -486,13 +486,13 @@ def save_publication_state(path, state):
 
 
 def check_drive_quota(api, required):
-    print("[XCXDE2iOS] Consultando quota do Google Drive...", flush=True)
+    print("[FF2iOS] Consultando quota do Google Drive...", flush=True)
     quota = api.about().get(fields="storageQuota(limit,usage,usageInDrive,usageInDriveTrash)").execute(num_retries=3).get("storageQuota", {})
     if "limit" not in quota:
-        print("[XCXDE2iOS] Drive sem limite informado; upload ainda sujeito ao servidor.", flush=True)
+        print("[FF2iOS] Drive sem limite informado; upload ainda sujeito ao servidor.", flush=True)
         return
     available = max(0, int(quota["limit"]) - int(quota.get("usage", 0)))
-    print(f"[XCXDE2iOS] Drive livre: {available/2**30:.2f} GiB | necessário: {required/2**30:.2f} GiB (inclui reserva de 1 GiB para IPA).", flush=True)
+    print(f"[FF2iOS] Drive livre: {available/2**30:.2f} GiB | necessário: {required/2**30:.2f} GiB (inclui reserva de 1 GiB para IPA).", flush=True)
     if available < required:
         fail(f"Quota Drive insuficiente: libere pelo menos {(required-available)/2**30:.2f} GiB adicionais. "
              "Esvazie apenas a lixeira de itens que não precisa. Preparação local preservada. "
@@ -521,17 +521,17 @@ def existing_upload(api, path, parent, name):
 
 def resume_upload(args, api=None):
     """Publish the already completed local Linux workspace, without builder invocation."""
-    print("[XCXDE2iOS] Retomada iniciada: conferindo manifesto e arquivos locais (sem recompilar).", flush=True)
+    print("[FF2iOS] Retomada iniciada: conferindo manifesto e arquivos locais (sem recompilar).", flush=True)
     from source_archive import GAME_FOLDER_ID
     api = api or drive_api()
-    root = Path("/content/xenox")
+    root = Path("/content/ffvii")
     work = root / "work"
     nx = root / "NX2Apple"
-    manifest = work / "xenox-linux-prep.json"
+    manifest = work / "ffvii-linux-prep.json"
     if not manifest.is_file():
         fail("Completed local Linux manifest not found. Preserve the Colab runtime; use prepare only if genuinely missing.")
     prep = json.loads(manifest.read_text())
-    if (prep.get("project") != "XCXDE2iOS" or prep.get("branch") != BRANCH
+    if (prep.get("project") != "FF2iOS" or prep.get("branch") != BRANCH
             or prep.get("engine_pin") != ENGINE_PIN or not re.fullmatch(r"v[1-9][0-9]*", prep.get("package_version", ""))):
         fail("Wrong local preparation manifest")
     if prep.get("graphics") == "nvn" and prep.get("shader_split_stage") == "linux_complete":
@@ -541,11 +541,11 @@ def resume_upload(args, api=None):
         fail("Missing pinned source checkout")
     from source_archive import prepare_source
     source = prepare_source(api, args.drive_folder_id, root)
-    if source["package_count"] != 2 or source["update_nsp_count"] != 1:
+    if source["package_count"] != 2 + source["dlc_nsp_count"] or source["update_nsp_count"] != 1:
         fail("Source inventory changed")
     if prep.get("translation", {}).get("zip_sha256") != source["source_files"]["translation"]["sha256"]:
         fail("Translation source changed after Linux preparation")
-    print("[XCXDE2iOS] Retomada APENAS do upload; nenhuma extração, rewrite ou shader split.", flush=True)
+    print("[FF2iOS] Retomada APENAS do upload; nenhuma extração, rewrite ou shader split.", flush=True)
     return publish_prepared(api, root, nx, source, prep)
 
 
@@ -553,7 +553,7 @@ def publish_prepared(api, root, nx, source, prep):
     work = root / "work"
     if (prep["title_id"] != TITLE_ID
             or not re.fullmatch(r"v[1-9][0-9]*", prep["package_version"])
-            or prep.get("input_package_count") != source["package_count"] or prep.get("input_update_count") != 1 or prep.get("input_dlc_nsp_count") != source["dlc_nsp_count"] or prep.get("input_dlc_count", 0) != 0):
+            or prep.get("input_package_count") != source["package_count"] or prep.get("input_update_count") != 1 or prep.get("input_dlc_nsp_count") != source["dlc_nsp_count"] or prep.get("input_dlc_count", 0) < 1):
         fail("NXNative did not extract the correct base game")
     romfs = work / prep["romfs_relative_path"]
     if not romfs.is_file() or romfs.stat().st_size == 0:
@@ -563,9 +563,9 @@ def publish_prepared(api, root, nx, source, prep):
     if sorted(item["name"] for item in aoc_entries) != aoc_actual:
         fail("NXNative AOC inventory changed since Linux preparation")
     # This stage is deliberately separate from the Linux builder.
-    archive = root / "xenox-work.tar.zst"
-    state_path = root / "xenox-publication.json"
-    manifest = work / "xenox-linux-prep.json"
+    archive = root / "ffvii-work.tar.zst"
+    state_path = root / "ffvii-publication.json"
+    manifest = work / "ffvii-linux-prep.json"
     identity = json.loads((work / prep["romfs_id_relative_path"]).read_text())
     if (identity.get("title") != TITLE_ID.lower() or identity.get("version") != prep["package_version"]
             or identity.get("bytes") != romfs.stat().st_size
@@ -573,14 +573,14 @@ def publish_prepared(api, root, nx, source, prep):
         fail("Local RomFS identity failed; no upload attempted")
     if prep.get("translation", {}).get("sha256") != identity["sha256"] or prep.get("translation", {}).get("zip_sha256") != source["source_files"]["translation"]["sha256"]:
         fail("Translated RomFS or source ZIP identity mismatch")
-    fingerprint = hashlib.sha256((sha256_file(manifest) + identity["sha256"] + "".join(source["source_files"][k]["sha256"] for k in ("base","update","translation"))).encode()).hexdigest()
+    fingerprint = hashlib.sha256((sha256_file(manifest) + identity["sha256"] + "".join(source["source_files"][k]["sha256"] for k in ("base","update","translation")) + "".join(x["sha256"] for x in source["source_files"]["dlcs"])).encode()).hexdigest()
     state = json.loads(state_path.read_text()) if state_path.is_file() else {}
     if state.get("fingerprint") != fingerprint:
         state = {"fingerprint": fingerprint, "request_id": str(uuid.uuid4())}
     if not (archive.is_file() and state.get("archive_sha256")
             and sha256_file(archive) == state["archive_sha256"]):
         archive.unlink(missing_ok=True)
-        print("[XCXDE2iOS] Compactando apenas workspace já preparado (sem RomFS).", flush=True)
+        print("[FF2iOS] Compactando apenas workspace já preparado (sem RomFS).", flush=True)
         build_work_archive(work, archive)
         state["archive_sha256"] = sha256_file(archive)
     save_publication_state(state_path, state)
@@ -593,13 +593,13 @@ def publish_prepared(api, root, nx, source, prep):
         if state.get(folder_key) and existing_upload(api, path, state[folder_key], name):
             required -= path.stat().st_size
     check_drive_quota(api, required)
-    output_id = state.get("output_id") or get_or_create_folder(api, f"XCXDE2iOS_XenobladeXDE_{request_id[:8]}", source["game_folder_id"])
+    output_id = state.get("output_id") or get_or_create_folder(api, f"FF2iOS_CrisisCoreFFVII_{request_id[:8]}", source["game_folder_id"])
     state["output_id"] = output_id
     pipeline_id = state.get("pipeline_id") or get_or_create_folder(api, "pipeline", output_id)
     game_id = state.get("game_id") or get_or_create_folder(api, TITLE_ID, get_or_create_folder(api, "games", output_id))
     state.update(pipeline_id=pipeline_id, game_id=game_id)
     save_publication_state(state_path, state)
-    print("[XCXDE2iOS] Enviando RomFS externa (a IPA não a incorporará).")
+    print("[FF2iOS] Enviando RomFS externa (a IPA não a incorporará).")
     romfs_record = upload_drive_file(api, romfs, game_id, "romfs.img")
     # NXNative may require shader content from more than one program version.
     # Keep *every* needed merged image available to the Mac host, without
@@ -617,7 +617,7 @@ def publish_prepared(api, root, nx, source, prep):
         shader_romfs.append({"version": shader_version, **item})
     aoc_records = []
     if aoc_entries:
-        aoc_folder_id = create_folder(api, "aoc", game_id)
+        aoc_folder_id = get_or_create_folder(api, "aoc", game_id)
         for item in aoc_entries:
             aoc_image = work / "aoc" / item["name"]
             if not aoc_image.is_file() or aoc_image.stat().st_size != item["size"]:
@@ -625,7 +625,7 @@ def publish_prepared(api, root, nx, source, prep):
             aoc_records.append(upload_drive_file(api, aoc_image, aoc_folder_id, item["name"]))
     archive_record = upload_drive_file(api, archive, pipeline_id, archive.name)
     handoff = {
-        "format": 1, "project": "XCXDE2iOS", "branch": BRANCH,
+        "format": 1, "project": "FF2iOS", "branch": BRANCH,
         "request_id": request_id, "title_id": TITLE_ID,
         "package_version": prep["package_version"], "source_ref": NX2APPLE_REF,
         "source_files": source["source_files"],
@@ -641,7 +641,7 @@ def publish_prepared(api, root, nx, source, prep):
         },
         "prepared": prep, "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
-    path = Path("/content/xenox-handoff.json")
+    path = Path("/content/ffvii-handoff.json")
     if path.is_file():
         try:
             previous = json.loads(path.read_text())
@@ -651,11 +651,11 @@ def publish_prepared(api, root, nx, source, prep):
             pass
     path.write_text(json.dumps(handoff, indent=2) + "\n", encoding="utf-8")
     upload_drive_file(api, path, output_id, "handoff.json")
-    print("[XCXDE2iOS] PREPARAÇÃO E UPLOAD VERIFICADOS.")
+    print("[FF2iOS] PREPARAÇÃO E UPLOAD VERIFICADOS.")
     print("Title ID:", TITLE_ID, "| graphics:", prep["graphics"], "| provisional:", prep["provisional"])
     print("Linux shader stage:", prep["shader_split_stage"],
           "| Native-only Mac stages:", ", ".join(prep["mac_host_stages"]) or "none")
-    print("[XCXDE2iOS] Extract/merge/rewrite already saved on Drive; "
+    print("[FF2iOS] Extract/merge/rewrite already saved on Drive; "
           "the Mac runner will handle only required native capture/Metal/Xcode.", flush=True)
     print("RomFS:", romfs_record["size"], "bytes")
     print("Additional shader-version RomFS images:", len(shader_romfs),
@@ -670,19 +670,19 @@ def recover(args, api=None) -> dict | None:
     from googleapiclient.http import MediaIoBaseDownload
     api = api or drive_api()
     game_folders = [x for x in list_children(api, args.drive_folder_id)
-                    if x["name"].casefold() == "xenox"
+                    if x["name"].casefold() == "ffvii"
                     and x.get("mimeType") == "application/vnd.google-apps.folder"]
     if len(game_folders) != 1:
-        fail("A pasta xenox não foi encontrada na pasta compartilhada.")
+        fail("A pasta ffvii não foi encontrada na pasta compartilhada.")
     run_folders = [x for x in list_children(api, game_folders[0]["id"])
                    if x.get("mimeType") == "application/vnd.google-apps.folder"
-                   and x["name"].startswith("XCXDE2iOS_XenobladeXDE_")]
+                   and x["name"].startswith("FF2iOS_CrisisCoreFFVII_")]
     run_folders.sort(key=lambda x: x.get("modifiedTime", ""), reverse=True)
     for folder in run_folders:
         items = [x for x in list_children(api, folder["id"]) if x["name"] == "handoff.json"]
         if len(items) != 1:
             continue
-        path = Path("/content/xenox-handoff.json")
+        path = Path("/content/ffvii-handoff.json")
         # Handoff recovery uses the same chunk/MD5-verified transfer.
         download_drive_file(api, items[0], path)
         try:
@@ -691,10 +691,10 @@ def recover(args, api=None) -> dict | None:
             path.unlink(missing_ok=True)
             continue
         p = d.get("prepared", {})
-        if not (d.get("project") == "XCXDE2iOS" and d.get("branch") == BRANCH
+        if not (d.get("project") == "FF2iOS" and d.get("branch") == BRANCH
                 and d.get("title_id") == TITLE_ID and d.get("package_version") == p.get("package_version")
                 and re.fullmatch(r"v[1-9][0-9]*", d.get("package_version", ""))
-                and p.get("input_package_count", 0) == 2 and p.get("input_update_count") == 1 and p.get("input_dlc_count", 0) == 0
+                and p.get("input_package_count", 0) == 2 + p.get("input_dlc_nsp_count", 0) and p.get("input_update_count") == 1 and p.get("input_dlc_count", 0) > 0
                  and all(re.fullmatch(r"[0-9a-f]{64}", d.get("source_files", {}).get(k, {}).get("sha256", ""))
                          for k in ("base","update","translation"))
                 and len(d.get("source_files", {}).get("dlcs", [])) == p.get("input_dlc_nsp_count")
@@ -708,9 +708,9 @@ def recover(args, api=None) -> dict | None:
                 and p.get("graphics") in ("nvn", "gl", "vulkan")):
             path.unlink(missing_ok=True)
             continue
-        print("[XCXDE2iOS] Recuperado sem baixar NSP nem refazer a preparação:", d["request_id"])
+        print("[FF2iOS] Recuperado sem baixar NSP nem refazer a preparação:", d["request_id"])
         return d
-    print("[XCXDE2iOS] Nenhuma preparação verificada foi encontrada. Execute a primeira preparação.")
+    print("[FF2iOS] Nenhuma preparação verificada foi encontrada. Execute a primeira preparação.")
     return None
 
 
@@ -720,15 +720,15 @@ def dispatch(args) -> None:
     if not path.is_file():
         fail(f"Handoff ausente: {path}")
     d = json.loads(path.read_text())
-    if d.get("project") != "XCXDE2iOS" or d.get("branch") != BRANCH or d.get("title_id") != TITLE_ID:
+    if d.get("project") != "FF2iOS" or d.get("branch") != BRANCH or d.get("title_id") != TITLE_ID:
         fail("Handoff pertence a outro projeto ou jogo")
     # Colab notebook getpass must execute in the notebook kernel, not a child process.
-    token = os.environ.get("XCXDE_GITHUB_TOKEN", "").strip()
+    token = os.environ.get("FFVII_GITHUB_TOKEN", "").strip()
     if not token:
         token = getpass.getpass("Fine-grained GitHub PAT (Contents: Read and write; KintTany): ").strip()
     if not token:
         fail("GitHub token vazio")
-    url = f"https://api.github.com/repos/{REPO}/contents/xenox/handoff.json"
+    url = f"https://api.github.com/repos/{REPO}/contents/ffvii/handoff.json"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28"}
     old = requests.get(url, headers=headers, params={"ref": BRANCH}, timeout=30)
@@ -738,8 +738,8 @@ def dispatch(args) -> None:
         import base64 as _b64
         prior = json.loads(_b64.b64decode(old.json()["content"]).decode())
         if prior.get("request_id") == d["request_id"]:
-            fail("Este request_id já foi enviado. Não crie outro commit/workflow para o mesmo handoff.")
-    body = {"message": f"XCXDE2iOS Xenoblade Chronicles X: Definitive Edition: build request {d['request_id'][:8]}",
+            print("Handoff já publicado; nenhum novo workflow disparado."); return
+    body = {"message": f"FF2iOS Crisis Core: Final Fantasy VII Reunion: build request {d['request_id'][:8]}",
             "content": base64.b64encode((json.dumps(d, indent=2) + "\n").encode()).decode(),
             "branch": BRANCH}
     if old.status_code == 200:
@@ -747,20 +747,20 @@ def dispatch(args) -> None:
     response = requests.put(url, headers=headers, json=body, timeout=60)
     if response.status_code not in (200, 201):
         fail(f"GitHub PUT falhou: {response.status_code} {response.text[:300]}")
-    print("[XCXDE2iOS] One handoff commit triggers only one XCXDE2iOS workflow.")
+    print("[FF2iOS] One handoff commit triggers only one FF2iOS workflow.")
     print("Commit:", response.json().get("commit", {}).get("html_url"))
     print("Actions:", f"https://github.com/{REPO}/actions")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="XCXDE2iOS Xenoblade Chronicles X: Definitive Edition - Colab to Drive to Actions")
+    parser = argparse.ArgumentParser(description="FF2iOS Crisis Core: Final Fantasy VII Reunion - Colab to Drive to Actions")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in (("prepare", prepare), ("recover", recover)):
         p = sub.add_parser(name)
         p.add_argument("--drive-folder-id", default="19HXEJCK-26NfBVKeUP3wqFxMFpoF3ykm")
         p.set_defaults(func=handler)
     p = sub.add_parser("dispatch")
-    p.add_argument("--handoff", type=Path, default=Path("/content/xenox-handoff.json"))
+    p.add_argument("--handoff", type=Path, default=Path("/content/ffvii-handoff.json"))
     p.set_defaults(func=dispatch)
     args = parser.parse_args()
     args.func(args)

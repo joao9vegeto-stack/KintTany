@@ -1,4 +1,4 @@
-"""XCXDE2iOS: native CRILAYLA and bounded checkpointed parallel shader scan."""
+"""FF2iOS: native CRILAYLA and bounded checkpointed parallel shader scan."""
 import ctypes
 import struct
 import subprocess
@@ -57,7 +57,7 @@ def checked_decode(data):
             raise RuntimeError("CRILAYLA native/reference mismatch; refusing shader split")
         CHECKED+=1
         if CHECKED==3:
-            print(f"[XCXDE2iOS] CRILAYLA worker {os.getpid()}: 3 real entries byte-identical to NXNative Python",flush=True)
+            print(f"[FF2iOS] CRILAYLA worker {os.getpid()}: 3 real entries byte-identical to NXNative Python",flush=True)
     return result
 
 def fixture(bits,n):
@@ -90,7 +90,7 @@ def install():
     import cpk
     if REFERENCE is None:
         REFERENCE=cpk.crilayla
-    path=os.environ["XCXDE_CRILAYLA_LIB"]
+    path=os.environ["FFVII_CRILAYLA_LIB"]
     lib=ctypes.CDLL(path)
     fn=lib.winx_crilayla
     fn.argtypes=[ctypes.c_char_p,ctypes.c_size_t,ctypes.c_void_p,ctypes.c_size_t]
@@ -215,7 +215,7 @@ class IsolatedPool:
                 old = CACHE / (cache_key(job, self.initargs, context) + ".pickle")
                 result = load_result(old)
         if result is not None and result[0] == job[1]:
-            print(f"[XCXDE2iOS] checkpoint reused: {job[1]} ({len(result[1])} shaders)", flush=True)
+            print(f"[FF2iOS] checkpoint reused: {job[1]} ({len(result[1])} shaders)", flush=True)
             return path, result
         return path, None
 
@@ -224,7 +224,7 @@ class IsolatedPool:
         if result is not None:
             return result
         size = SPLIT.os.stat(job[0]).st_size
-        print(f"[XCXDE2iOS] scanning {job[1]} | source {size / 2**20:.1f} MiB | J=1", flush=True)
+        print(f"[FF2iOS] scanning {job[1]} | source {size / 2**20:.1f} MiB | J=1", flush=True)
         before = memory_state()
         started = time.monotonic()
         try:
@@ -240,15 +240,15 @@ class IsolatedPool:
                     except futures.TimeoutError:
                         if task.done():
                             raise
-                        print(f"[XCXDE2iOS] active {job[1]} | {time.monotonic()-started:.0f}s | {memory_state()}", flush=True)
+                        print(f"[FF2iOS] active {job[1]} | {time.monotonic()-started:.0f}s | {memory_state()}", flush=True)
         except (BrokenProcessPool, MemoryError) as exc:
-            print(f"[XCXDE2iOS] FAILED FILE: {job[1]} | {size} bytes\nbefore={before}\nafter={memory_state()}", flush=True)
+            print(f"[FF2iOS] FAILED FILE: {job[1]} | {size} bytes\nbefore={before}\nafter={memory_state()}", flush=True)
             raise RuntimeError(f"Worker died scanning {job[1]}; completed checkpoints retained. "
                                "Compare memory.events (oom_kill) above; if a single file exceeds RAM, use high-RAM or a format-specific reader.") from exc
         result = load_result(path)
         if result is None or result[0] != job[1]:
             raise RuntimeError(f"Missing or invalid shader checkpoint: {job[1]}")
-        print(f"[XCXDE2iOS] verified {job[1]}: {len(result[1])} shaders | {time.monotonic()-started:.1f}s", flush=True)
+        print(f"[FF2iOS] verified {job[1]}: {len(result[1])} shaders | {time.monotonic()-started:.1f}s", flush=True)
         return result
 
 
@@ -284,7 +284,7 @@ class IsolatedPool:
                         while tasks:
                             done, _ = futures.wait(tasks, timeout=30, return_when=futures.FIRST_COMPLETED)
                             if not done:
-                                print(f"[XCXDE2iOS] Active batch: {len(tasks)} pending | {memory_state()}", flush=True)
+                                print(f"[FF2iOS] Active batch: {len(tasks)} pending | {memory_state()}", flush=True)
                             for task in done:
                                 i, job, path = tasks.pop(task)
                                 task.result()
@@ -292,11 +292,11 @@ class IsolatedPool:
                                 if result is None or result[0] != job[1]:
                                     raise RuntimeError(f"Invalid shader checkpoint: {job[1]}")
                                 results[i] = result
-                                print(f"[XCXDE2iOS] Verified {job[1]}: {len(result[1])} shaders", flush=True)
+                                print(f"[FF2iOS] Verified {job[1]}: {len(result[1])} shaders", flush=True)
                 except (BrokenProcessPool, MemoryError):
                     # Reuse successful writes; isolate remaining jobs and lower RAM pressure.
                     self.workers = 1
-                    print("[XCXDE2iOS] Parallel worker failed; reverting to isolated scans, preserving checkpoints.", flush=True)
+                    print("[FF2iOS] Parallel worker failed; reverting to isolated scans, preserving checkpoints.", flush=True)
                     for i, job, path in pending:
                         if results[i] is None:
                             results[i] = self.scan(job)
@@ -386,9 +386,9 @@ def mapped_raw_scan(path, rel, head, found, trees):
                     or head[:3] == b"XNB" or head[:8] == b"UnityFS\0"
                     or (head[8:11] == b"\0\0\0" and unityfs.is_serialized(d))):
                 raise RuntimeError(f"{rel}: mapped raw reader cannot decode a top-level compressed container")
-            print(f"[XCXDE2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
+            print(f"[FF2iOS] full mapped shader scan: {rel} | {len(d):,} bytes | no whole-file allocation", flush=True)
             result = SPLIT._d2de_mapped_tail(path, rel, head, found, trees, d)
-            print(f"[XCXDE2iOS] mapped scan completed: {rel} | {len(result[1])} shaders", flush=True)
+            print(f"[FF2iOS] mapped scan completed: {rel} | {len(result[1])} shaders", flush=True)
             return result
 
 
@@ -421,7 +421,7 @@ def raw_no_shader(path, head):
             # scans the full mapped bytes; no filename/size-based omission.
             empty = eval(NEGATIVE, SPLIT.__dict__, {"d": d})
     if empty:
-        print(f"[XCXDE2iOS] full mmap prefilter (no matching shader markers): {path}", flush=True)
+        print(f"[FF2iOS] full mmap prefilter (no matching shader markers): {path}", flush=True)
     return empty
 
 
@@ -478,7 +478,7 @@ def main():
     PREVIOUS_CONTEXT_KEY = ""
     source = Path(__file__).with_name("crilayla.c")
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
-    cache = Path("/content/xenox/native-tools/crilayla") / digest
+    cache = Path("/content/ffvii/native-tools/crilayla") / digest
     cache.mkdir(parents=True, exist_ok=True)
     library = cache / "crilayla.so"
     if not library.is_file():
@@ -486,7 +486,7 @@ def main():
         subprocess.run(["gcc", "-O3", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
                         str(source), "-o", str(temp)], check=True)
         temp.replace(library)
-    os.environ["XCXDE_CRILAYLA_LIB"] = str(library)
+    os.environ["FFVII_CRILAYLA_LIB"] = str(library)
     install()
     verify_decoder()
     # pkg.partial/pkg is discarded by the builder after each attempt, so
@@ -499,9 +499,9 @@ def main():
     jobs = cpu_workers()
     os.environ["J"] = str(jobs)
     shader_split.J = jobs
-    print(f"[XCXDE2iOS] native CRILAYLA verified; J={jobs}; bounded parallel scan; original shader readers; checkpoint={CACHE}; memory={memory_state()}", flush=True)
+    print(f"[FF2iOS] native CRILAYLA verified; J={jobs}; bounded parallel scan; original shader readers; checkpoint={CACHE}; memory={memory_state()}", flush=True)
     shader_split.main()
-    print("[XCXDE2iOS] full upstream shader package completed", flush=True)
+    print("[FF2iOS] full upstream shader package completed", flush=True)
 
 
 if __name__ == "__main__":

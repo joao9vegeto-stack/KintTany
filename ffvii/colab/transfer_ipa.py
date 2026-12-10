@@ -1,11 +1,11 @@
-"""Retrieve only the latest successful XCXDE2iOS IPA, verify, and upload to Drive."""
+"""Retrieve only the latest successful FF2iOS IPA, verify, and upload to Drive."""
 import hashlib, json, os, re, time, zipfile
 from pathlib import Path
 import requests
 from run_colab import drive_api, list_children, create_folder
 REPO="joao9vegeto-stack/KintTany"
-TITLE="0100453019AA8000"
-FOLDER="1kZ3VA8OQxlKs3LVbugPsJXjcz9eDWSEs"
+TITLE="01004BC0166CC000"
+FOLDER="17jXX1--KwG4pmo_qPKLFNnVg6vwIBB0b"
 CHUNK=64*1024*1024
 
 def progress(label, done, size, started, initial=0):
@@ -53,14 +53,14 @@ def transfer(token):
     def get(path,**kwargs):
         r=requests.get(api_url+path,headers=headers,timeout=60,**kwargs);r.raise_for_status();return r
     runs=[]
-    for workflow in ("xenox.yml", "xenox-repack.yml", "xenox-depth-repair.yml", "xenox-fps-repack.yml"):
-        response=get(f"/actions/workflows/{workflow}/runs",params={"branch":"XCXDE2iOS","status":"success","per_page":100})
+    for workflow in ("ffvii.yml",):
+        response=get(f"/actions/workflows/{workflow}/runs",params={"branch":"FF2iOS","status":"success","per_page":100})
         runs.extend(response.json()["workflow_runs"])
-    if not runs: raise RuntimeError("Ainda não existe build XCXDE2iOS bem-sucedido.")
+    if not runs: raise RuntimeError("Ainda não existe build FF2iOS bem-sucedido.")
     runs.sort(key=lambda x:x["id"],reverse=True)
     run=runs[0]
     arts=get(f"/actions/runs/{run['id']}/artifacts",params={"per_page":100}).json()["artifacts"]
-    valid=[a for a in arts if a["name"]==f"XCXDE2iOS-XenobladeXDE-{run['run_number']}" and not a["expired"]]
+    valid=[a for a in arts if a["name"]==f"FF2iOS-CrisisCoreFFVII-{run['run_number']}" and not a["expired"]]
     if len(valid)!=1: raise RuntimeError("O último build não tem exatamente um artefato IPA disponível.")
     art=valid[0]; size=art["size_in_bytes"]; digest=art.get("digest","")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}",digest): raise RuntimeError("GitHub não informou SHA-256 do artefato.")
@@ -75,7 +75,7 @@ def transfer(token):
     print(f"Download e upload: 64 MiB por chunk ({CHUNK:,} bytes); último pode ser menor.",flush=True)
     print(f"GitHub → Colab: {(size+CHUNK-1)//CHUNK} chunks.",flush=True)
     print("="*64,flush=True)
-    work=Path("/content/xenox-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
+    work=Path("/content/ffvii-transfer")/str(art["id"]);work.mkdir(parents=True,exist_ok=True)
     archive=work/"artifact.zip"; partial=work/"artifact.zip.part"
     if not archive.exists() or archive.stat().st_size!=size or sha(archive)!=digest[7:]:
         if partial.exists() and partial.stat().st_size>size: partial.unlink()
@@ -117,8 +117,8 @@ def transfer(token):
         reports=[n for n in names if Path(n).name=="build-report.json"]
         if len(ipas)!=1 or len(reports)!=1:raise RuntimeError("Artefato ambíguo")
         report=json.loads(z.read(reports[0]))
-        if (report.get("project"),report.get("title_id"),report.get("github_sha"))!=("XCXDE2iOS",TITLE,run["head_sha"]) or not re.fullmatch(r"v[1-9][0-9]*",report.get("package_version","")):raise RuntimeError("Proveniência incompatível")
-        ipa=work/"XCXDE2iOS-XenobladeXDE.ipa"
+        if (report.get("project"),report.get("title_id"),report.get("github_sha"))!=("FF2iOS",TITLE,run["head_sha"]) or not re.fullmatch(r"v[1-9][0-9]*",report.get("package_version","")):raise RuntimeError("Proveniência incompatível")
+        ipa=work/"FF2iOS-CrisisCoreFFVII.ipa"
         with z.open(ipas[0]) as inp,ipa.open("wb") as out:
             for b in iter(lambda:inp.read(8<<20),b""):out.write(b)
     if ipa.stat().st_size!=report["ipa_size_bytes"] or sha(ipa)!=report["ipa_sha256"]:raise RuntimeError("IPA divergente do relatório")
@@ -138,7 +138,7 @@ def transfer(token):
     if len(dirs)>1:raise RuntimeError("Pasta ipa ambígua")
     folder=dirs[0]["id"] if dirs else create_folder(drive,"ipa",FOLDER)
     print(f"IPA validada: {ipa.stat().st_size:,} bytes | SHA-256: {report['ipa_sha256']}",flush=True)
-    name=f"XCXDE2iOS-build{run['run_number']}-run{run['id']}-{run['head_sha'][:12]}-{report['ipa_sha256'][:12]}.ipa"
+    name=f"FF2iOS-build{run['run_number']}-run{run['id']}-{run['head_sha'][:12]}-{report['ipa_sha256'][:12]}.ipa"
     result=upload_verified(drive,ipa,folder,name,report["ipa_sha256"])
     print(f"Drive: https://drive.google.com/file/d/{result['id']}/view",flush=True)
     print("IPA verificada:",result,"\nRun:",run["id"],"Commit:",run["head_sha"],flush=True)

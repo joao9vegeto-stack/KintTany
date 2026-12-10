@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Colab-only Xenoblade Chronicles X: Definitive Edition RAR ingestion: URL -> NSP -> verified Drive -> delete RAR.
+"""Colab-only Crisis Core: Final Fantasy VII Reunion RAR ingestion: URL -> NSP -> verified Drive -> delete RAR.
 
 Never run this in GitHub Actions. Large source packages and extraction are Linux work.
 The supplied URLs may be temporary; only this notebook cell carries those URLs.
@@ -24,7 +24,7 @@ CHUNK = 16 * 1024 * 1024
 
 def require(condition, message):
     if not condition:
-        raise RuntimeError("[XCXDE2iOS RAR] " + message)
+        raise RuntimeError("[FF2iOS RAR] " + message)
 
 
 def file_hashes(path: Path):
@@ -122,7 +122,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                     and marker.get("size") == destination.stat().st_size
                     and marker.get("sha256") == sha
                     and any(magic.startswith(m) for m in magic_set)):
-                print(f"[XCXDE2iOS] Verified cached RAR: {destination.name}, "
+                print(f"[FF2iOS] Verified cached RAR: {destination.name}, "
                       f"SHA-256 {sha}", flush=True)
                 return marker
         except (ValueError, OSError, TypeError):
@@ -156,7 +156,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                     last_modified = probe.headers.get("Last-Modified", "")
                     range_supported = True
                 elif probe.status_code == 200:
-                    print("[XCXDE2iOS] Origin does not honor HTTP Range; "
+                    print("[FF2iOS] Origin does not honor HTTP Range; "
                           "falling back to sequential 8 MiB streaming.", flush=True)
                     total = int(probe.headers.get("Content-Length", "0") or 0)
                 else:
@@ -165,7 +165,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
         except requests.RequestException as exc:
             if attempt == MAX_ATTEMPTS:
                 raise RuntimeError(f"RAR Range probe failed after {attempt} attempts: {exc}") from exc
-            print(f"[XCXDE2iOS] RAR probe retry {attempt}/{MAX_ATTEMPTS}: "
+            print(f"[FF2iOS] RAR probe retry {attempt}/{MAX_ATTEMPTS}: "
                   f"{type(exc).__name__}", flush=True)
             time.sleep(min(2 ** attempt, 16))
 
@@ -201,7 +201,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                        if str(start) not in completed_chunks]
             saved = sum(end - start + 1 for start, end in entries
                         if str(start) in completed_chunks)
-            print(f"[XCXDE2iOS] {destination.name}: {len(entries)} × 64 MiB ranges, "
+            print(f"[FF2iOS] {destination.name}: {len(entries)} × 64 MiB ranges, "
                   f"{len(completed_chunks)} SHA-256-verified chunks reused; "
                   f"{len(pending)} pending.", flush=True)
             if pending:
@@ -269,14 +269,14 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                                     f"RAR Range {start}-{end} failed after "
                                     f"{MAX_ATTEMPTS} attempts: {exc}") from exc
                             delay = min(2 ** (attempt - 1), 16)
-                            print(f"[XCXDE2iOS] {destination.name}: retry "
+                            print(f"[FF2iOS] {destination.name}: retry "
                                   f"{attempt}/{MAX_ATTEMPTS} for {start}-{end} in {delay}s "
                                   f"({type(exc).__name__})", flush=True)
                             time.sleep(delay)
                     raise RuntimeError("Unreachable RAR range retry limit")
 
                 workers = min(MAX_WORKERS, len(pending))
-                print(f"[XCXDE2iOS] {destination.name}: downloading with "
+                print(f"[FF2iOS] {destination.name}: downloading with "
                       f"{workers} workers × 64 MiB HTTP ranges.", flush=True)
                 try:
                     with futures.ThreadPoolExecutor(max_workers=workers) as pool:
@@ -289,7 +289,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                             _save_json_atomic(ledger, metadata)
                             saved += end - start + 1
                             elapsed = max(time.monotonic() - started, 0.001)
-                            print(f"[XCXDE2iOS] {destination.name}: "
+                            print(f"[FF2iOS] {destination.name}: "
                                   f"{saved / total:.1%} "
                                   f"({saved / 2**30:.2f}/{total / 2**30:.2f} GiB), "
                                   f"{saved / elapsed / 2**20:.1f} MiB/s.", flush=True)
@@ -307,7 +307,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
         if not range_supported:
             part.unlink(missing_ok=True)
             ledger.unlink(missing_ok=True)
-            print("[XCXDE2iOS] Source abandoned parallel ranges; "
+            print("[FF2iOS] Source abandoned parallel ranges; "
                   "restarting with safe sequential streaming.", flush=True)
 
     if not range_supported:
@@ -342,7 +342,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                             output.write(block)
                             transferred += len(block)
                             if length and transferred % (64 * 1024 * 1024) < len(block):
-                                print(f"[XCXDE2iOS] {destination.name}: "
+                                print(f"[FF2iOS] {destination.name}: "
                                       f"{transferred / length:.1%} in sequential 8 MiB blocks",
                                       flush=True)
                         output.flush()
@@ -358,7 +358,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
                     raise RuntimeError(
                         f"Sequential RAR download failed after {attempt} attempts: "
                         f"{type(exc).__name__}") from exc
-                print(f"[XCXDE2iOS] Sequential retry {attempt}/{MAX_ATTEMPTS}: "
+                print(f"[FF2iOS] Sequential retry {attempt}/{MAX_ATTEMPTS}: "
                       f"{type(exc).__name__}", flush=True)
                 time.sleep(min(2 ** attempt, 16))
 
@@ -378,7 +378,7 @@ def download_rar(url: str, destination: Path, magic_set=RAR_MAGIC) -> dict:
               "mode": "parallel_ranges" if range_supported else "sequential_fallback"}
     _save_json_atomic(complete, marker)
     elapsed = max(time.monotonic() - started, 0.001)
-    print(f"[XCXDE2iOS] Verified RAR download {destination.name}: "
+    print(f"[FF2iOS] Verified RAR download {destination.name}: "
           f"{size:,} bytes, SHA-256 {sha256}, "
           f"{size / elapsed / 2**20:.1f} MiB/s "
           f"({marker['mode']}).", flush=True)
@@ -397,7 +397,7 @@ def _rar_extraction_command(name: str, executable: str, rar: Path,
 def _install_rar_reader(name):
     """Bound apt time and show package-manager diagnostics, never silently loop."""
     package = {"unrar":"unrar", "7zz":"7zip", "unar":"unar"}[name]
-    print(f"[XCXDE2iOS] Installing RAR reader {package} (timeout 90 s)", flush=True)
+    print(f"[FF2iOS] Installing RAR reader {package} (timeout 90 s)", flush=True)
     try:
         result = subprocess.run(["apt-get", "-o", "DPkg::Lock::Timeout=10",
             "-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=15",
@@ -405,9 +405,9 @@ def _install_rar_reader(name):
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, errors="replace", timeout=90, check=False)
         if result.returncode:
-            print(f"[XCXDE2iOS] apt {package}: exit {result.returncode}\n{result.stdout[-4000:]}", flush=True)
+            print(f"[FF2iOS] apt {package}: exit {result.returncode}\n{result.stdout[-4000:]}", flush=True)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"[XCXDE2iOS] apt {package}: {type(exc).__name__}", flush=True)
+        print(f"[FF2iOS] apt {package}: {type(exc).__name__}", flush=True)
     return shutil.which(name)
 
 
@@ -422,12 +422,12 @@ def upload_checked(api, path: Path, drive_name: str) -> dict:
     while response is None:
         status, response = uploaded.next_chunk(num_retries=6)
         if status:
-            print(f"[XCXDE2iOS] File -> Drive {drive_name}: {status.progress():.1%}",
+            print(f"[FF2iOS] File -> Drive {drive_name}: {status.progress():.1%}",
                   flush=True)
     require(int(response["size"]) == path.stat().st_size and
             response.get("md5Checksum", "").lower() == md5,
             f"Drive upload of {drive_name} did not match local size/MD5")
-    print(f"[XCXDE2iOS] Upload verified: {drive_name}: SHA-256 {sha}", flush=True)
+    print(f"[FF2iOS] Upload verified: {drive_name}: SHA-256 {sha}", flush=True)
     return {"id": response["id"], "name": drive_name,
             "size": path.stat().st_size, "sha256": sha, "md5": md5}
 
@@ -464,8 +464,8 @@ def _run_extractor(command, directory, label):
                 except OSError:
                     pass
             elapsed = max(time.monotonic() - started, 1)
-            print(f"[XCXDE2iOS] {label}: extracted {size/2**30:.2f} GiB | {elapsed:.0f}s | {size/elapsed/2**20:.1f} MiB/s", flush=True)
-    print(f"[XCXDE2iOS] Starting {label}: {Path(command[0]).name} | free {shutil.disk_usage(directory).free/2**30:.1f} GiB", flush=True)
+            print(f"[FF2iOS] {label}: extracted {size/2**30:.2f} GiB | {elapsed:.0f}s | {size/elapsed/2**20:.1f} MiB/s", flush=True)
+    print(f"[FF2iOS] Starting {label}: {Path(command[0]).name} | free {shutil.disk_usage(directory).free/2**30:.1f} GiB", flush=True)
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1) as proc:
         thread = threading.Thread(target=heartbeat, daemon=True)
@@ -496,7 +496,7 @@ def extract_packages(first, directory, suffix, expected=None):
         for i in range(1,4):
             part = first.with_name(f"base.part{i}.rar")
             require(part.is_file() and part.stat().st_size > 8, f"Missing RAR volume: {part.name}")
-        print("[XCXDE2iOS] All three RAR volumes present; opening part1 only.", flush=True)
+        print("[FF2iOS] All three RAR volumes present; opening part1 only.", flush=True)
     failures, attempted = [], set()
     # Prefer native unrar when already installed; try available readers before apt.
     candidates = [("unrar",shutil.which("unrar")),("7zz",shutil.which("7zz")),
@@ -510,7 +510,7 @@ def extract_packages(first, directory, suffix, expected=None):
                                      directory, f"{first.name}/{kind}")
         if status:
             failures.append(f"{kind}: exit {status}\n{tail}")
-            print(f"[XCXDE2iOS] RAR extractor {kind} failed (exit {status}):\n{tail}", flush=True)
+            print(f"[FF2iOS] RAR extractor {kind} failed (exit {status}):\n{tail}", flush=True)
             lower = tail.lower()
             if any(x in lower for x in ("no space left", "not enough space", "disk full",
                       "wrong password", "password is incorrect", "missing volume",
@@ -526,7 +526,7 @@ def extract_packages(first, directory, suffix, expected=None):
                 if suffix == ".xci": inp.seek(0x100)
                 require(inp.read(4) == (b"HEAD" if suffix == ".xci" else b"PFS0"),
                         f"Invalid package header: {path.name}")
-            print(f"[XCXDE2iOS] Extracted {path.name}: {path.stat().st_size:,} bytes", flush=True)
+            print(f"[FF2iOS] Extracted {path.name}: {path.stat().st_size:,} bytes", flush=True)
         return files
     for kind, exe in candidates:
         files = attempt(kind,exe)
@@ -538,138 +538,86 @@ def extract_packages(first, directory, suffix, expected=None):
 
 
 
-def download_translation(url: str, destination: Path):
-    """Use ordinary GET for MediaFire ZIP, then its public download page.
-    
-    A forbidden Range probe is not evidence of expiration. Do not attempt
-    to circumvent a server that denies normal downloads.
-    """
+def unpack_translation_rar(archive, destination):
     import zipfile
-    from html.parser import HTMLParser
-    from urllib.parse import urlsplit, urljoin
-    from translation import translation_sets
+    from translation import mod_files
+    directory=destination.parent/"translation-extract"
+    for kind in ("unrar","7zz","7z","unar"):
+        exe=shutil.which(kind) or (_install_rar_reader(kind) if kind in ("unrar","7zz","unar") else None)
+        if not exe: continue
+        shutil.rmtree(directory,ignore_errors=True)
+        directory.mkdir(parents=True)
+        status,tail=_run_extractor(_rar_extraction_command(kind,exe,archive,directory),directory,"PT-BR")
+        if status: continue
+        partial=destination.with_suffix(".partial")
+        with zipfile.ZipFile(partial,"w",compression=zipfile.ZIP_DEFLATED,allowZip64=True) as z:
+            for p in sorted(directory.rglob("*")):
+                require(not p.is_symlink() and p.resolve().is_relative_to(directory.resolve()),"Unsafe translation member")
+                if p.is_file(): z.write(p,p.relative_to(directory).as_posix())
+        with zipfile.ZipFile(partial) as z:
+            require(z.testzip() is None,"Translation CRC failed")
+            mod_files(z)
+        partial.replace(destination)
+        shutil.rmtree(directory)
+        return
+    raise RuntimeError("Translation RAR extraction failed; archive retained")
 
-    def validate(path):
-        with zipfile.ZipFile(path) as z:
-            require(z.testzip() is None, "Invalid translation ZIP CRC")
-            groups = translation_sets(z)
-            print("Validated PT-BR ZIP releases:", {v: len(g["romfs"]) for v,g in groups.items()}, flush=True)
-
-    class DownloadLink(HTMLParser):
-        href = None
-        def handle_starttag(self, tag, attrs):
-            attrs = dict(attrs)
-            if tag == "a" and attrs.get("id") == "downloadButton":
-                self.href = attrs.get("href")
-
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.is_file():
-        try:
-            validate(destination)
-            print("Local translation ZIP verified; reusing.", flush=True)
-            return
-        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
-            destination.unlink()
-    partial = destination.with_name(destination.name + ".part")
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").lower()
-    is_mediafire = host == "mediafire.com" or host.endswith(".mediafire.com")
-    page = "https://www.mediafire.com/file/iswt62wjq0r964v/XBXDE_NX_STEINS.zip/file"
-    headers = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"}
-    failures = []
-    with requests.Session() as session:
-        for mode in (("public-page", "direct") if is_mediafire else ("direct",)):
-            for attempt in range(1, 4):
-                partial.unlink(missing_ok=True)
-                try:
-                    direct = url
-                    if mode == "public-page" or (is_mediafire and host in ("www.mediafire.com", "mediafire.com")):
-                        with session.get(page, headers=headers, timeout=(30, 90)) as landing:
-                            landing.raise_for_status()
-                            parser = DownloadLink()
-                            parser.feed(landing.text)
-                            require(bool(parser.href), "Public MediaFire page has no download button")
-                            direct = urljoin(page, parser.href)
-                        target = urlsplit(direct)
-                        require(target.scheme == "https" and (target.hostname or "").lower().endswith(".mediafire.com"),
-                                "Unexpected MediaFire download host")
-                    # No Range, HEAD or speculative probe; ordinary GET only.
-                    with session.get(direct, headers=headers, stream=True,
-                                     timeout=(30, 180), allow_redirects=True) as response:
-                        if response.status_code in (401, 403, 404, 410):
-                            raise RuntimeError(f"{mode}: HTTP {response.status_code}")
-                        response.raise_for_status()
-                        require(response.status_code == 200, "Expected HTTP 200 for ZIP")
-                        size = int(response.headers.get("Content-Length", "0") or 0)
-                        total, prefix = 0, b""
-                        started = time.monotonic()
-                        with partial.open("wb") as out:
-                            for block in response.iter_content(chunk_size=RANGE_BYTES):
-                                if not block:
-                                    continue
-                                if len(prefix) < 4:
-                                    prefix += block[:4-len(prefix)]
-                                    if len(prefix) == 4:
-                                        require(prefix == b"PK\x03\x04", "Response is not ZIP (possibly HTML)")
-                                out.write(block)
-                                total += len(block)
-                                print(f"[XCXDE2iOS] Translation {total/2**20:.1f} MiB" +
-                                      (f" / {size/2**20:.1f} MiB ({total/size:.1%})" if size else "") +
-                                      f" | {total/max(time.monotonic()-started,0.001)/2**20:.1f} MiB/s", flush=True)
-                            out.flush()
-                            os.fsync(out.fileno())
-                        require(total > 4 and prefix == b"PK\x03\x04" and (not size or total == size),
-                                "ZIP download incomplete")
-                    validate(partial)
-                    _, sha = file_hashes(partial)
-                    partial.replace(destination)
-                    print("[XCXDE2iOS] Translation download verified: SHA-256", sha, flush=True)
-                    return
-                except (requests.RequestException, OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
-                    # Do not log signed URLs or request exception strings containing them.
-                    reason = str(exc) if not isinstance(exc, requests.RequestException) else type(exc).__name__
-                    failures.append(f"{mode}: {reason}")
-                    print(f"[XCXDE2iOS] Translation attempt {attempt}/3: {reason}", flush=True)
-                    partial.unlink(missing_ok=True)
-                    if "HTTP 403" in reason or "HTTP 401" in reason or "HTTP 404" in reason or "HTTP 410" in reason:
-                        break
-                    if attempt < 3:
-                        time.sleep(2 ** attempt)
-    raise RuntimeError("MediaFire ZIP not downloaded by Colab; ordinary GET and public page tried. "
-                       "This does not prove expiration. If access is denied, place the original "
-                       "translation.zip in Drive/xenox and retry. " + " | ".join(failures))
-
-
-def ingest(api, parent_folder_id, base_urls, update_url, translation_url, root="/content/xenox"):
+def ingest(api, parent_folder_id, base_urls, update_url, dlc_url, translation_url, root="/content/ffvii"):
     import zipfile
-    from translation import translation_sets
     root = Path(root) / "ingest"
     root.mkdir(parents=True, exist_ok=True)
-    require(any(x["id"] == GAME_FOLDER_ID and x["name"] == "xenox" for x in list_children(api,parent_folder_id)), "Wrong Drive parent")
-    require(len(base_urls) == 3 and all(base_urls), "Expected exactly three RAR volume URLs")
-    for name, urls in (("base.xci", base_urls), ("update.nsp", [update_url])):
-        if _get_remote(list_children(api, GAME_FOLDER_ID), name):
-            print("Drive cache:", name, flush=True)
+    require(any(x["id"] == GAME_FOLDER_ID and x["name"] == "ffvii" for x in list_children(api,parent_folder_id)), "Wrong Drive parent")
+    def remote(name):
+        return _get_remote(list_children(api, GAME_FOLDER_ID), name)
+    def store(path, name):
+        existing = remote(name)
+        if existing:
+            md5, sha = file_hashes(path)
+            require(int(existing["size"]) == path.stat().st_size and existing["md5Checksum"].lower() == md5, "Existing Drive file differs: " + name)
+            return {"id":existing["id"], "sha256":sha, "size":path.stat().st_size}
+        return upload_checked(api, path, name)
+    require(len(base_urls) == 3, "Expected exactly three base RAR parts")
+    for group, urls, suffix, expected in (("base", base_urls, ".nsp", 1), ("update",[update_url],".nsp",1), ("dlc",[dlc_url],".nsp",None)):
+        target = "base.nsp" if group == "base" else "update.nsp"
+        dlc_manifest = remote("dlc-inventory.json") if group == "dlc" else None
+        if group != "dlc" and remote(target):
+            print(f"[FF2iOS] Drive cache: {target}; skipping download/extraction", flush=True)
             continue
-        archives = []
-        for i, url in enumerate(urls, 1):
-            archive = root / (f"base.part{i}.rar" if name == "base.xci" else "update.rar")
-            download_rar(url, archive)
-            archives.append(archive)
-        destination = root / (name + "-extract")
-        extracted = extract_packages(archives[0], destination, Path(name).suffix, 1)
-        upload_checked(api, extracted[0], name)
-        for archive in archives:
-            _remove_verified_rar(archive)
-        shutil.rmtree(destination)
-        print("RAR volumes removed after verified package upload:", name, flush=True)
-    if not _get_remote(list_children(api, GAME_FOLDER_ID), "translation.zip"):
-        archive = root / "translation.zip"
-        download_translation(translation_url, archive)
-        with zipfile.ZipFile(archive) as z:
-            require(z.testzip() is None, "Invalid translation ZIP CRC")
-            groups = translation_sets(z)
-            print("Validated PT-BR ZIP releases:", {v: len(g["romfs"]) for v,g in groups.items()}, flush=True)
-        upload_checked(api, archive, "translation.zip")
-        _remove_verified_rar(archive)
+        if dlc_manifest:
+            print("[FF2iOS] Drive cache: DLC inventory", flush=True)
+            import io, json
+            from googleapiclient.http import MediaIoBaseDownload
+            buf=io.BytesIO(); download=MediaIoBaseDownload(buf,api.files().get_media(fileId=dlc_manifest["id"]),chunksize=64*1024*1024)
+            done=False
+            while not done: _,done=download.next_chunk(num_retries=5)
+            inventory=json.loads(buf.getvalue())
+            for name in inventory:
+                require(remote(name), "Incomplete DLC cache")
+            continue
+        archives=[]
+        for i,url in enumerate(urls,1):
+            archive=root/(f"base.part{i}.rar" if group=="base" else f"{group}.rar")
+            require(bool(url), "Missing source URL for " + group)
+            download_rar(url,archive); archives.append(archive)
+        extracted=extract_packages(archives[0], root/(group+"-extract"), suffix, expected)
+        names=[]
+        for i,path in enumerate(extracted,1):
+            print(f"[FF2iOS] Hashing extracted {path.name} before verified Drive upload", flush=True)
+            name=f"dlc-{i:02d}.nsp" if group=="dlc" else target
+            store(path,name); names.append(name)
+        if group=="dlc":
+            import json
+            inventory=root/"dlc-inventory.json"
+            inventory.write_text(json.dumps(names))
+            store(inventory,inventory.name)
+        for archive in archives: _remove_verified_rar(archive)
+        shutil.rmtree(root/(group+"-extract"))
+    if not remote("translation.zip"):
+        rar=root/"translation.rar"
+        path=root/"translation.zip"
+        download_rar(translation_url,rar)
+        unpack_translation_rar(rar,path)
+        store(path,"translation.zip")
+        _remove_verified_rar(rar)
+        path.unlink()
+    print("FF2iOS source ingestion complete",flush=True)
