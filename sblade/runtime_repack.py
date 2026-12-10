@@ -318,6 +318,8 @@ def apply_runtime(engine):
     # Run 13: fix skipped large-volume initialization and bound iOS compiler concurrency.
     replace_one(m,"    if (need > (64u << 20)) { static int big; if (!big++) MLOG(\"new-texture zeroing: %lux%lux%lu exceeds 64 MB, not cleared\", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)mt.depth); return; }","    // The Switch reads zero from new storage. Stellar Blade creates a 512x512x1024\n    // volume (256 MiB of texels); skipping it leaves undefined data in lighting.\n    // The existing loop copies bounded slices from the same 4 MiB zero buffer.\n    size_t zero_limit = (64ull << 20);\n#if TARGET_OS_IPHONE\n    if (tt == MTLTextureType3D) zero_limit = (512ull << 20);\n#endif\n    if (need > zero_limit) { static int big; if (!big++) MLOG(\"new-texture zeroing: %lux%lux%lu exceeds bounded zero limit, not cleared\", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)mt.depth); return; }\n    if (need > (64ull << 20)) { static unsigned nz; if (nz++ < 8) MLOG(\"SBlade2iOS: zeroing large volume %lux%lux%lu (%llu MiB) in bounded slices\", (unsigned long)mt.width, (unsigned long)mt.height, (unsigned long)mt.depth, (unsigned long long)(need >> 20)); }")
     replace_one(m,"    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2; }\n    return n;\n}\nstatic void warm_prepare","    if (n <= 0) { size_t sz = sizeof n; if (sysctlbyname(\"hw.activecpu\", &n, &sz, NULL, 0) || n < 2) n = 2;\n#if TARGET_OS_IPHONE\n        // Run 12 lost entire archive epochs to an interrupted compiler service with 6 workers.\n        n = MIN(n, 2);\n#endif\n    }\n    return n;\n}\nstatic void warm_prepare")
+    from run14_quality import patch_host
+    patch_host(engine, replace_one)
     # No translator or game shader build is used here. The matching library
     # was verified on device; retain its ABI header, not upstream's new ABI.
     (engine/"dm/gfx/nvn/dmsh_chain.h").write_text('#define DMSH_CHAIN "'+CHAIN+'"\n')
@@ -388,11 +390,14 @@ def main():
     cmd([verifier,package/libname],env=host_env,log=checklog)
     print(checklog.read_text(errors="replace"),flush=True)
     apply_runtime(engine)
+    from run14_quality import discover_screen_percentage, prepare_pso
+    quality=discover_screen_percentage(engine, patches, origdm, package/BUNDLE, guest)
     profile=engine/"dm/games"/TITLE;profile.mkdir(exist_ok=True)
     (profile/"game.tsv").write_text(PROFILE)
     for p in origdm.iterdir():
         if p.is_file() and p.name in ("shader_map.tsv","shader_pairs.tsv","pso_pairs.tsv","c1_full.tsv","cb_extent.tsv","pso_manifest.tsv.gz","pso_manifest.tsv"):
             shutil.copy2(p,profile/p.name)
+    pso_report=prepare_pso(engine, work, package/BUNDLE, profile, CHAIN, cmd)
     os.environ.update(DM_GAMES_DIR=str(profile.parent),DM_GAMES_FIRST="1",DM_GAME=TITLE)
     executable,buildlog,checked=generate_and_build(engine,work,patches,plist,original)
     shutil.copy2(buildlog,work/"logs/native-xcodebuild.log")
@@ -417,6 +422,7 @@ def main():
     up["note"]="Standard: menor consumo. MetalFX: ampliação espacial. A reconstrução temporal interna do jogo é independente. Alterações exigem reiniciar o jogo."
     up["options"]=[["off","Standard"],["metalfx","MetalFX"]]
     up["level"]="basic"
+    up["default"]="metalfx"
     menu=rows["DM_MENU_BUTTON"]
     assert menu["kind"]=="choice" and {"dim","fade"}.issubset({o[0] for o in menu["options"]})
     menu["options"]=[["dim","Sempre visível (atenuado)"],["fade","Ocultar automaticamente"]]
@@ -433,14 +439,20 @@ def main():
     assert "DM_SB_TEXTURE_POOL_CAP" not in rows
     cfg["settings"].insert(1,{"env":"DM_SB_TEXTURE_POOL_CAP","kind":"choice","section":"Game","label":"Orçamento de texturas","note":"768 MB preserva a configuração estável. 896 MB permite mais mips quando há memória, mas aumenta o risco de encerramento no iOS. 640 MB é a opção de menor consumo.","default":"768","options":[["640","640 MB (leve)"],["768","768 MB (estável)"],["896","896 MB (experimental)"]],"level":"basic"})
     rows["DM_OPMODE"]["note"]="Handheld: saída 720p na gameplay, menor carga. Docked: pode aumentar a resolução e o custo gráfico; para testar nitidez, combine com 30 FPS. A resolução interna do jogo pode variar."
+    if quality["available"]:
+        cfg["settings"].insert(2,{"env":"DM_SB_SCREEN_PERCENTAGE","kind":"choice","section":"Game","label":"Resolução interna (experimental)","note":"Eleva o mínimo de r.ScreenPercentage no Unreal. O jogo pode impor outra escala. Use 60% com 30 FPS primeiro. Original preserva a resolução da Run 13.","default":"0","options":[["0","Original"],["60","60%"],["67","67%"],["75","75% (mais GPU)"]],"level":"basic"})
     print("[SBlade2iOS] native FPS metadata:",fps_supported,flush=True)
     # Independent, reversible correctness controls; not quality presets.
     extra=[
       {"env":"DM_NVN_FAMILY_NOCOMPRESS","kind":"choice","section":"Diagnóstico gráfico","label":"Famílias de resolução","note":"Sem compressão usa os mesmos pixels, mas pode consumir mais memória. Teste apenas para isolar flicker de aliasing.","default":"0","options":[["0","Automático"],["1","Sem compressão (teste)"]]},
       {"env":"DM_NVN_RT_CONTINUE","kind":"choice","section":"Diagnóstico gráfico","label":"Continuação de passes","note":"Separados preserva a ordem conservadora de renderização, podendo custar FPS. Não altera resolução nem efeitos.","default":"0","options":[["0","Separados (segurança)"],["1","Agrupados (desempenho)"]]},
-      {"env":"DM_PSO_PREPARE_THREADS","kind":"choice","section":"Performance","label":"Compilação inicial de pipelines","note":"Limita a concorrência do compilador Metal; menos interrupções e melhor chance de preservar o cache. Não altera shaders.","default":"2","options":[["1","1 worker"],["2","2 workers"],["3","3 workers (teste)"]]}
+      {"env":"DM_PSO_PREPARE_THREADS","kind":"choice","section":"Performance","label":"Compilação inicial de pipelines","note":"Limita a concorrência do compilador Metal; menos interrupções e melhor chance de preservar o cache. Não altera shaders.","default":"1","options":[["1","1 worker (estabilidade)"],["2","2 workers"],["3","3 workers (teste)"]]}
     ]
     assert not any(x["env"] in rows for x in extra)
+    extra.extend([
+      {"env":"DM_SB_PREWARM_CAP","kind":"choice","section":"Performance","label":"Preparação de pipelines","note":"Limite inicial de linhas reais do manifesto, priorizando o cache local. A proteção de memória continua ativa.","default":"2048","options":[["1024","1024 (baixo consumo)"],["2048","2048 (equilibrado)"],["4096","4096 (teste)"]]},
+      {"env":"DM_NVN_DLSS_BILINEAR","kind":"choice","section":"Diagnóstico gráfico","label":"Reconstrução temporal","note":"MetalFX temporal é recomendado. Bilinear é somente um teste para isolar corrupção temporal.","default":"0","options":[["0","MetalFX temporal"],["1","Bilinear (diagnóstico)"]]}
+    ])
     cfg["settings"].extend(extra)
     launcher.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print("[SBlade2iOS] bundled launcher: final upscaling clarified, Quit menu accessible, saved choices preserved",flush=True)
@@ -464,6 +476,9 @@ def main():
         assert json.loads(z.read(BUNDLE+"dm/launcher.json"))==cfg
         assert not any(n.lower().endswith("/romfs.img") for n in z.namelist())
     report={**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":sha256(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":handoff["romfs"]["sha256"],"repack_base_sha256":BASE["sha256"],"source_run":9,"shader_chain":CHAIN,"shader_image_sha256":libhash,"shader_recompiled":0,"guest_sections_verified":checked,"game_code_rewritten":False,"romfs_downloaded":False,"runtime_patch":"c3fb279 TextureBuffer + compute fallback + 01e621b CPU/GPU texture coherence + 7f7fb66 MetalFX motion vectors + proactive memory trim + UE streaming pool cap (if registered) + low-memory prewarm cap + thermal FPS overlay + geometry scratch backpressure and 8 MiB allocation floor + non-hoisted geometry + Run 9 render backports restored + native FPS and texture budget controls + present backports 5f0c79d, 0da66bd, 972f59a + in-game graceful Quit confirmation + verified bundled launcher labels and reachable menu + DMROMFS1 runtime/CI shader index probes","device_tested":False}
+    report["run14_quality"]=quality
+    report["run14_offline_pso"]=pso_report
+    report["runtime_patch"] += " + Run 14 bounded PSO capture/prepare, observed compute archive, metadata-gated screen percentage and scaler diagnostics"
     (out/"build-report.json").write_text(json.dumps(report,indent=2))
     print("[SBlade2iOS] HOST-ONLY REPACK OK: unchanged guest sections and Metal SHA-256; zero guest shaders recompiled.",flush=True)
 if __name__=="__main__":main()
