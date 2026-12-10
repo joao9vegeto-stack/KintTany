@@ -3,32 +3,50 @@ From: FF2iOS integration <ffvii@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 20:47:00 +0000
 Subject: [PATCH] FF2iOS: use measured direct AudioOut cadence and observe input PCM
 
+
+Upstream-Status: fork-only
+Reason: FF2iOS direct AudioOut cadence after session interruption and PCM diagnostics for recurring gaps.
+Issue: FF2iOS iPhone runtime log 2026-12-10 (build 2)
+
 ---
 diff --git a/dm/host/hle_audio.c b/dm/host/hle_audio.c
 --- a/dm/host/hle_audio.c
 +++ b/dm/host/hle_audio.c
-@@ -56,3 +56,4 @@
+@@ -54,7 +54,8 @@
+     dispatch_semaphore_t rel_sem;      // Host outputs only (dm_pcmout_open): signaled for each release, so the in-process audio renderer blocks instead of polling (dm_pcmout_wait)
+     int id;                            // open sequence number (#N in the log; tells simultaneous outputs apart, e.g. Engage's Wwise and Unity's built-in FMOD)
      int nlog;                          // Start / Stop / Close lines logged so far (at most 32 per output)
 +    uint64_t ffvii_pcm_blocks, ffvii_pcm_frames, ffvii_pcm_silent, ffvii_pcm_nonzero_offsets; // producer-owned, under m
      _Atomic uint64_t under_n, under_b; // underruns: times the pending queue was empty when the callback needed data / zero-filled bytes
      uint64_t st_calls, st_count, st_qsum, st_u0, st_ub0; uint32_t st_fmin, st_fmax;   // callback-owned accumulators
-@@ -297,3 +298,9 @@
+     audio_stats st_report; _Atomic int st_pending; // one snapshot, consumed by the watchdog or Close under g_aos_lock
+     _Atomic uint64_t cb_n;             // device callbacks of this output (the watchdog's evidence that the device still plays it)
+@@ -309,7 +310,12 @@
+         uint32_t eff_frames = frames;
+         int env_mix = atomic_load_explicit(&a->env_mix, memory_order_acquire);
          uint32_t hint = atomic_load_explicit(&g_io_buffer_hint_frames, memory_order_acquire);
-+        // A session's requested/reported duration is only a hint; after an interruption
-+        // RemoteIO may report 21 ms but keep delivering 240 frames. Do not keep early
-+        // releasing a direct guest output once real small callbacks are established.
++        // RemoteIO may report 21 ms but keep delivering 240 frames.
++        // Use measured callback cadence for direct guest output.
 +        if (frames > RATE / 200) a->small_cb_streak = 0;
 +        else if (a->small_cb_streak < 64) a->small_cb_streak++;
 +        if (!env_mix && !a->sink_pcm && a->small_cb_streak >= 64) hint = 0;
          if (env_mix && eff_frames < 1024u) eff_frames = 1024u;
          if (hint > eff_frames) eff_frames = hint;
-@@ -309,4 +316,4 @@
+         uint64_t want_target = au_target_bytes(a->ch, eff_frames);
+         uint64_t cur_target = atomic_load_explicit(&a->target_bytes, memory_order_acquire);
+@@ -317,7 +323,7 @@
+             atomic_store_explicit(&a->target_bytes, want_target, memory_order_release);
+             uint64_t req_bytes = (uint64_t)frames * (uint64_t)a->ch * sizeof(int16_t);
+             if (req_bytes > a->prebuf_need) { a->prebuf_need = req_bytes; a->prebuf_holds = 0; }
 -        } else if (frames <= RATE / 200 && !env_mix && !hint && cur_target && ++a->small_cb_streak >= 64) {
 +        } else if (frames <= RATE / 200 && !env_mix && !hint && cur_target && a->small_cb_streak >= 64) {
              atomic_compare_exchange_strong_explicit(&a->target_bytes, &cur_target, 0, memory_order_acq_rel, memory_order_relaxed);
          }
          if (frames > RATE / 200) a->small_cb_streak = 0;
-@@ -850,2 +857,24 @@
+@@ -970,13 +976,36 @@
+ // The buffer descriptor functions (both SetAudioOutBufferInfo overloads, GetAudioOutBufferDataPointer / BufferSize / DataSize) only fill and read the game's own struct and run in
+ // the sdk, as AudioIn's do: aout_buf (hle.h) is that struct, so the host reads what they wrote. Until 2026-11 the host took three of them over to keep a private layout, and the ones
+ // it left (GetAudioOutBufferBufferSize, the overload without a buffer size) read it wrong (docs/reference/audio.md)
 +// Observe the PCM supplied by the game's six-channel direct output. This runs
 +// on the producer (never RemoteIO), neither allocates nor changes PCM. It
 +// distinguishes silence already in the guest buffer from callback underruns.
@@ -51,10 +69,14 @@ diff --git a/dm/host/hle_audio.c b/dm/host/hle_audio.c
 +            (unsigned long long)run, (unsigned long long)longest, (unsigned long long)a->ffvii_pcm_silent,
 +            (unsigned long long)a->ffvii_pcm_frames, (unsigned long long)a->ffvii_pcm_nonzero_offsets);
 +}
- HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBufferE", "append a buffer to play", unsigned, h_au_Append, void *g, aout_buf *b) {
-     aout *a = ao(g);
-@@ -857,3 +886,4 @@
+ static unsigned au_append(aout *a, aout_buf *b) {
+     // Diagnostic switch DM_AUDIO_DUMP=<file>: every PCM block the game appends is written out as is (16-bit, 48 kHz, channel count per the OpenAudioOut log, usually 6). Used to judge "did a given sound play or not":
+     // cross-correlate the original game's audio against it (this is how the tier-one drop sound was verified). The file is opened only when the variable is set; when unset this costs only one extra cached check
+     { static FILE *df; static int on = -1; if (on < 0) { const char *e = getenv("DM_AUDIO_DUMP"); on = e != NULL; if (on && !(df = fopen(e, "wb"))) LOG("[RED] DM_AUDIO_DUMP cannot open %s", e); }
+       if (df && b && b->ptr && b->size) fwrite(b->ptr, 1, (size_t)b->size, df); }
      int early = 0;
      pthread_mutex_lock(&a->m);
 +    ffvii_pcm_probe(a, b);
      uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_relaxed);
+     uint32_t qh = atomic_load_explicit(&a->q_head, memory_order_acquire);
+     int ok = qt - qh < QMAX;
