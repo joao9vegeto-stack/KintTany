@@ -62,3 +62,4 @@
 0077-ffvii-direct-audio-cadence-and-pcm-probe.patch
 0078-ffvii-build-guarded-native-render-percentage.patch
 0079-ffvii-metalfx-spatial-uhd-presentation.patch
+0080-ffvii-metalfx-frame-generation.patch
