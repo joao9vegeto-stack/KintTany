@@ -64,3 +64,4 @@
 0079-ffvii-metalfx-spatial-uhd-presentation.patch
 0080-ffvii-metalfx-frame-generation.patch
 0081-ffvii-framegen-snapshot-budget-and-feedback.patch
+0082-ffvii-framegen-motion-search-and-hud-fusion.patch

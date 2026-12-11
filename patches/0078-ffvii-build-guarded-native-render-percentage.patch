@@ -95,14 +95,14 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +    double present = mtl_ffvii_present_ms(), snap = mtl_ffvii_snapshot_ms();
 +    double budget = ffvii_game_budget(ffvii_budget, ffvii_frame_ms, present, snap, ffvii_gen);
 +    if (ffvii_quality_sample(&ffvii_quality, ms, budget)) {
-+        // If UHD costs force the scene down to 612p, prefer the physical
++        // If UHD costs force the scene down to 648p, prefer the physical
 +        // viewport in the new automatic mode. One transition per game run:
 +        // no repeated scaler reallocations and no hidden change to fixed UHD.
-+        if (ffvii_auto_uhd && !ffvii_uhd_lowered && ffvii_quality.index <= 2 && ms > budget) {
++        if (ffvii_auto_uhd && !ffvii_uhd_lowered && ffvii_quality.index <= 3 && ms > budget) {
 +            ffvii_uhd_lowered = 1;
 +            mtl_ffvii_reduce_uhd();
-+            ffvii_quality.settle = 120;
-+            LOG("FF2iOS: automatic MetalFX switched to physical viewport to recover frame budget");
++            ffvii_quality.settle = 120; ffvii_budget = ffvii_frame_ms < 20.0 ? (ffvii_gen ? 10.0 : 13.0) : (ffvii_gen ? 24.0 : 28.0); ffvii_quality.ceiling = ffvii_frame_ms < 20.0 && ffvii_gen ? 8 : FFVII_SCALE_MAX;
++            LOG("FF2iOS: automatic MetalFX switched to physical viewport; budget ceiling %.2f ms, scene ceiling %.2f%%", ffvii_budget, ffvii_scales[ffvii_quality.ceiling]);
 +        }
 +        ffvii_percent = ffvii_scales[ffvii_quality.index];
 +        ffvii_quality_ready = 0;

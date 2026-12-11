@@ -469,6 +469,8 @@ def main() -> None:
                     settings.get("DM_PRESENT_UPSCALE", {}).get("default") != "off" or
                     [x[0] for x in settings.get("DM_PRESENT_UPSCALE", {}).get("options", [])] != ["off","metalfx","metalfx4k","metalfxauto"]):
                 fail("signed IPA lacks native render resolution and upscaling choices")
+            if settings.get("DM_FFVII_FG_SEARCH", {}).get("default") != "fast" or [x[0] for x in settings.get("DM_FFVII_FG_SEARCH", {}).get("options", [])] != ["fast","full"]:
+                fail("signed IPA lacks FrameGen motion search options")
             if settings.get("DM_FRAMEGEN", {}).get("default") != "0" or [x[0] for x in settings.get("DM_FRAMEGEN", {}).get("options", [])] != ["0","1"]:
                 fail("signed IPA lacks opt-in MetalFX frame generation")
             if settings.get("DM_NVN_BARRIER", {}).get("default") != "full" or settings.get("DM_PRESENT_DRAIN", {}).get("default") != "0":
@@ -518,7 +520,7 @@ def main() -> None:
             "reused_compiled_shaders": bool(args.reuse_shaders_from),
             "shader_package_key": prepared["shader_package_key"],
             "metal4_hybrid_default": metal4_ready,
-            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm", "build-guarded Unreal native render percentage and MetalFX choice", "GPU-timed adaptive resolution with 13 levels, measured present/FG reserve, conservative recovery and optional UHD downgrade", "opt-in guest draw barriers and stable present queue draining", "opt-in actual 3840x2160 MetalFX spatial intermediate output", "opt-in MetalFX 2x interpolation with 120 Hz display link and separate actual on-screen real/generated counters"],
+            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm", "build-guarded Unreal native render percentage and MetalFX choice", "GPU-timed adaptive resolution with 13 levels, measured present/FG reserve, conservative recovery and optional UHD downgrade", "opt-in guest draw barriers and stable present queue draining", "opt-in actual 3840x2160 MetalFX spatial intermediate output", "opt-in MetalFX 2x interpolation with 120 Hz display link and separate actual on-screen real/generated counters", "quarter-sampled full-radius motion search plus exact refinement, fused HUD preservation and post-UHD quality headroom"],
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},

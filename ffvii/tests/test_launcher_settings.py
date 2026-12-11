@@ -27,6 +27,8 @@ class TestLauncher(unittest.TestCase):
         rows={r["env"]:r for r in configure_launcher({"game":"01004BC0166CC000","settings":[]})["settings"]}
         self.assertEqual(rows["DM_FRAMEGEN"]["default"],"0")
         self.assertEqual([x[0] for x in rows["DM_FRAMEGEN"]["options"]],["0","1"])
+        self.assertEqual(rows["DM_FFVII_FG_SEARCH"]["default"],"fast")
+        self.assertEqual([x[0] for x in rows["DM_FFVII_FG_SEARCH"]["options"]],["fast","full"])
     def test_backend_experiments_are_opt_in(self):
         rows={r["env"]:r for r in configure_launcher({"game":"01004BC0166CC000","settings":[]})["settings"]}
         self.assertEqual(rows["DM_NVN_BARRIER"]["default"],"full")
