@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FF2iOS integration <ffvii@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 06:00:00 +0000
+Subject: [PATCH] FF2iOS: avoid speculative snapshot waits and instrument interpolation
+
+Upstream-Status: fork-only
+Reason: Runtime log shows prolonged FrameGen shedding and a render freeze while audio continued. Avoid unnecessary future-ticket waits and report snapshot GPU errors.
+Issue: FF2iOS build 13 stall and guest SIGSEGV; cause not yet confirmed.
+
+---
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -19232,7 +19232,7 @@
+ static double g_fg_owe_at;
+ static int g_fg_owed; // under g_pq_mu
+-static _Atomic int g_fg_shed;
++static _Atomic int g_fg_shed, g_fg_faulted;
+ static int g_fg_steady, g_fg_starved;
+-static double g_fg_taken_at;
++static double g_fg_taken_at, g_fg_taken_period;
+ static uint64_t g_fg_last_drop;
+ static _Atomic double g_fg_tick;
+@@ -19362,5 +19362,5 @@
+     if (g_pq_read == g_pq_in) { g_link_empty++;
+         if (fg_on() && !hold && g_fg_taken_at > 0 &&
+-            tick_time >= g_fg_taken_at + 1.0 / MAX(mtl_fps_target(), 30) - 0.002) g_fg_starved = 1;
++            tick_time >= g_fg_taken_at + g_fg_taken_period + tick_period * 0.75) g_fg_starved = 1;
+         pthread_mutex_unlock(&g_pq_mu); return; }
+     if (hold) { g_link_held++; pthread_mutex_unlock(&g_pq_mu); return; }
+@@ -19373,10 +19373,11 @@
+     pq_item it = g_pq[(ticket - 1) % PQ]; g_link_it_tin = it.t_in;
+     if (fg_on()) {
+-        int drop = ticket > first || g_fg_starved; g_fg_starved = 0; g_fg_taken_at = tick_time;
++        int drop = ticket > first || g_fg_starved; g_fg_starved = 0; g_fg_taken_at = tick_time;
++        g_fg_taken_period = it.period > 0 ? it.period : 1.0 / MAX(mtl_fps_target(), 30);
+         if (drop) {
+             if (g_fg_last_drop && ticket - g_fg_last_drop <= 30) atomic_store(&g_fg_shed, 1);
+             g_fg_last_drop = ticket; g_fg_steady = 0; it.gen = 0;
+-        } else if (++g_fg_steady >= 60) atomic_store(&g_fg_shed, 0);
+-        if (atomic_load(&g_fg_shed)) it.gen = 0;
++        } else if (++g_fg_steady >= 60 && !atomic_load(&g_fg_faulted)) atomic_store(&g_fg_shed, 0);
++        if (atomic_load(&g_fg_shed) || atomic_load(&g_fg_faulted)) it.gen = 0;
+     }
+     g_pq_read = ticket;
+@@ -19900,20 +19901,36 @@
+         NSUInteger cr[4]; int whole = present_crop_rect(src, crop, cr) && !cr[0] && !cr[1] && cr[2] == src.width && cr[3] == src.height;
+         double tick = atomic_load(&g_fg_tick);
+-        if (whole && link_on() && tick > 0 && period >= 1.5 * tick && !atomic_load(&g_fg_shed)) {
++        if (whole && link_on() && tick > 0 && period >= 1.5 * tick && !atomic_load(&g_fg_shed) && !atomic_load(&g_fg_faulted)) {
+             if (fg_mv_on()) fg_luma(cb, k);
+             fg_encode(cb, k, pk, period);
+         } else { g_fg_warm = 0; g_snap[k].seq = 0; }
+     }
+-    cb_end(cb, nil);
+-    uint64_t v = ++g_snap_v;
+-    if (rec_on() && g_rb_started) {   // a block of the encode thread's queue, behind the frame's work (see above)
++    cb_end(cb, nil);
++    const uint64_t v = ++g_snap_v;
++    MTL4CommitOptions *fgopts = nil;
++    if (fg_on()) {
++        const uint64_t frame = atomic_load(&g_cur_frame);
++        const int generated = g_snap[k].gen_ok;
++        fgopts = [MTL4CommitOptions new];
++        [fgopts addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
++            if (atomic_load(&g_gfx_teardown)) return;
++            if (f.error) {
++                atomic_store(&g_fg_faulted, 1); atomic_store(&g_fg_shed, 1);
++                MLOG("[RED] FF2iOS snapshot/FG command failed frame %llu event %llu slot %d generated %d: %s", (unsigned long long)frame, (unsigned long long)v, k, generated, f.error.description.UTF8String);
++                gpu_lost_check(f.error, "FF2iOS snapshot/FG");
++            } else if (v % 300 == 0) {
++                MLOG("FF2iOS snapshot/FG GPU time frame %llu: %.2f ms; generated %d", (unsigned long long)frame, (f.GPUEndTime - f.GPUStartTime) * 1000.0, generated);
++            }
++        }];
++    }
++    if (rec_on() && g_rb_started) {   // a block of the encode thread's queue, behind the frame's work (see above)
+         if (on_sub_thread()) rec_publish();   // what the submitting thread recorded outside a submission goes first
+         rec_blk *b = rec_own_begin();
+-        rec_t *r = rec_own_put(b, RO_COMMIT_REAL, 2); r->a[0] = 0; r->a[1] = rec_obj(cb);
+-        r = rec_own_put(b, RO_SIGNAL, 1); r->a[0] = rec_obj(g_snap_ev); r->a[1] = v;
++        rec_t *r = rec_own_put(b, RO_COMMIT_REAL, 2); r->a[0] = fgopts ? rec_obj(fgopts) : 0; r->a[1] = rec_obj(cb);
++        r = rec_own_put(b, RO_SIGNAL, 1); r->a[0] = rec_obj(g_snap_ev); r->a[1] = v;
+         r = rec_own_put(b, RO_NOTE, 0); r->a[0] = (uint64_t)(uintptr_t)&g_snap_cmt; r->a[1] = v;
+         rec_own_push(b);
+     } else {
+-        pthread_mutex_lock(&g_res_commit_mu); [g_q4 commit:&cb count:1]; [g_q4 signalEvent:g_snap_ev value:v]; pthread_mutex_unlock(&g_res_commit_mu);
++        pthread_mutex_lock(&g_res_commit_mu); if (fgopts) [g_q4 commit:&cb count:1 options:fgopts]; else [g_q4 commit:&cb count:1]; [g_q4 signalEvent:g_snap_ev value:v]; pthread_mutex_unlock(&g_res_commit_mu);
+         atomic_store(&g_snap_cmt, v);
+     }
+@@ -19956,6 +19973,7 @@
+     g_pres_tin[tk % PRING] = it->t_in;
+     g_pres_frm[tk % PRING] = it->frame;
+-    // Hold the real snapshot until the next ticket, since it may follow its generated picture.
+-    if (ss) { g_snap[slot].ticket = tk + (fg_on() ? 1 : 0); atomic_fetch_add(&g_snap_next, 1); if (copy) *copy = g_snap[slot].ev; }
++    // Only a queued generated picture can require a second display of this slot.
++    // Never wait for a future guest ticket for a plain snapshot (including shed mode).
++    if (ss) { g_snap[slot].ticket = tk + (it->gen ? 1 : 0); atomic_fetch_add(&g_snap_next, 1); if (copy) *copy = g_snap[slot].ev; }
+     pthread_cond_broadcast(&g_pq_cv);
+     pthread_mutex_unlock(&g_pq_mu);
+@@ -20482,6 +20500,6 @@
+     g_fg_seq = g_fg_made = g_fg_resets = 0;
+     g_fg_owed = g_fg_owing = g_fg_starved = g_fg_steady = 0;
+-    g_fg_last_drop = 0; g_fg_taken_at = 0;
+-    atomic_store(&g_fg_tick, 0); atomic_store(&g_fg_shed, 0);
++    g_fg_last_drop = 0; g_fg_taken_at = g_fg_taken_period = 0;
++    atomic_store(&g_fg_tick, 0); atomic_store(&g_fg_shed, 0); atomic_store(&g_fg_faulted, 0);
+     atomic_store(&g_ffvii_real_shown, 0); atomic_store(&g_ffvii_gen_shown, 0);
+     memset(g_present_alloc_fence, 0, sizeof g_present_alloc_fence);

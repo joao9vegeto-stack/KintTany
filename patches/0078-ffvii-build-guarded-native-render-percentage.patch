@@ -11,7 +11,7 @@ Issue: FF2iOS device log 20261210-221728 and user request for adjustable interna
 diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 --- a/dm/host/hle_uecvar.c
 +++ b/dm/host/hle_uecvar.c
-@@ -14,10 +14,151 @@
+@@ -14,10 +14,156 @@
      return 0;
  }
  
@@ -104,8 +104,13 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +            const char *fps = getenv("DM_FPS_TARGET");
 +            int sixty = fps && !strcmp(fps, "60");
 +            ffvii_adaptive = 1;
-+            ffvii_budget = sixty ? 13.0 : 28.0;
-+            ffvii_quality.index = sixty ? 7 : FFVII_SCALE_MAX;
++            const char *fg = getenv("DM_FRAMEGEN"), *up = getenv("DM_PRESENT_UPSCALE");
++            int gen = fg && !strcmp(fg, "1");
++            int uhd = up && !strcmp(up, "metalfx4k");
++            ffvii_budget = sixty ? (gen ? (uhd ? 8.0 : 10.0) : (uhd ? 10.0 : 13.0)) :
++                                  (gen ? (uhd ? 21.0 : 24.0) : (uhd ? 25.0 : 28.0));
++            ffvii_quality.index = sixty ? (gen || uhd ? 3 : 7) : (gen && uhd ? 8 : FFVII_SCALE_MAX);
++            LOG("FF2iOS: adaptive GPU budget %.1f ms (UHD=%d, framegen=%d)", ffvii_budget, uhd, gen);
 +            ffvii_quality.settle = 90;
 +            ffvii_percent = ffvii_scales[ffvii_quality.index];
 +        } else {

@@ -22,7 +22,7 @@ def configure_launcher(data, metal4_ready=False):
     additions.extend([
         choice("DM_FRAMEGEN","Geração de quadros MetalFX","0",
                [["0","Desligada — quadros reais"],["1","2× — 30→60 / 60→120 FPS (experimental)"]],
-               "Para 4K 120 selecione MetalFX Spatial 4K UHD + 60 FPS + 2×. Interpola quadros de verdade; depende da GPU, cadência e tela de 120 Hz. Pode pausar se houver quedas. Reinicie o jogo.", "Game"),
+               "Para 4K 120 selecione resolução 3D adaptativa + MetalFX Spatial 4K UHD + 60 FPS + 2×; a escala fixa de 1080p pode saturar a GPU. Interpola quadros de verdade; depende da GPU, cadência e tela de 120 Hz. Pode pausar se houver quedas. Reinicie o jogo.", "Game"),
         choice("DM_NVN_BARRIER","Sincronização de passes Metal","full",
                [["full","Completa (compatibilidade)"],["game","Barreiras do jogo (experimental)"]],
                "Permite sobrepor trabalho de vértices e fragmentos entre passes quando a sincronização NVN permite. Teste isoladamente; volte à completa se notar artefatos."),
