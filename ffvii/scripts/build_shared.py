@@ -465,7 +465,7 @@ def main() -> None:
                 fail("signed IPA lacks FPS 30/60 setting")
             res_row = settings.get("DM_FFVII_RENDER_PERCENT", {})
             if (res_row.get("default") != "original" or
-                    [x[0] for x in res_row.get("options", [])] != ["original","66.666664","75","85","100","112.5","125","150"] or
+                    [x[0] for x in res_row.get("options", [])] != ["original","auto","66.666664","75","85","100","112.5","125","150"] or
                     settings.get("DM_PRESENT_UPSCALE", {}).get("default") != "off"):
                 fail("signed IPA lacks native render resolution and upscaling choices")
             # NVN ships one image, GL/Vulkan ship a resource directory.
@@ -513,7 +513,7 @@ def main() -> None:
             "reused_compiled_shaders": bool(args.reuse_shaders_from),
             "shader_package_key": prepared["shader_package_key"],
             "metal4_hybrid_default": metal4_ready,
-            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm", "build-guarded Unreal native render percentage and MetalFX choice"],
+            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm", "build-guarded Unreal native render percentage and MetalFX choice", "GPU-timed adaptive internal resolution with hysteresis"],
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},

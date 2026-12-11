@@ -13,8 +13,8 @@ def configure_launcher(data, metal4_ready=False):
     ]
     additions.extend([
         choice("DM_FFVII_RENDER_PERCENT","Resolução 3D interna","original",
-               [["original","Original dinâmica (padrão)"],["66.666664","480p — desempenho"],["75","540p"],["85","612p"],["100","720p fixo"],["112.5","810p — experimental"],["125","900p — experimental"],["150","1080p — experimental"]],
-               "Escala real da Unreal; modos fixos desativam a resolução dinâmica. Valores nominais, reinicie o jogo. Acima de 720p pode exigir 30 FPS.", "Game"),
+               [["original","Original dinâmica (padrão)"],["auto","Adaptativa 612p–1080p (experimental)"],["66.666664","480p — desempenho"],["75","540p"],["85","612p"],["100","720p fixo"],["112.5","810p — experimental"],["125","900p — experimental"],["150","1080p — experimental"]],
+               "Escala real da Unreal. Adaptativa procura a maior qualidade dentro do orçamento da GPU; pode reduzir até 612p. Original mantém a dinâmica do jogo. Reinicie o jogo; modos acima de 720p são experimentais.", "Game"),
         choice("DM_PRESENT_UPSCALE","Upscaling da imagem","off",
                [["off","Original / bilinear"],["metalfx","MetalFX espacial"]],
                "Melhora a ampliação da imagem quando a saída é maior que o buffer do jogo; não altera a resolução 3D. Reinicie o jogo.", "Game"),

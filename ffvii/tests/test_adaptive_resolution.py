@@ -1,0 +1,36 @@
+"""Compile the exact portable controller extracted from the runtime patch."""
+import pathlib, subprocess, tempfile, unittest
+class AdaptiveTests(unittest.TestCase):
+    def test_policy(self):
+        root=pathlib.Path(__file__).resolve().parents[2]
+        patch=(root/"patches/0078-ffvii-build-guarded-native-render-percentage.patch").read_text()
+        code=patch.split("+// FFVII_ADAPTIVE_POLICY_BEGIN\n",1)[1].split("+// FFVII_ADAPTIVE_POLICY_END",1)[0]
+        code="\n".join(line[1:] for line in code.splitlines())
+        harness=r'''
+#include <assert.h>
+static void samples(ffvii_quality_t *q, double ms, int n) {
+    while (n--) ffvii_quality_sample(q, ms, 13.0);
+}
+int main(void) {
+    ffvii_quality_t q={.index=4};
+    samples(&q,25.0,60); assert(q.index==3);
+    samples(&q,25.0,90); assert(q.index==3);
+    samples(&q,25.0,60); assert(q.index==2);
+    samples(&q,25.0,150); assert(q.index==1);
+    samples(&q,25.0,150); assert(q.index==0);
+    samples(&q,25.0,150); assert(q.index==0);
+    samples(&q,8.0,120); assert(q.index==0);
+    samples(&q,8.0,60); assert(q.index==1);
+    samples(&q,8.0,90); assert(q.index==1);
+    samples(&q,8.0,59); samples(&q,200.0,1); assert(q.index==1);
+    samples(&q,12.0,60); assert(q.index==1);
+    samples(&q,-1.0,200); assert(q.index==1);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            src=pathlib.Path(temp)/"policy.c"; exe=src.with_suffix("")
+            src.write_text(code+"\n"+harness)
+            subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(src),"-o",str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
+if __name__=="__main__": unittest.main()

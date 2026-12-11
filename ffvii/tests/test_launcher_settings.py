@@ -20,7 +20,7 @@ class TestLauncher(unittest.TestCase):
         rows={r["env"]:r for r in configure_launcher(cfg)["settings"]}
         res=rows["DM_FFVII_RENDER_PERCENT"]
         self.assertEqual(res["default"],"original")
-        self.assertEqual([x[0] for x in res["options"]],["original","66.666664","75","85","100","112.5","125","150"])
+        self.assertEqual([x[0] for x in res["options"]],["original","auto","66.666664","75","85","100","112.5","125","150"])
         self.assertEqual(rows["DM_PRESENT_UPSCALE"]["default"],"off")
         self.assertEqual([x[0] for x in rows["DM_PRESENT_UPSCALE"]["options"]],["off","metalfx"])
     def test_wrong_game(self):

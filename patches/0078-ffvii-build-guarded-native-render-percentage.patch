@@ -11,7 +11,7 @@ Issue: FF2iOS device log 20261210-221728 and user request for adjustable interna
 diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 --- a/dm/host/hle_uecvar.c
 +++ b/dm/host/hle_uecvar.c
-@@ -14,10 +14,93 @@
+@@ -14,10 +14,146 @@
      return 0;
  }
  
@@ -40,9 +40,51 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +    return vm_write(mach_task_self(), (vm_address_t)addr,
 +                    (vm_offset_t)(uintptr_t)pair, sizeof pair) == KERN_SUCCESS;
 +}
++// FFVII_ADAPTIVE_POLICY_BEGIN
++typedef struct { int index, count, high, low, quiet, settle; } ffvii_quality_t;
++// Samples are completed GPU frame durations, never a single CPU/PSO stall.
++// Drop promptly under sustained overload; recover only after three quiet
++// windows. Let newly sized render targets settle before judging again.
++static int ffvii_quality_sample(ffvii_quality_t *q, double ms, double budget) {
++    if (!(ms > 0.0 && ms < 1000.0)) return 0;
++    if (q->settle > 0) { q->settle--; return 0; }
++    q->count++; q->high += ms > budget; q->low += ms < budget * 0.72;
++    if (q->count < 60) return 0;
++    int old = q->index;
++    if (q->high >= 40) {
++        if (q->index > 0) q->index--;
++        q->quiet = 0;
++    } else if (q->low >= 54) {
++        if (++q->quiet >= 3) {
++            if (q->index < 4) q->index++;
++            q->quiet = 0;
++        }
++    } else q->quiet = 0;
++    q->count = q->high = q->low = 0;
++    if (q->index != old) { q->settle = 90; return 1; }
++    return 0;
++}
++// FFVII_ADAPTIVE_POLICY_END
++static const float ffvii_scales[] = {85.f, 100.f, 112.5f, 125.f, 150.f};
++static ffvii_quality_t ffvii_quality;
++static int ffvii_adaptive, ffvii_quality_ready;
++static double ffvii_budget;
++static float ffvii_percent;
++void dm_ffvii_gpu_sample(double ms, int movie) {
++    if (!ffvii_adaptive || !ffvii_quality_ready) return;
++    if (movie) {
++        ffvii_quality.count = ffvii_quality.high = ffvii_quality.low = ffvii_quality.quiet = 0;
++        return;
++    }
++    if (ffvii_quality_sample(&ffvii_quality, ms, ffvii_budget)) {
++        ffvii_percent = ffvii_scales[ffvii_quality.index];
++        ffvii_quality_ready = 0;
++        LOG("FF2iOS: adaptive GPU %.2f ms, budget %.2f ms; request %.2f%%", ms, ffvii_budget, ffvii_percent);
++    }
++}
++
 +static void ffvii_render_tick(void) {
 +    static int state = -1, applied, failures;
-+    static float percent;
 +    static module_t *main_mod;
 +    if (state == 0) return;
 +    if (state < 0) {
@@ -53,16 +95,26 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +            {"66.666664", 66.666664f}, {"75", 75.f}, {"85", 85.f},
 +            {"100", 100.f}, {"112.5", 112.5f}, {"125", 125.f}, {"150", 150.f}
 +        };
-+        for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; i++)
-+            if (!strcmp(v, modes[i].str)) percent = modes[i].value;
-+        if (!percent) { LOG("[RED] FF2iOS: invalid internal render percentage; original retained"); return; }
++        if (!strcmp(v, "auto")) {
++            const char *fps = getenv("DM_FPS_TARGET");
++            int sixty = fps && !strcmp(fps, "60");
++            ffvii_adaptive = 1;
++            ffvii_budget = sixty ? 13.0 : 28.0;
++            ffvii_quality.index = sixty ? 3 : 4;
++            ffvii_quality.settle = 90;
++            ffvii_percent = ffvii_scales[ffvii_quality.index];
++        } else {
++            for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; i++)
++                if (!strcmp(v, modes[i].str)) ffvii_percent = modes[i].value;
++        }
++        if (!ffvii_percent) { LOG("[RED] FF2iOS: invalid internal render percentage; original retained"); return; }
 +        for (int i = 0; i < g_nmod; i++) {
 +            module_t *m = &g_mod[i];
 +            if (!strcmp(m->name, "main") && !strncasecmp(m->build_id, "44D207EA6428E3F1", 16))
 +                main_mod = m;
 +        }
 +        if (!main_mod) { LOG("[RED] FF2iOS: internal resolution build mismatch; original retained"); return; }
-+        LOG("FF2iOS: requested internal render %.2f%% (720p reference); waiting for Unreal values", percent);
++        LOG("FF2iOS: requested internal render %.2f%% (720p reference); waiting for Unreal values; adaptive=%d", ffvii_percent, ffvii_adaptive);
 +        state = 1;
 +    }
 +    uint64_t dyn_addr, res_addr;
@@ -74,9 +126,9 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +    memcpy(f, res, sizeof f);
 +    // Reject uninitialized, implausible or wrong-type variables.
 +    if (!(f[0] >= 25.f && f[0] <= 200.f && f[1] >= 25.f && f[1] <= 200.f)) return;
-+    memcpy(&bits, &percent, sizeof bits);
++    memcpy(&bits, &ffvii_percent, sizeof bits);
 +    int changed = dyn[0] || dyn[1] || res[0] != bits || res[1] != bits;
-+    if (!changed && applied) return;
++    if (!changed && applied && (!ffvii_adaptive || ffvii_quality_ready)) return;
 +    if (!ffvii_write_pair(dyn_addr, dyn, 0)) {
 +        if (failures++ < 3) LOG("[RED] FF2iOS: dynamic resolution write refused");
 +        return;
@@ -91,9 +143,10 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +    uint32_t verify_res[2], verify_dyn[2];
 +    if (!rd(res_addr, verify_res, sizeof verify_res) || !rd(dyn_addr, verify_dyn, sizeof verify_dyn) ||
 +        verify_res[0] != bits || verify_res[1] != bits || verify_dyn[0] || verify_dyn[1]) return;
-+    if (!applied) {
++    if (!applied || (ffvii_adaptive && !ffvii_quality_ready)) {
 +        applied = 1;
-+        LOG("FF2iOS: internal render %.2f%% verified in both Unreal copies (dynamic resolution off; nominal %.0fp)", percent, percent * 7.2f);
++        ffvii_quality_ready = 1;
++        LOG("FF2iOS: internal render %.2f%% verified in both Unreal copies (dynamic resolution off; nominal %.0fp)", ffvii_percent, ffvii_percent * 7.2f);
 +    }
 +}
 +
@@ -105,3 +158,24 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +    ffvii_render_tick();
      static int state = -1, target, nlog; static uint64_t obj_off; static const char *src;
      if (!state) return;
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -2379,7 +2379,8 @@
+ __attribute__((weak)) void dm_fps_lock_tick(void) {}   // hle_fpslock.c: engine frame limits in game memory (Monster Hunter Rise); graphics unit tests have no host
+ static int g_engine_stub = 1;   // the weak dm_fps_lock_engine's answer, for graphics unit tests (t_nvn sets it)
+ __attribute__((weak)) int dm_fps_lock_engine(void) { return g_engine_stub; }   // hle_fpslock.c: the host writes fps_target into an engine limiter of this main
+ __attribute__((weak)) void dm_ue_cvar_tick(void) {}   // hle_uecvar.c: Unreal's texture streaming pool (profile ue_texture_pool)
++__attribute__((weak)) void dm_ffvii_gpu_sample(double ms, int movie) { (void)ms; (void)movie; }
+ __attribute__((weak)) int dm_movie_hz(void) { return 0; }   // hle_movie.c: the picture rate of the movie playing, 0 when none; graphics unit tests have no movie decoder
+ // Thermal cap (iOS): while the device is thermally serious or worse (NSProcessInfo thermalState >= 2) the frame step holds 30 fps, and it goes back to the cap after the device
+ // has been fair or better for THERMAL_CALM_NS, so it does not flap. At "serious" iOS caps the GPU clock to about a third: Breath of the Wild's vistas (about 3,000 G-buffer draws)
+@@ -2770,7 +2771,8 @@
+         trow(f, "@sub_wall_ms", atomic_exchange(&g_sub_wall_ns, 0) / 1e6); trow(f, "@sub_cpu_ms", atomic_exchange(&g_sub_cpu_ns, 0) / 1e6); trow(f, "@sub_instr", (double)atomic_exchange(&g_sub_instr, 0));
+     } else atomic_store(&g_nvn_ns, 0);
+     g_acq_wait_ns = g_pq_wait_ns = 0;
+     if (f >= 8) { double g = mtl_gpu_ms(f - 8); if (g >= 0) { tpush(3, g); trow(f - 8, "@gpu_ms", g); g_hr[g_hn++ % HRN] = g; }   // GPU time is taken 8 frames late (already completed)
++        dm_ffvii_gpu_sample(g, movie);
+         { lf_rec *r = &g_lf[(f - 8) % LFN]; if (g >= 0 && r->f == f - 8) mtl_ab_gpu(f - 8, g, r->fr); }   // DM_AB phases
+         { lf_rec *r = &g_lf[(f - 8) % LFN];   // long-frame log (on by default, DM_LONGFRAME=0 turns it off): a line is printed only when the whole frame > 20 ms or GPU > 16.7 ms, and it is clearly above recent conditions
+           static int on = -1; if (on < 0) { const char *e = getenv("DM_LONGFRAME"); on = !(e && !strcmp(e, "0")); }
