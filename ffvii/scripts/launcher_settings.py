@@ -13,16 +13,16 @@ def configure_launcher(data, metal4_ready=False):
     ]
     additions.extend([
         choice("DM_FFVII_RENDER_PERCENT","Resolução 3D interna","original",
-               [["original","Original dinâmica (padrão)"],["auto","Adaptativa 612p–1080p (refinada)"],["66.666664","480p — desempenho"],["75","540p"],["85","612p"],["100","720p fixo"],["112.5","810p — experimental"],["125","900p — experimental"],["150","1080p — experimental"]],
-               "Escala real da Unreal. Adaptativa usa 11 níveis, reduz rapidamente sob carga sustentada e recupera a qualidade com margem de segurança; pode reduzir até 612p. Original mantém a dinâmica do jogo. Reinicie o jogo; modos acima de 720p são experimentais.", "Game"),
+               [["original","Original dinâmica (padrão)"],["auto","Adaptativa 480p–1080p (prioriza FPS)"],["66.666664","480p — desempenho"],["75","540p"],["85","612p"],["100","720p fixo"],["112.5","810p — experimental"],["125","900p — experimental"],["150","1080p — experimental"]],
+               "Escala real da Unreal. Adaptativa usa 13 níveis e mede também o custo de apresentação e interpolação; recupera qualidade lentamente e pode reduzir até 480p. Com 60 FPS + UHD + FrameGen, limita o teto a 720p. Original mantém a dinâmica do jogo. Reinicie o jogo; modos acima de 720p são experimentais.", "Game"),
         choice("DM_PRESENT_UPSCALE","Upscaling da imagem","off",
-               [["off","Original / bilinear"],["metalfx","MetalFX Spatial — tela"],["metalfx4k","MetalFX Spatial 4K UHD — experimental"]],
-               "MetalFX Spatial reconstrói a imagem. O modo 4K produz uma textura 3840×2160 antes de reduzi-la para a tela; combine com 30 ou 60 FPS reais. Não altera a resolução 3D; combine com geração de quadros MetalFX 2× para tentar 120 FPS. Pode reduzir desempenho. Reinicie o jogo.", "Game"),
+               [["off","Original / bilinear"],["metalfx","MetalFX Spatial — tela"],["metalfx4k","MetalFX Spatial 4K UHD — fixo"],["metalfxauto","MetalFX Spatial 4K adaptativo — fluidez"]],
+               "MetalFX Spatial reconstrói a imagem. O modo 4K produz uma textura 3840×2160 antes de reduzi-la para a tela; combine com 30 ou 60 FPS reais. Não altera a resolução 3D; combine com geração de quadros MetalFX 2× para tentar 120 FPS. O 4K adaptativo começa em UHD e, com resolução 3D adaptativa, pode baixar uma vez para a resolução física da tela sob carga sustentada; o 4K fixo não muda. Reinicie o jogo.", "Game"),
     ])
     additions.extend([
         choice("DM_FRAMEGEN","Geração de quadros MetalFX","0",
                [["0","Desligada — quadros reais"],["1","2× — 30→60 / 60→120 FPS (experimental)"]],
-               "Para 4K 120 selecione resolução 3D adaptativa + MetalFX Spatial 4K UHD + 60 FPS + 2×; a escala fixa de 1080p pode saturar a GPU. Interpola quadros de verdade; depende da GPU, cadência e tela de 120 Hz. Pode pausar se houver quedas. Reinicie o jogo.", "Game"),
+               "Para fluidez selecione resolução 3D adaptativa + MetalFX Spatial 4K adaptativo + 60 FPS + 2×. O 4K fixo é mais pesado e não garante 120 FPS. Interpola quadros de verdade; depende da GPU, cadência e tela de 120 Hz. Pode pausar se houver quedas. Reinicie o jogo.", "Game"),
         choice("DM_NVN_BARRIER","Sincronização de passes Metal","full",
                [["full","Completa (compatibilidade)"],["game","Barreiras do jogo (experimental)"]],
                "Permite sobrepor trabalho de vértices e fragmentos entre passes quando a sincronização NVN permite. Teste isoladamente; volte à completa se notar artefatos."),

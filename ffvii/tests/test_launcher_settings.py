@@ -22,7 +22,7 @@ class TestLauncher(unittest.TestCase):
         self.assertEqual(res["default"],"original")
         self.assertEqual([x[0] for x in res["options"]],["original","auto","66.666664","75","85","100","112.5","125","150"])
         self.assertEqual(rows["DM_PRESENT_UPSCALE"]["default"],"off")
-        self.assertEqual([x[0] for x in rows["DM_PRESENT_UPSCALE"]["options"]],["off","metalfx","metalfx4k"])
+        self.assertEqual([x[0] for x in rows["DM_PRESENT_UPSCALE"]["options"]],["off","metalfx","metalfx4k","metalfxauto"])
     def test_framegen_opt_in(self):
         rows={r["env"]:r for r in configure_launcher({"game":"01004BC0166CC000","settings":[]})["settings"]}
         self.assertEqual(rows["DM_FRAMEGEN"]["default"],"0")

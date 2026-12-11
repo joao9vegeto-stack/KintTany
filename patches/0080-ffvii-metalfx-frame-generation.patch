@@ -19,17 +19,25 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +            MLOG("FF2iOS UHD: MetalFX Spatial encoded %lux%lu -> %lux%lu; drawable %lux%lu",
                  (unsigned long)r[2], (unsigned long)r[3], (unsigned long)up.width, (unsigned long)up.height,
                  (unsigned long)dst.width, (unsigned long)dst.height);
-@@ -19064,5 +19064,8 @@
+@@ -19064,5 +19064,16 @@
      n[fx] = 0;
  }
 -static double g_link_it_tin;   // Enqueue time of the frame the display-link callback is presenting (read and written only on the display-link thread)
 +static int fg_on(void);
++static _Atomic double g_ffvii_present_ms, g_ffvii_snapshot_ms;
++static void ffvii_cost_note(_Atomic double *slot, double ms) {
++    if (!(ms > 0.0 && ms < 100.0)) return;
++    double previous = atomic_load(slot);
++    atomic_store(slot, previous > 0.0 ? previous * 0.95 + ms * 0.05 : ms);
++}
++double mtl_ffvii_present_ms(void) { return atomic_load(&g_ffvii_present_ms); }
++double mtl_ffvii_snapshot_ms(void) { return atomic_load(&g_ffvii_snapshot_ms); }
 +static _Atomic uint64_t g_ffvii_real_shown, g_ffvii_gen_shown;
 +static int g_fg_owing; // only the display callback sets this; separate from the game's ticket
 +static double g_link_it_tin;   // Enqueue time of the frame the display-link callback is presenting (read and written only on the display-link thread)
  // External presents wait on g_q4, but diagnostic readback can use another queue. Wait for the producer before any read of that frame.
  static id<MTLSharedEvent> g_ext_ev;
-@@ -19145,5 +19148,8 @@
+@@ -19145,5 +19156,8 @@
      if (!supplied) g_drawable_ns += now_ns() - dt0;
      if (!dr) return 0;
 -    int alloc_i = (int)(ticket % 3);
@@ -39,14 +47,15 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    int alloc_i = (int)(present_seq % 3);
      if (g_present_alloc_fence[alloc_i]) {
          pthread_mutex_lock(&g_pq_mu);
-@@ -19163,5 +19169,5 @@
+@@ -19163,5 +19177,6 @@
      [o addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
          if (f.error) { MLOG("[RED] display command buffer error: %s", f.error.description.UTF8String); gpu_lost_check(f.error, "display"); }
 -        pthread_mutex_lock(&g_pq_mu); if (ticket > g_pq_done) g_pq_done = ticket; if (ticket > g_present_alloc_done[alloc_i]) g_present_alloc_done[alloc_i] = ticket; g_pq_inflight--; pthread_cond_broadcast(&g_pq_cv);
++        if (!f.error) ffvii_cost_note(&g_ffvii_present_ms, (f.GPUEndTime - f.GPUStartTime) * 1000.0);
 +        pthread_mutex_lock(&g_pq_mu); if (ticket > g_pq_done) g_pq_done = ticket; if (present_seq > g_present_alloc_done[alloc_i]) g_present_alloc_done[alloc_i] = present_seq; g_pq_inflight--; pthread_cond_broadcast(&g_pq_cv);
          NSArray *retire = nil; if (!g_pq_inflight && g_ext_retire.count) { retire = g_ext_retire; g_ext_retire = nil; }   // every present committed before their release has completed
          present_gpu_note(f.GPUEndTime - f.GPUStartTime, fx_kind); pthread_mutex_unlock(&g_pq_mu);
-@@ -19187,14 +19193,18 @@
+@@ -19187,14 +19202,18 @@
      }
      [g_q4 signalDrawable:dr];
 -    g_present_alloc_fence[alloc_i] = ticket;
@@ -71,14 +80,14 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    }];
      // Each frame is displayed for at least one present period: when the GPU completion time jitters around a 120 Hz refresh boundary, the paired "25 ms + 8.33 ms" stutter no longer appears
      if (target_ts > 0) [dr present];
-@@ -19211,5 +19221,5 @@
+@@ -19211,5 +19230,5 @@
  // are necessarily ordered after that blit on the GPU queue.
  #define PQ 8
 -typedef struct { tex_t t; double period; uint64_t frame; int crop[4]; double t_in; uint64_t ev_val, snap_v, sub_v; } pq_item;   // snap_v: the snapshot copy this present shows (snap_commit_wait); sub_v: the submissions a present of the game's own texture follows (sub_commit_wait)   // t_in: the time the game handed this frame into the present queue (CACurrentMediaTime); ev_val: see g_ext_ev
 +typedef struct { tex_t t; double period; uint64_t frame; int crop[4]; double t_in; uint64_t ev_val, snap_v, sub_v, gen; } pq_item;   // snap_v: the snapshot copy this present shows (snap_commit_wait); sub_v: the submissions a present of the game's own texture follows (sub_commit_wait)   // t_in: the time the game handed this frame into the present queue (CACurrentMediaTime); ev_val: see g_ext_ev
  // External producer (the Vulkan layer, dm/gfx/vk) renders on its own queue and signals this event when a frame's rendering is done: the present of that frame waits for the value on g_q4
  static void ext_wait(uint64_t v) { if (v && g_ext_ev) [g_q4 waitForEvent:g_ext_ev value:v]; }
-@@ -19217,5 +19227,14 @@
+@@ -19217,5 +19236,14 @@
  static pq_item g_pq[PQ];
  static uint64_t g_pq_in;
 -static double g_link_vperiod, g_link_vhalf;   // virtual ticks (link_range): seconds per counted tick (0 = every callback is a tick) and half a refresh of the screen
@@ -94,7 +103,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +static _Atomic double g_fg_tick;
  
  @interface NvMetalDisplayLinkDelegate : NSObject <CAMetalDisplayLinkDelegate>
-@@ -19301,5 +19320,18 @@
+@@ -19301,5 +19329,18 @@
      if (!g_dm_present_link || g_rescue_mode) { pthread_mutex_unlock(&g_pq_mu); return; }
      // Keep a multi-tick frame on screen until its hold ends, even if the next frame is already queued.
 -    const int hold = g_link_hold_until > 0 && tick_time < g_link_hold_until - 0.002;
@@ -114,7 +123,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    const int hold = g_link_hold_until > 0 && tick_time < g_link_hold_until - 0.002;
      // The late latch (nvn_link_latch.h): wait briefly for the woken acquire's present (g_pq_mu is released while waiting, so present_enqueue can queue it; a present that
      // finds the queue full waits for this callback, and the wait is bounded). Not with present snapshots, which run the game a frame ahead of the screen on purpose.
-@@ -19328,5 +19360,8 @@
+@@ -19328,5 +19369,8 @@
          }
      }
 -    if (g_pq_read == g_pq_in) { g_link_empty++; pthread_mutex_unlock(&g_pq_mu); return; }
@@ -124,7 +133,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +        pthread_mutex_unlock(&g_pq_mu); return; }
      if (hold) { g_link_held++; pthread_mutex_unlock(&g_pq_mu); return; }
      uint64_t first = g_pq_read + 1, ticket = g_pq_in;
-@@ -19336,5 +19371,13 @@
+@@ -19336,5 +19380,13 @@
      static int fifo = -1; if (fifo < 0) { const char *e = getenv("DM_PRESENT_FIFO"); fifo = !(e && !strcmp(e, "0")); MLOG("display link: %s", fifo ? "frames in order, at most one behind" : "the newest frame each tick (DM_PRESENT_FIFO=0)"); }
      if (fifo && ticket > first) ticket = ticket - first >= 2 ? g_pq_in - 1 : first;
 -    pq_item it = g_pq[(ticket - 1) % PQ]; g_link_it_tin = it.t_in;
@@ -139,7 +148,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    }
      g_pq_read = ticket;
      if (ticket > first) { g_link_dropped += ticket - first; for (uint64_t k = first; k < ticket; k++) { g_pres[k % PRING] = (pres_ent){k, -1}; mtl_tex_unpin(g_pq[(k-1)%PQ].t.serial); } }   // Old frames merged and dropped are recorded as "not presented", so the present statistics honestly count them as dropped frames
-@@ -19356,5 +19399,8 @@
+@@ -19356,5 +19408,8 @@
      int submitted;
      ext_wait(it.ev_val); snap_commit_wait(it.snap_v); sub_commit_wait(it.sub_v);
 -    @autoreleasepool { submitted = present_now(&it.t, it.period, it.frame, ticket, it.crop, it.ev_val, update.drawable, update.targetPresentationTimestamp); mtl_tex_unpin(it.t.serial); }
@@ -149,7 +158,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    if (submitted && gen) { pthread_mutex_lock(&g_pq_mu); g_fg_owe = it; g_fg_owe_tk = ticket; g_fg_owe_at = tick_time + it.period / 2; g_fg_owed = 1; pthread_mutex_unlock(&g_pq_mu); }
      g_link_hold_until = submitted && hold_ticks >= 2 ? tick_time + hold_ticks * tick_period : 0;
      if (!submitted) {
-@@ -19448,5 +19494,6 @@
+@@ -19448,5 +19503,6 @@
      if (g_rescue_mode) want = 0;
      pthread_mutex_unlock(&g_pq_mu);
 -    if (want && mtl_fps_target() == 30 && link_30hz()) want = 3;   // Power-saving mode: display link at 30 Hz
@@ -157,7 +166,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    if (want && fg_on() && mtl_fps_target() == 60 && front_screen_max_fps() >= 120) want = 2;
      if (want) front_screen_match(want == 3 ? 30 : want == 2 ? 120 : 60);   // the game's rate: a variable-refresh screen goes to a fixed-rate mode at a multiple where it has one
      static int vrr_was; int vrr = want == 1 && link_vrr_120();   // variable-refresh fullscreen that kept its mode: the 120 Hz link paces the 60 (link_vrr_120)
-@@ -19478,6 +19525,7 @@
+@@ -19478,6 +19534,7 @@
  // waiting as-is for "the present queue to empty" would wait forever, the enter-background callback would not return, and the system would kill the process (the process disappears within 22 seconds after switching to another App).
  // These frames will not be seen anyway: discard them directly (accounted as dropped frames) and only wait for the one present already submitted to the GPU to finish.
 -static void present_drop_for_suspend(void) {
@@ -167,7 +176,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    g_fg_owed = 0; atomic_store(&g_fg_shed, 1);
      if (g_link_owns_layer) {
          uint64_t n = g_pq_in - g_pq_read;
-@@ -19503,5 +19551,6 @@
+@@ -19503,5 +19560,6 @@
          if (g_present_stop) { pthread_mutex_unlock(&g_pq_mu); break; }
          pq_item it = g_pq[g_pq_read % PQ];
 -        uint64_t ticket = ++g_pq_read; g_classic_busy = 1;
@@ -175,7 +184,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +        g_fg_owed = 0;
          pthread_mutex_unlock(&g_pq_mu);
          int submitted;
-@@ -19577,18 +19626,206 @@
+@@ -19577,18 +19635,206 @@
  #define SNAP_MAX 4
  // old: the slot's texture before the presented size or format last changed, resident until the slot's next use (snap_take)
 -static struct { id<MTLTexture> tex, old; uint64_t serial; _Atomic uint64_t ticket, ev; } g_snap[SNAP_MAX];
@@ -392,14 +401,14 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +}
  static void snap_commit_wait(uint64_t v) { if (v) rec_note_wait(&g_snap_cmt, v); }
  static void snap_drain(void) {
-@@ -19613,5 +19850,5 @@
+@@ -19613,5 +19859,5 @@
  }
  // Copy the presented texture into the next ring slot; returns the slot's serial (0 = no snapshot: the game's texture is presented as before)
 -static uint64_t snap_take(const tex_t *t) {
 +static uint64_t snap_take(const tex_t *t, double period, const int crop[4]) {
      int k = (int)(atomic_load(&g_snap_next) % (uint64_t)g_snap_n);
      pthread_mutex_lock(&g_pq_mu); int busy = atomic_load(&g_snap[k].ticket) > g_pq_done; pthread_mutex_unlock(&g_pq_mu);
-@@ -19620,5 +19857,8 @@
+@@ -19620,5 +19866,8 @@
      // The texture this slot held before it was last replaced: every present that read it had been committed when the replacing copy was (the busy check then), and the queue
      // signals g_snap_ev only after all work committed before the signal, so those presents have run and it can leave the residency set
 -    if (g_snap[k].old) { [g_snap_res removeAllocation:g_snap[k].old]; [g_snap_res commit]; g_snap[k].old = nil; }
@@ -409,7 +418,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    g_snap[k].gen_ok = 0;
      id<MTLTexture> src = tex_mtl(t); if (!src) return 0;
      // The copy reads the source before present_now runs, so it needs the same commit as present_now: a window texture presented before any submission has used it was made just
-@@ -19654,6 +19894,17 @@
+@@ -19654,6 +19903,17 @@
      [ce copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(src.width, src.height, 1) toTexture:dst destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
      [ce barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:resource_vis()];   // the game's next writes to its texture come after the copy
 -    [ce endEncoding]; cb_end(cb, nil);
@@ -429,7 +438,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    uint64_t v = ++g_snap_v;
      if (rec_on() && g_rb_started) {   // a block of the encode thread's queue, behind the frame's work (see above)
          if (on_sub_thread()) rec_publish();   // what the submitting thread recorded outside a submission goes first
-@@ -19693,5 +19944,6 @@
+@@ -19693,5 +19953,6 @@
      if (!ev_val && mtl_snap_on()) {
          slot = (int)(atomic_load(&g_snap_next) % (uint64_t)g_snap_n);
 -        if ((ss = snap_take(t))) { memset(&snap, 0, sizeof snap); snap.magic = MAGIC('T', 'E', 'X', 0); snap.serial = ss; t = &snap; }
@@ -437,7 +446,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +        if ((ss = snap_take(t, period, crop))) { memset(&snap, 0, sizeof snap); snap.magic = MAGIC('T', 'E', 'X', 0); snap.serial = ss; t = &snap; }
      }
      if (t->serial < EXT_SERIAL) mtl_tex_pin(t->serial);   // an external texture is the present path's until mtl_ext_tex_release, which waits for its presents (the unpins find no pin)
-@@ -19700,11 +19952,24 @@
+@@ -19700,11 +19961,24 @@
      pq_item *it = &g_pq[g_pq_in % PQ]; *it = (pq_item){*t, period, atomic_load(&g_cur_frame), {0}, CACurrentMediaTime(), ev_val, ss ? g_snap[slot].ev : 0, !ss && !ev_val && on_sub_thread() ? g_fence : 0};
      if (crop) memcpy(it->crop, crop, sizeof it->crop);   // The current frame's state is enqueued with the ticket number, rather than reading the mutable window late on the present thread
 -    uint64_t tk = ++g_pq_in;
@@ -466,7 +475,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    // A snapshot present returns its ticket and, in *copy, its copy: the game's next acquire of this texture waits for the copy (mtl_present_wait_texture), not for the screen
      return tk;
  }
-@@ -20207,6 +20472,20 @@
+@@ -20207,6 +20481,20 @@
      res_remove(g_fx_present.in); res_remove(g_fx_present.out);
      g_fx_present = (fx_state){0};
 -    g_fx_mode = -1;
@@ -489,7 +498,7 @@ index e7f608c00d9bb099d0db56d50825962b71158698..4ad0991eb04e0eb0186e95814668ef2d
 +    for (int i = 0; i < UP_MFX_SCALERS; i++) {
          res_remove(g_up_mfx[i].in);
          res_remove(g_up_mfx[i].out);
-@@ -20232,9 +20511,13 @@
+@@ -20232,9 +20520,13 @@
      g_alloc_n = g_alloc_cur = 0;
      for (int i = 0; i < SNAP_MAX; i++) {
 -        g_snap[i].tex = nil; g_snap[i].old = nil;

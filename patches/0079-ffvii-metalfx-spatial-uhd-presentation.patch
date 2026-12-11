@@ -11,7 +11,7 @@ Issue: FF2iOS user requests 4K output at selectable 30/60 real FPS; frame interp
 diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
 --- a/dm/gfx/nvn/nvn_mtl.m
 +++ b/dm/gfx/nvn/nvn_mtl.m
-@@ -18384,21 +18384,33 @@
+@@ -18384,21 +18384,35 @@
  static fx_state g_fx_present;   // only the present thread encodes or replaces the scaler
  static id<MTL4Compiler> g_fx_comp;
  static int g_fx_mode = -1;   // 1 = metalfx, 0 = off
@@ -26,14 +26,16 @@ diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
 -    return g_fx_mode = v;
 -}
 -// MetalFX scales the content (cw x ch) to its rectangle on the canvas (vp) when the rectangle is at least as large in both directions and larger in one
-+    if (e && (!strcmp(e, "metalfx") || !strcmp(e, "1") || !strcmp(e, "metalfx4k"))) v = 1;
++    if (e && (!strcmp(e, "metalfx") || !strcmp(e, "1") || !strcmp(e, "metalfx4k") || !strcmp(e, "metalfxauto"))) v = 1;
 +    else if (e && (!strcmp(e, "off") || !strcmp(e, "0"))) v = 0;
-+    else if (e && *e) MLOG("[RED] DM_PRESENT_UPSCALE=%s: metalfx, metalfx4k or off; keeping %s", e, v ? "metalfx" : "off");
++    else if (e && *e) MLOG("[RED] DM_PRESENT_UPSCALE=%s: metalfx, metalfx4k, metalfxauto or off; keeping %s", e, v ? "metalfx" : "off");
 +    if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG("present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly"); v = 0; }
 +    MLOG("present upscaling (DM_PRESENT_UPSCALE): %s", v ? "metalfx, MetalFX's spatial scaler where the picture is shown larger than the game renders it" : "off, bilinear");
 +    return g_fx_mode = v;
 +}
 +// MetalFX scales the content (cw x ch) to its rectangle on the canvas (vp) when the rectangle is at least as large in both directions and larger in one
++static _Atomic int g_ffvii_uhd_reduced;
++void mtl_ffvii_reduce_uhd(void) { atomic_store(&g_ffvii_uhd_reduced, 1); }
 +// FFVII_UHD_POLICY_BEGIN
 +static int ffvii_uhd_eligible(unsigned long cw, unsigned long ch, double vw, double vh) {
 +    // A 16:9 picture only. Other aspect ratios keep the original fit/scaler.
@@ -53,7 +55,7 @@ diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
  // A texture of the scaler's own (private, resident), made on first use; nil when it cannot be made
  static id<MTLTexture> fx_tex(__strong id<MTLTexture> *slot, MTLPixelFormat pf, NSUInteger w, NSUInteger h, MTLTextureUsage usage, NSString *label) {
      if (*slot) return *slot;
-@@ -18678,18 +18690,35 @@
+@@ -18678,18 +18692,37 @@
      double dw = dst.width, dh = dst.height;
      MTLViewport vp = present_fit(src, dw, dh);
      int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
@@ -72,7 +74,9 @@ diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
 +    // The same present pass then samples the UHD texture into the physical
 +    // drawable, preserving the original crop, orientation and letterbox.
 +    const char *mode = fx == &g_fx_present ? getenv("DM_PRESENT_UPSCALE") : NULL;
-+    int uhd_requested = mode && !strcmp(mode, "metalfx4k");
++    int automatic = mode && !strcmp(mode, "metalfxauto");
++    int uhd_requested = (mode && !strcmp(mode, "metalfx4k")) ||
++                        (automatic && !atomic_load(&g_ffvii_uhd_reduced));
 +    int uhd = uhd_requested && ffvii_uhd_eligible(r[2], r[3], vp.width, vp.height);
 +    MTLViewport scale_vp = vp;
 +    if (uhd) scale_vp = (MTLViewport){0, 0, 3840, 2160, 0, 1};

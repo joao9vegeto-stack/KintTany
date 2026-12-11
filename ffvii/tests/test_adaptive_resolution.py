@@ -12,6 +12,9 @@ static void samples(ffvii_quality_t *q, double ms, int n) {
     while (n--) ffvii_quality_sample(q, ms, 13.0);
 }
 int main(void) {
+    assert(ffvii_game_budget(8.0, 1000.0/60.0, 4.46, 5.61, 1) == 2.0);
+    assert(ffvii_game_budget(8.0, 1000.0/60.0, 2.0, 2.0, 1) == 8.0);
+    assert(ffvii_game_budget(13.0, 1000.0/60.0, 3.0, 0.0, 0) > 12.6);
     ffvii_quality_t q={.index=10};
     samples(&q,25,30); assert(q.index==8);
     samples(&q,25,45); assert(q.index==8);
@@ -20,7 +23,7 @@ int main(void) {
     samples(&q,25,75); assert(q.index==2);
     samples(&q,25,75); assert(q.index==0);
     samples(&q,25,75); assert(q.index==0);
-    samples(&q,8,210); assert(q.index==0);
+    samples(&q,8,450); assert(q.index==0);
     samples(&q,8,30); assert(q.index==1);
     samples(&q,8,45); assert(q.index==1);
     samples(&q,8,29); samples(&q,200,1); assert(q.index==1);
@@ -28,6 +31,9 @@ int main(void) {
     samples(&q,14,30); assert(q.index==1);
     samples(&q,14,30); assert(q.index==0);
     samples(&q,-1,200); assert(q.index==0);
+    ffvii_quality_t capped={.index=5,.ceiling=5};
+    samples(&capped,2,2000); assert(capped.index==5);
+    samples(&capped,25,300); assert(capped.index==0);
     return 0;
 }
 '''

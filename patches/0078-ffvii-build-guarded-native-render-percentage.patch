@@ -11,7 +11,7 @@ Issue: FF2iOS device log 20261210-221728 and user request for adjustable interna
 diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 --- a/dm/host/hle_uecvar.c
 +++ b/dm/host/hle_uecvar.c
-@@ -14,10 +14,156 @@
+@@ -14,10 +14,181 @@
      return 0;
  }
  
@@ -41,16 +41,22 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +                    (vm_offset_t)(uintptr_t)pair, sizeof pair) == KERN_SUCCESS;
 +}
 +// FFVII_ADAPTIVE_POLICY_BEGIN
-+#define FFVII_SCALE_MAX 10
-+static const float ffvii_scales[] = {85.f,90.f,95.f,100.f,105.f,110.f,115.f,120.f,125.f,137.5f,150.f};
-+typedef struct { int index, count, high, severe, low, hot, quiet, settle; } ffvii_quality_t;
++#define FFVII_SCALE_MAX 12
++static const float ffvii_scales[] = {66.666664f,75.f,85.f,90.f,95.f,100.f,105.f,110.f,115.f,120.f,125.f,137.5f,150.f};
++typedef struct { int index, count, high, severe, low, hot, quiet, settle, ceiling; } ffvii_quality_t;
++static double ffvii_game_budget(double nominal, double frame_ms, double present, double snap, int gen) {
++    double available = frame_ms - 1.0 - present * (gen ? 2.0 : 1.0) - snap;
++    if (available < 2.0) available = 2.0;
++    return available < nominal ? available : nominal;
++}
 +static int ffvii_quality_sample(ffvii_quality_t *q, double ms, double budget) {
 +    if (!(ms > 0.0 && ms < 1000.0)) return 0;
 +    if (q->settle > 0) { q->settle--; return 0; }
 +    q->count++;
 +    q->high += ms > budget;
 +    q->severe += ms > budget * 1.25;
-+    double ratio = q->index < FFVII_SCALE_MAX ? (double)ffvii_scales[q->index+1]/ffvii_scales[q->index] : 1.0;
++    int ceiling = q->ceiling > 0 ? q->ceiling : FFVII_SCALE_MAX;
++    double ratio = q->index < ceiling ? (double)ffvii_scales[q->index+1]/ffvii_scales[q->index] : 1.0;
 +    q->low += ms < budget * 0.85 / (ratio * ratio);
 +    if (q->count < 30) return 0;
 +    int old = q->index;
@@ -62,7 +68,7 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +        if (++q->hot >= 2) { if (q->index > 0) q->index--; q->hot = 0; }
 +    } else if (q->low >= 27) {
 +        q->hot = 0;
-+        if (++q->quiet >= 8) { if (q->index < FFVII_SCALE_MAX) q->index++; q->quiet = 0; }
++        if (++q->quiet >= 16) { if (q->index < ceiling) q->index++; q->quiet = 0; }
 +    } else q->hot = q->quiet = 0;
 +    q->count = q->high = q->severe = q->low = 0;
 +    if (q->index != old) { q->settle = 45; return 1; }
@@ -71,7 +77,12 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +// FFVII_ADAPTIVE_POLICY_END
 +static ffvii_quality_t ffvii_quality;
 +static int ffvii_adaptive, ffvii_quality_ready;
-+static double ffvii_budget;
++static double ffvii_budget, ffvii_frame_ms;
++static int ffvii_gen, ffvii_auto_uhd, ffvii_uhd_lowered;
++// The renderer owns these atomics. Weak fallbacks keep host-only tests linkable.
++__attribute__((weak)) double mtl_ffvii_present_ms(void) { return 0.0; }
++__attribute__((weak)) double mtl_ffvii_snapshot_ms(void) { return 0.0; }
++__attribute__((weak)) void mtl_ffvii_reduce_uhd(void) {}
 +static float ffvii_percent;
 +void dm_ffvii_gpu_sample(double ms, int movie) {
 +    if (!ffvii_adaptive || !ffvii_quality_ready) return;
@@ -81,10 +92,21 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +        ffvii_quality.settle = 45;
 +        return;
 +    }
-+    if (ffvii_quality_sample(&ffvii_quality, ms, ffvii_budget)) {
++    double present = mtl_ffvii_present_ms(), snap = mtl_ffvii_snapshot_ms();
++    double budget = ffvii_game_budget(ffvii_budget, ffvii_frame_ms, present, snap, ffvii_gen);
++    if (ffvii_quality_sample(&ffvii_quality, ms, budget)) {
++        // If UHD costs force the scene down to 612p, prefer the physical
++        // viewport in the new automatic mode. One transition per game run:
++        // no repeated scaler reallocations and no hidden change to fixed UHD.
++        if (ffvii_auto_uhd && !ffvii_uhd_lowered && ffvii_quality.index <= 2 && ms > budget) {
++            ffvii_uhd_lowered = 1;
++            mtl_ffvii_reduce_uhd();
++            ffvii_quality.settle = 120;
++            LOG("FF2iOS: automatic MetalFX switched to physical viewport to recover frame budget");
++        }
 +        ffvii_percent = ffvii_scales[ffvii_quality.index];
 +        ffvii_quality_ready = 0;
-+        LOG("FF2iOS: adaptive GPU %.2f ms, budget %.2f ms; request %.2f%%", ms, ffvii_budget, ffvii_percent);
++        LOG("FF2iOS: adaptive GPU %.2f ms, budget %.2f ms (present %.2f, snapshot %.2f); request %.2f%%", ms, budget, present, snap, ffvii_percent);
 +    }
 +}
 +
@@ -106,10 +128,13 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +            ffvii_adaptive = 1;
 +            const char *fg = getenv("DM_FRAMEGEN"), *up = getenv("DM_PRESENT_UPSCALE");
 +            int gen = fg && !strcmp(fg, "1");
-+            int uhd = up && !strcmp(up, "metalfx4k");
++            ffvii_auto_uhd = up && !strcmp(up, "metalfxauto");
++            int uhd = (up && !strcmp(up, "metalfx4k")) || ffvii_auto_uhd;
++            ffvii_gen = gen; ffvii_frame_ms = sixty ? 1000.0/60.0 : 1000.0/30.0;
 +            ffvii_budget = sixty ? (gen ? (uhd ? 8.0 : 10.0) : (uhd ? 10.0 : 13.0)) :
 +                                  (gen ? (uhd ? 21.0 : 24.0) : (uhd ? 25.0 : 28.0));
-+            ffvii_quality.index = sixty ? (gen || uhd ? 3 : 7) : (gen && uhd ? 8 : FFVII_SCALE_MAX);
++            ffvii_quality.ceiling = sixty && gen && uhd ? 5 : FFVII_SCALE_MAX;
++            ffvii_quality.index = sixty ? (gen || uhd ? 3 : 9) : (gen && uhd ? 10 : FFVII_SCALE_MAX);
 +            LOG("FF2iOS: adaptive GPU budget %.1f ms (UHD=%d, framegen=%d)", ffvii_budget, uhd, gen);
 +            ffvii_quality.settle = 90;
 +            ffvii_percent = ffvii_scales[ffvii_quality.index];
