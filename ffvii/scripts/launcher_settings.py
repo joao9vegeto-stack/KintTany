@@ -16,8 +16,8 @@ def configure_launcher(data, metal4_ready=False):
                [["original","Original dinâmica (padrão)"],["auto","Adaptativa 612p–1080p (refinada)"],["66.666664","480p — desempenho"],["75","540p"],["85","612p"],["100","720p fixo"],["112.5","810p — experimental"],["125","900p — experimental"],["150","1080p — experimental"]],
                "Escala real da Unreal. Adaptativa usa 11 níveis, reduz rapidamente sob carga sustentada e recupera a qualidade com margem de segurança; pode reduzir até 612p. Original mantém a dinâmica do jogo. Reinicie o jogo; modos acima de 720p são experimentais.", "Game"),
         choice("DM_PRESENT_UPSCALE","Upscaling da imagem","off",
-               [["off","Original / bilinear"],["metalfx","MetalFX espacial"]],
-               "Melhora a ampliação da imagem quando a saída é maior que o buffer do jogo; não altera a resolução 3D. Reinicie o jogo.", "Game"),
+               [["off","Original / bilinear"],["metalfx","MetalFX Spatial — tela"],["metalfx4k","MetalFX Spatial 4K UHD — experimental"]],
+               "MetalFX Spatial reconstrói a imagem. O modo 4K produz uma textura 3840×2160 antes de reduzi-la para a tela; combine com 30 ou 60 FPS reais. Não altera a resolução 3D e não gera quadros. Pode reduzir desempenho. Reinicie o jogo.", "Game"),
     ])
     additions.extend([
         choice("DM_NVN_BARRIER","Sincronização de passes Metal","full",

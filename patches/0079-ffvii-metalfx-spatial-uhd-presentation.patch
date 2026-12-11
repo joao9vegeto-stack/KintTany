@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FF2iOS integration <ffvii@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 03:30:00 +0000
+Subject: [PATCH] FF2iOS: experimental actual UHD MetalFX spatial output
+
+Upstream-Status: fork-only
+Reason: Produce an actual 3840x2160 intermediate image through the existing MetalFX Spatial scaler and sample it into the physical drawable, opt-in only.
+Issue: FF2iOS user requests 4K output at selectable 30/60 real FPS; frame interpolation is a separate dependency.
+
+---
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -18384,21 +18384,33 @@
+ static fx_state g_fx_present;   // only the present thread encodes or replaces the scaler
+ static id<MTL4Compiler> g_fx_comp;
+ static int g_fx_mode = -1;   // 1 = metalfx, 0 = off
+ static int fx_mode(void) {
+     if (g_fx_mode >= 0) return g_fx_mode;
+     const char *e = getenv("DM_PRESENT_UPSCALE"); int v = 0;
+-    if (e && (!strcmp(e, "metalfx") || !strcmp(e, "1"))) v = 1;
+-    else if (e && (!strcmp(e, "off") || !strcmp(e, "0"))) v = 0;
+-    else if (e && *e) MLOG("[RED] DM_PRESENT_UPSCALE=%s: metalfx or off; keeping %s", e, v ? "metalfx" : "off");
+-    if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG("present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly"); v = 0; }
+-    MLOG("present upscaling (DM_PRESENT_UPSCALE): %s", v ? "metalfx, MetalFX's spatial scaler where the picture is shown larger than the game renders it" : "off, bilinear");
+-    return g_fx_mode = v;
+-}
+-// MetalFX scales the content (cw x ch) to its rectangle on the canvas (vp) when the rectangle is at least as large in both directions and larger in one
++    if (e && (!strcmp(e, "metalfx") || !strcmp(e, "1") || !strcmp(e, "metalfx4k"))) v = 1;
++    else if (e && (!strcmp(e, "off") || !strcmp(e, "0"))) v = 0;
++    else if (e && *e) MLOG("[RED] DM_PRESENT_UPSCALE=%s: metalfx, metalfx4k or off; keeping %s", e, v ? "metalfx" : "off");
++    if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG("present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly"); v = 0; }
++    MLOG("present upscaling (DM_PRESENT_UPSCALE): %s", v ? "metalfx, MetalFX's spatial scaler where the picture is shown larger than the game renders it" : "off, bilinear");
++    return g_fx_mode = v;
++}
++// MetalFX scales the content (cw x ch) to its rectangle on the canvas (vp) when the rectangle is at least as large in both directions and larger in one
++// FFVII_UHD_POLICY_BEGIN
++static int ffvii_uhd_eligible(unsigned long cw, unsigned long ch, double vw, double vh) {
++    // A 16:9 picture only. Other aspect ratios keep the original fit/scaler.
++    // Never stretch a cropped movie or allocate a larger texture on a TV
++    // whose viewport is already larger than UHD.
++    return cw && ch && cw <= 3840 && ch <= 2160 &&
++           (cw < 3840 || ch < 2160) &&
++           vw > 0 && vh > 0 && vw <= 3840 && vh <= 2160 &&
++           (double)cw/ch >= 1.75 && (double)cw/ch <= 1.80 &&
++           vw/vh >= 1.75 && vw/vh <= 1.80;
++}
++// FFVII_UHD_POLICY_END
+ static int fx_wanted(MTLViewport vp, NSUInteger cw, NSUInteger ch) {
+     NSUInteger w = (NSUInteger)vp.width, h = (NSUInteger)vp.height;
+     return cw && ch && w >= cw && h >= ch && (w > cw || h > ch);
+ }
+ // A texture of the scaler's own (private, resident), made on first use; nil when it cannot be made
+ static id<MTLTexture> fx_tex(__strong id<MTLTexture> *slot, MTLPixelFormat pf, NSUInteger w, NSUInteger h, MTLTextureUsage usage, NSString *label) {
+     if (*slot) return *slot;
+@@ -18678,18 +18690,35 @@
+     double dw = dst.width, dh = dst.height;
+     MTLViewport vp = present_fit(src, dw, dh);
+     int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
+     int flipped = atomic_load_explicit(&g_origin_ll, memory_order_relaxed), wrote = 0;
+     static int direct_ok = -1; if (direct_ok < 0) { const char *e = getenv("DM_FX_DIRECT"); direct_ok = !(e && !strcmp(e, "0")); }
+     // The picture fills dst unflipped: MetalFX may write dst itself, as the pass would only copy its output 1:1 (fx_encode)
+-    id<MTLTexture> tex = present_raw_src(src), up = fx ? fx_encode(fx, cb, tex, r, vp, dst.pixelFormat, fx == &g_fx_present, direct_ok && full && !flipped ? dst : nil, &wrote) : nil;
+-    if (wrote) return PRESENT_METALFX;
+-    if (up && fx == &g_fx_present) { static int once; if (!once++)
+-        MLOG("present upscaling: the present pass draws MetalFX's output into the drawable: %s (drawable %lux%lu format %lu usage %#lx, picture %lux%lu)",
+-             !direct_ok ? "DM_FX_DIRECT=0" : !full ? "the picture does not fill it" : flipped ? "the lower-left origin flips it" : "the scaler cannot write it",
+-             (unsigned long)dst.width, (unsigned long)dst.height, (unsigned long)dst.pixelFormat, (unsigned long)dst.usage, (unsigned long)up.width, (unsigned long)up.height); }
+-    if (up) { tex = up; r[0] = r[1] = 0; r[2] = up.width; r[3] = up.height; }   // the scaled picture, the viewport's size: drawn 1:1
++    // UHD uses the existing MetalFX output texture and its queue barriers;
++    // do NOT resize the UIKit layer, the game's buffers or the real viewport.
++    // The same present pass then samples the UHD texture into the physical
++    // drawable, preserving the original crop, orientation and letterbox.
++    const char *mode = fx == &g_fx_present ? getenv("DM_PRESENT_UPSCALE") : NULL;
++    int uhd_requested = mode && !strcmp(mode, "metalfx4k");
++    int uhd = uhd_requested && ffvii_uhd_eligible(r[2], r[3], vp.width, vp.height);
++    MTLViewport scale_vp = vp;
++    if (uhd) scale_vp = (MTLViewport){0, 0, 3840, 2160, 0, 1};
++    id<MTLTexture> tex = present_raw_src(src), up = fx ? fx_encode(fx, cb, tex, r, scale_vp, dst.pixelFormat, fx == &g_fx_present,
++        !uhd && direct_ok && full && !flipped ? dst : nil, &wrote) : nil;
++    if (uhd_requested && (g_present_n <= 3 || g_present_n % 300 == 0)) {
++        if (uhd && up && up.width == 3840 && up.height == 2160)
++            MLOG("FF2iOS UHD: MetalFX Spatial encoded %lux%lu -> %lux%lu; drawable %lux%lu; no frame generation",
++                (unsigned long)r[2], (unsigned long)r[3], (unsigned long)up.width, (unsigned long)up.height,
++                (unsigned long)dst.width, (unsigned long)dst.height);
++        else MLOG("FF2iOS UHD: 4K unavailable this present (aspect, dimensions, GPU support or scaler creation); standard presentation");
++    }
++    if (wrote) return PRESENT_METALFX;
++    if (up && fx == &g_fx_present) { static int once; if (!once++)
++        MLOG("present upscaling: the present pass draws MetalFX's output into the drawable: %s (drawable %lux%lu format %lu usage %#lx, picture %lux%lu)",
++             !direct_ok ? "DM_FX_DIRECT=0" : !full ? "the picture does not fill it" : flipped ? "the lower-left origin flips it" : "the scaler cannot write it",
++             (unsigned long)dst.width, (unsigned long)dst.height, (unsigned long)dst.pixelFormat, (unsigned long)dst.usage, (unsigned long)up.width, (unsigned long)up.height); }
++    if (up) { tex = up; r[0] = r[1] = 0; r[2] = up.width; r[3] = up.height; }   // the scaled picture: 1:1 normally, downsampled to the physical viewport in UHD mode
+     MTL4RenderPassDescriptor *rp = [MTL4RenderPassDescriptor new];
+     rp.colorAttachments[0].texture = dst;
+     rp.colorAttachments[0].loadAction = full ? MTLLoadActionDontCare : MTLLoadActionClear;
+     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+     rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
