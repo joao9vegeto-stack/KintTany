@@ -11,7 +11,7 @@ Issue: FF2iOS device log 20261210-221728 and user request for adjustable interna
 diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 --- a/dm/host/hle_uecvar.c
 +++ b/dm/host/hle_uecvar.c
-@@ -14,10 +14,146 @@
+@@ -14,10 +14,151 @@
      return 0;
  }
  
@@ -41,31 +41,34 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +                    (vm_offset_t)(uintptr_t)pair, sizeof pair) == KERN_SUCCESS;
 +}
 +// FFVII_ADAPTIVE_POLICY_BEGIN
-+typedef struct { int index, count, high, low, quiet, settle; } ffvii_quality_t;
-+// Samples are completed GPU frame durations, never a single CPU/PSO stall.
-+// Drop promptly under sustained overload; recover only after three quiet
-+// windows. Let newly sized render targets settle before judging again.
++#define FFVII_SCALE_MAX 10
++static const float ffvii_scales[] = {85.f,90.f,95.f,100.f,105.f,110.f,115.f,120.f,125.f,137.5f,150.f};
++typedef struct { int index, count, high, severe, low, hot, quiet, settle; } ffvii_quality_t;
 +static int ffvii_quality_sample(ffvii_quality_t *q, double ms, double budget) {
 +    if (!(ms > 0.0 && ms < 1000.0)) return 0;
 +    if (q->settle > 0) { q->settle--; return 0; }
-+    q->count++; q->high += ms > budget; q->low += ms < budget * 0.72;
-+    if (q->count < 60) return 0;
++    q->count++;
++    q->high += ms > budget;
++    q->severe += ms > budget * 1.25;
++    double ratio = q->index < FFVII_SCALE_MAX ? (double)ffvii_scales[q->index+1]/ffvii_scales[q->index] : 1.0;
++    q->low += ms < budget * 0.85 / (ratio * ratio);
++    if (q->count < 30) return 0;
 +    int old = q->index;
-+    if (q->high >= 40) {
-+        if (q->index > 0) q->index--;
++    if (q->severe >= 20) {
++        q->index = q->index >= 2 ? q->index - 2 : 0;
++        q->quiet = q->hot = 0;
++    } else if (q->high >= 22) {
 +        q->quiet = 0;
-+    } else if (q->low >= 54) {
-+        if (++q->quiet >= 3) {
-+            if (q->index < 4) q->index++;
-+            q->quiet = 0;
-+        }
-+    } else q->quiet = 0;
-+    q->count = q->high = q->low = 0;
-+    if (q->index != old) { q->settle = 90; return 1; }
++        if (++q->hot >= 2) { if (q->index > 0) q->index--; q->hot = 0; }
++    } else if (q->low >= 27) {
++        q->hot = 0;
++        if (++q->quiet >= 8) { if (q->index < FFVII_SCALE_MAX) q->index++; q->quiet = 0; }
++    } else q->hot = q->quiet = 0;
++    q->count = q->high = q->severe = q->low = 0;
++    if (q->index != old) { q->settle = 45; return 1; }
 +    return 0;
 +}
 +// FFVII_ADAPTIVE_POLICY_END
-+static const float ffvii_scales[] = {85.f, 100.f, 112.5f, 125.f, 150.f};
 +static ffvii_quality_t ffvii_quality;
 +static int ffvii_adaptive, ffvii_quality_ready;
 +static double ffvii_budget;
@@ -73,7 +76,9 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +void dm_ffvii_gpu_sample(double ms, int movie) {
 +    if (!ffvii_adaptive || !ffvii_quality_ready) return;
 +    if (movie) {
-+        ffvii_quality.count = ffvii_quality.high = ffvii_quality.low = ffvii_quality.quiet = 0;
++        ffvii_quality.count = ffvii_quality.high = ffvii_quality.severe = ffvii_quality.low = 0;
++        ffvii_quality.hot = ffvii_quality.quiet = 0;
++        ffvii_quality.settle = 45;
 +        return;
 +    }
 +    if (ffvii_quality_sample(&ffvii_quality, ms, ffvii_budget)) {
@@ -100,7 +105,7 @@ diff --git a/dm/host/hle_uecvar.c b/dm/host/hle_uecvar.c
 +            int sixty = fps && !strcmp(fps, "60");
 +            ffvii_adaptive = 1;
 +            ffvii_budget = sixty ? 13.0 : 28.0;
-+            ffvii_quality.index = sixty ? 3 : 4;
++            ffvii_quality.index = sixty ? 7 : FFVII_SCALE_MAX;
 +            ffvii_quality.settle = 90;
 +            ffvii_percent = ffvii_scales[ffvii_quality.index];
 +        } else {

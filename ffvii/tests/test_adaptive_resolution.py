@@ -12,19 +12,22 @@ static void samples(ffvii_quality_t *q, double ms, int n) {
     while (n--) ffvii_quality_sample(q, ms, 13.0);
 }
 int main(void) {
-    ffvii_quality_t q={.index=4};
-    samples(&q,25.0,60); assert(q.index==3);
-    samples(&q,25.0,90); assert(q.index==3);
-    samples(&q,25.0,60); assert(q.index==2);
-    samples(&q,25.0,150); assert(q.index==1);
-    samples(&q,25.0,150); assert(q.index==0);
-    samples(&q,25.0,150); assert(q.index==0);
-    samples(&q,8.0,120); assert(q.index==0);
-    samples(&q,8.0,60); assert(q.index==1);
-    samples(&q,8.0,90); assert(q.index==1);
-    samples(&q,8.0,59); samples(&q,200.0,1); assert(q.index==1);
-    samples(&q,12.0,60); assert(q.index==1);
-    samples(&q,-1.0,200); assert(q.index==1);
+    ffvii_quality_t q={.index=10};
+    samples(&q,25,30); assert(q.index==8);
+    samples(&q,25,45); assert(q.index==8);
+    samples(&q,25,30); assert(q.index==6);
+    samples(&q,25,75); assert(q.index==4);
+    samples(&q,25,75); assert(q.index==2);
+    samples(&q,25,75); assert(q.index==0);
+    samples(&q,25,75); assert(q.index==0);
+    samples(&q,8,210); assert(q.index==0);
+    samples(&q,8,30); assert(q.index==1);
+    samples(&q,8,45); assert(q.index==1);
+    samples(&q,8,29); samples(&q,200,1); assert(q.index==1);
+    samples(&q,12,60); assert(q.index==1);
+    samples(&q,14,30); assert(q.index==1);
+    samples(&q,14,30); assert(q.index==0);
+    samples(&q,-1,200); assert(q.index==0);
     return 0;
 }
 '''

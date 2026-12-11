@@ -468,6 +468,8 @@ def main() -> None:
                     [x[0] for x in res_row.get("options", [])] != ["original","auto","66.666664","75","85","100","112.5","125","150"] or
                     settings.get("DM_PRESENT_UPSCALE", {}).get("default") != "off"):
                 fail("signed IPA lacks native render resolution and upscaling choices")
+            if settings.get("DM_NVN_BARRIER", {}).get("default") != "full" or settings.get("DM_PRESENT_DRAIN", {}).get("default") != "0":
+                fail("signed IPA lacks conservative backend experiment defaults")
             # NVN ships one image, GL/Vulkan ship a resource directory.
             # Verify the exact compiled file bytes inside the signed IPA.
             for item in shader_payload["files"]:
@@ -513,7 +515,7 @@ def main() -> None:
             "reused_compiled_shaders": bool(args.reuse_shaders_from),
             "shader_package_key": prepared["shader_package_key"],
             "metal4_hybrid_default": metal4_ready,
-            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm", "build-guarded Unreal native render percentage and MetalFX choice", "GPU-timed adaptive internal resolution with hysteresis"],
+            "runtime_changes": ["direct PCM callback cadence after interruption", "six-channel input PCM diagnostics", "verified pulling-library gated Metal4 prewarm", "build-guarded Unreal native render percentage and MetalFX choice", "GPU-timed adaptive resolution with 11 levels, fast sustained overload response and conservative recovery", "opt-in guest draw barriers and stable present queue draining"],
             "frame_rate_choice": {"env": "DM_FPS_TARGET", "default": 30, "options": [30, 60],
                                   "game_engine_60fps_unlock_verified": False,
                                   "actual_60_fps_unverified": True},

@@ -23,6 +23,12 @@ class TestLauncher(unittest.TestCase):
         self.assertEqual([x[0] for x in res["options"]],["original","auto","66.666664","75","85","100","112.5","125","150"])
         self.assertEqual(rows["DM_PRESENT_UPSCALE"]["default"],"off")
         self.assertEqual([x[0] for x in rows["DM_PRESENT_UPSCALE"]["options"]],["off","metalfx"])
+    def test_backend_experiments_are_opt_in(self):
+        rows={r["env"]:r for r in configure_launcher({"game":"01004BC0166CC000","settings":[]})["settings"]}
+        self.assertEqual(rows["DM_NVN_BARRIER"]["default"],"full")
+        self.assertEqual(rows["DM_PRESENT_DRAIN"]["default"],"0")
+        self.assertEqual([x[0] for x in rows["DM_NVN_BARRIER"]["options"]],["full","game"])
+        self.assertEqual([x[0] for x in rows["DM_PRESENT_DRAIN"]["options"]],["0","1"])
     def test_wrong_game(self):
         for wrong in ("other", "0100453019AA8000"):
             with self.subTest(game=wrong), self.assertRaises(ValueError):
