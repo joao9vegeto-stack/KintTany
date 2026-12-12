@@ -23,5 +23,6 @@
   },
   "source_sha256": "954dca2775b00006c9afd03551fd4177bbdd3a3defd94705225969fcfc07e875",
   "shader_count": 74956,
-  "mac_parallel_revision": "hardware-aware-v1"
+  "mac_parallel_revision": "distributed-metal-v1",
+  "metal_shards": 4
 }

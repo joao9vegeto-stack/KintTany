@@ -8,9 +8,46 @@ import build_ipa_from_nsp as b
 from colab.portable import install
 install(b)
 original_run=b.run
+shard=os.environ.get("REQUIEM_SHARD_INDEX")
+class ShardDone(BaseException): pass
+if shard is not None:
+    from mac_shards import assign_keys
+    import inspect
+    original_build=b.build_shaders
+    def shard_build(*a,**k):
+        bound=inspect.signature(original_build).bind(*a,**k)
+        g=bound.arguments["g"]
+        sh=bound.arguments["sh"]
+        keys=sorted(b.shader_keys(g))
+        stage=json.loads((work/"linux-stage.json").read_text())
+        if len(keys)!=stage["shader_count"]:raise RuntimeError("Shader key count mismatch")
+        count=int(os.environ["REQUIEM_SHARD_COUNT"])
+        index=int(shard)
+        pairs=[]
+        for name in ("shader_pairs.tsv","pso_pairs.tsv"):
+            p=g.table(name)
+            if not p.is_file():p=sh/name
+            if p.is_file():
+                for line in p.read_text().splitlines():
+                    if line.strip() and not line.lstrip().startswith("#"):
+                        v,f=line.split();pairs.append((v,f))
+        groups=assign_keys(keys,pairs,count)
+        chosen=groups[index]
+        (work/"shard-keys.json").write_text(json.dumps(chosen))
+        print("Distributed Metal assignment:",index,"of",count,"unique base keys:",len(chosen),"total:",len(keys),flush=True)
+        return original_build(*a,**k)
+    b.build_shaders=shard_build
 def guarded_run(cmd,*a,**k):
     if any(Path(str(x)).name=="shader_split.py" for x in cmd):
         raise RuntimeError("Linux shader split cache invalidated; repair handoff rather than repeat on Mac")
+    if shard is not None and len(cmd)>=2 and Path(str(cmd[1])).name=="own_compilers.py":
+        if len(cmd)!=4:raise RuntimeError("Unexpected upstream shader command")
+        keyfile=work/"shard-keys.json"
+        if not keyfile.is_file():raise RuntimeError("No assigned keys")
+        wrapper=Path(__file__).with_name("shard_argv.py")
+        original_run([cmd[0],wrapper,*cmd[1:],keyfile],*a,**k)
+        (work/"shard-complete.json").write_text(json.dumps({"index":int(shard),"count":int(os.environ["REQUIEM_SHARD_COUNT"]),"keys":len(json.loads(keyfile.read_text()))}))
+        raise ShardDone()
     return original_run(cmd,*a,**k)
 b.run=guarded_run
 original_parallel=b.proc_group.run_parallel
@@ -20,4 +57,9 @@ def guarded_parallel(*a,**k):
     return original_parallel(*a,**k)
 b.proc_group.run_parallel=guarded_parallel
 opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v0","--platform","ios","--romfs","separate","--gpu","none","--language","pt-BR","--app-name","Resident Evil Requiem","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
-b.main(b.parse_args(opts))
+try:
+    b.main(b.parse_args(opts))
+except ShardDone:
+    print("Distributed Metal shard finished; final IPA assembly deferred",flush=True)
+    sys.exit(0)
+if shard is not None:raise RuntimeError("Shard did not reach its designated compilation boundary")

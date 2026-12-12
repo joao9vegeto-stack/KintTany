@@ -67,6 +67,9 @@ def compile_with_budget(engine,work,ipa,deadline):
                     rate=(done-samples[0][1])/(now-samples[0][0]) if len(samples)>1 and phase=="compiling" else 0
                     low_mem=low_mem+1 if m.available<384*2**20 and swap.used>1024**3 else 0
                     print(f"[MAC PERF] CPU={psutil.cpu_percent()}% | available={m.available/2**30:.2f} GiB | swap={swap.used/2**30:.2f} GiB | {phase} {done}/{d.get('total','?')} | rolling={rate:.2f} shaders/s | J={nj} PROCS={np} | budget={(deadline-time.time())/60:.0f}m",flush=True)
+                    if (work/"../requiem-shards").is_dir() and phase=="compiling" and int(d.get("total",0) or 0)>70000 and int(d.get("misses",0) or 0)>int(d["total"])*0.10:
+                        print("Merged cache has too many real misses; stopping before duplicate build",flush=True)
+                        stop(proc);return 65
                     if low_mem>=3 and attempt<len(attempts):
                         print("Sustained memory pressure: preserve cache and retry with fewer workers",flush=True)
                         pressure_retry=True;stop(proc);break

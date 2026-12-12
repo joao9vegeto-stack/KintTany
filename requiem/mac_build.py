@@ -73,6 +73,11 @@ def main():
     from launcher_patch import apply as apply_launcher
     apply_launcher(engine)
     restore_cache(work,temp/"requiem-resume",h)
+    shard_mode=os.environ.get("REQUIEM_SHARD_INDEX") is not None
+    merged=temp/"requiem-shards"
+    if not shard_mode and merged.is_dir():
+        from mac_shards import merge_shards
+        merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["REQUIEM_SHARD_COUNT"]))
     ipa=out/"Requiem2iOS.ipa"
     # Absolute budget measured from the first workflow step; leave time for
     # cache/log/IPA artifact transfer even when 75k Metal compiles exceed one job.
@@ -83,6 +88,10 @@ def main():
     if rc:
         save_cache(work,temp/"requiem-checkpoint",h)
         raise SystemExit(rc)
+    if shard_mode:
+        from mac_shards import export_shard
+        export_shard(work,temp/"requiem-shard",identity(h))
+        return
     with zipfile.ZipFile(ipa) as z:
         if z.testzip() is not None:raise RuntimeError("IPA CRC failure")
         names=z.namelist()
