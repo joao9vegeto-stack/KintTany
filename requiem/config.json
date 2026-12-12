@@ -1,0 +1,19 @@
+{
+  "project": "Requiem2iOS",
+  "branch": "Requiem2iOS",
+  "title_id": "0400A58024718000",
+  "package_version": "v0",
+  "drive_folder_id": "1j54uzxKbGHwD1kYMeRtWMBtqUfRZA3ca",
+  "engine_repo": "https://github.com/seedds/nxnative.git",
+  "engine_pin": "924c55ab992f435b337d79b06f4272b6b472cb35",
+  "patch_id": "upstream-re-engine-v0-924c55ab",
+  "language": "pt-BR",
+  "platform": "ios",
+  "gpu": "none",
+  "romfs": "separate",
+  "deployment_target": "26.0",
+  "build_ids": {
+    "main": "3501ac0981188ceabf2dcc48cf02e4ca",
+    "sdk": "820cd7d096aac448693f504400cc2375"
+  }
+}

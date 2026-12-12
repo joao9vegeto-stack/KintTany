@@ -1,0 +1,64 @@
+"""RE Engine NUP: perform the registered-profile stages until the Metal boundary."""
+import json, os, sys, platform, subprocess, hashlib
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+C=json.loads((ROOT/"config.json").read_text())
+class MacRequired(BaseException): pass
+def load_builder(engine):
+    engine=Path(engine).resolve()
+    head=subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()
+    if head!=C["engine_pin"]: raise RuntimeError("Wrong engine checkout")
+    for p in (engine/"scripts",engine/"dm/tools",engine/"dm/games",engine/"dm/gfx/tools"):
+        sys.path.insert(0,str(p))
+    import build_ipa_from_nsp as b
+    return b
+def validate_source(engine, source):
+    b=load_builder(engine)
+    tid,fam=b.scan_nup(Path(source),int(C["title_id"],16))
+    if tid!=int(C["title_id"],16) or fam["base"] is None or fam["updates"]:
+        raise RuntimeError("Unexpected NUP identity or version; expected registered v0")
+    print("NUP verified:", f"{tid:016X}", "v0", "DLC IDs:", [f"{x[0]:016X}" for x in fam["dlc"]],flush=True)
+    return tid
+def run(engine,source,work):
+    if platform.system()!="Linux" or sys.version_info<(3,12):
+        raise RuntimeError("Linux Python 3.12+ required")
+    engine,source,work=map(lambda p:Path(p).resolve(),(engine,source,work))
+    b=load_builder(engine)
+    validate_source(engine,source)
+    os.environ.update(J="1",DMSH_PROCS="2",DM_REWRITE_J="1",DM_RENDER_SCALE="1.0",DM_SHOW_FPS="1")
+    # A registered RE Engine profile has an offline SDF reader; no UE/Oodle
+    # backports or arbitrary shader-table modifications.
+    b.check_prereqs=lambda *a,**k:None
+    b.check_metal=lambda *a,**k:None
+    def stop(name):
+        def boundary(*a,**kw): raise MacRequired(name)
+        return boundary
+    for name in ("build_mac_host","build_shaders","build_vk_shaders","build_gl_shaders"):
+        if not hasattr(b,name): raise RuntimeError("Missing upstream stage "+name)
+        setattr(b,name,stop(name))
+    opts=[str(source),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v0","--platform","ios","--romfs","separate","--gpu","none","--language","pt-BR","--app-name","Resident Evil Requiem","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(work/"not-built.ipa"),"--progress","lines"]
+    (work/"linux-stage.json").unlink(missing_ok=True)
+    try: b.main(b.parse_args(opts))
+    except MacRequired as e:
+        if str(e)!="build_shaders": raise RuntimeError("Unexpected Mac dependency before completed offline split: "+str(e))
+        game=work/"extract/v0"
+        for p in (game/"RomFS.img",game/"ExeFS/main",game/"ExeFS/main.npdm",work/"patched_v0/main.patched.bin",work/"patched_v0/sdk.patched.bin",work/"patched_v0.key",work/"shader/pkg.key",work/"shader/pkg.outputs.key"):
+            if not p.is_file() or not p.stat().st_size: raise RuntimeError("Missing prepared artifact: "+str(p))
+        for m,bid in C["build_ids"].items():
+            if b.build_id(game/"ExeFS"/m)!=bid: raise RuntimeError("Unregistered module build: "+m)
+        if not (b.rfs.source(game)/"re_chunk_000.pak").is_file(): raise RuntimeError("Wrong RomFS marker")
+        profile=engine/"dm/games"/C["title_id"]
+        local=work/"profile"/C["title_id"]
+        table=(local/"shader_map.tsv") if (local/"shader_map.tsv").is_file() else profile/"shader_map.tsv"
+        rows=[l for l in table.read_text().splitlines() if l.strip() and not l.startswith("#")]
+        if len(rows)<70000: raise RuntimeError("Incomplete shader map: "+str(len(rows)))
+        with source.open("rb") as f: sha=hashlib.file_digest(f,"sha256").hexdigest()
+        result={**{k:C[k] for k in ("patch_id","engine_pin","title_id","package_version")},"stage":"build_shaders","shader_count":len(rows),"source_sha256":sha}
+        (work/"linux-stage.json").write_text(json.dumps(result,indent=2)+"\n")
+        print("Linux milestone:",result,flush=True)
+        return result
+    raise RuntimeError("Unexpected completion without Metal boundary")
+if __name__=="__main__":
+    import argparse
+    p=argparse.ArgumentParser();p.add_argument("engine");p.add_argument("source");p.add_argument("work")
+    a=p.parse_args();run(a.engine,a.source,a.work)

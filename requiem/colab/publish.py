@@ -14,26 +14,26 @@ def publish(api, work, token=None):
     rom=work/"extract/v0/RomFS.img"
     archive=work.parent/"linux-work.tar"
     with tarfile.open(archive,"w") as t:
-        for name in ("extract","profile","patched_v0","patched_v0.key","nro_v0","nro_v0.key","shader","aoc","logs","linux-stage.json"):
+        for name in ("extract","profile","patched_v0","patched_v0.key","nro_v0","nro_v0.key","shader","aoc","aoc.key","logs","linux-stage.json"):
             p=work/name
             if p.exists():
                 t.add(p,arcname=name,filter=lambda x: None if x.name=="extract/v0/RomFS.img" or x.issym() or x.islnk() else x)
     rom_record=upload_checked(api,rom,"romfs.img")
     work_record=upload_checked(api,archive,"linux-work.tar")
-    h={**{k:C[k] for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id")},"linux_stage":stage["stage"],"romfs":rom_record,"work":work_record}
+    h={**{k:C[k] for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id")},"linux_stage":stage["stage"],"romfs":rom_record,"work":work_record,"source_sha256":stage["source_sha256"],"shader_count":stage["shader_count"]}
     # Upload a verified manifest even when no GitHub credential exists in Colab.
-    manifest=work.parent/"sblade-handoff-ready.json"
+    manifest=work.parent/"requiem-handoff-ready.json"
     manifest.write_text(json.dumps(h,indent=2)+"\n")
-    record=upload_checked(api,manifest,"sblade-handoff-ready.json")
+    record=upload_checked(api,manifest,"requiem-handoff-ready.json")
     print("HANDOFF DRIVE VERIFIED:",record["id"],flush=True)
     print(json.dumps(h,indent=2),flush=True)
     if not token:
-        print("GitHub dispatch pending: commit this verified manifest to SBlade2iOS/sblade/handoff.json.",flush=True)
+        print("GitHub dispatch pending: commit this verified manifest to Requiem2iOS/requiem/handoff.json.",flush=True)
         return h
-    url="https://api.github.com/repos/joao9vegeto-stack/KintTany/contents/sblade/handoff.json"
+    url="https://api.github.com/repos/joao9vegeto-stack/KintTany/contents/requiem/handoff.json"
     headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json"}
-    old=requests.get(url,headers=headers,params={"ref":"SBlade2iOS"},timeout=30)
-    payload={"branch":"SBlade2iOS","message":"SBlade2iOS verified Linux handoff","content":base64.b64encode(json.dumps(h,indent=2).encode()).decode()}
+    old=requests.get(url,headers=headers,params={"ref":"Requiem2iOS"},timeout=30)
+    payload={"branch":"Requiem2iOS","message":"Requiem2iOS verified Linux handoff","content":base64.b64encode(json.dumps(h,indent=2).encode()).decode()}
     if old.ok: payload["sha"]=old.json()["sha"]
     elif old.status_code!=404: old.raise_for_status()
     resp=requests.put(url,headers=headers,json=payload,timeout=60);resp.raise_for_status()

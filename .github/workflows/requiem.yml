@@ -1,0 +1,98 @@
+name: Requiem2iOS - verified Mac build
+on:
+  push:
+    branches: [Requiem2iOS]
+    paths: ['requiem/handoff.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: requiem-Requiem2iOS
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/Requiem2iOS'
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      J: '1'
+      DMSH_PROCS: '2'
+      DM_REWRITE_J: '1'
+      DM_RENDER_SCALE: '1.0'
+      DM_SHOW_FPS: '1'
+    steps:
+      - name: Reserve time for checkpoint and artifact upload
+        run: echo "REQUIEM_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate handoff and resume request
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Requiem2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile requiem/*.py requiem/colab/*.py
+          python requiem/mac_build.py --validate-only
+          echo "run=$(python -c 'import json; print(json.load(open("requiem/handoff.json")).get("resume_run_id",""))') " | sed 's/ $//' >> "$GITHUB_OUTPUT"
+      - name: Restore checkpoint from previous run
+        if: steps.verify.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: Requiem2iOS-checkpoint
+          run-id: ${{ steps.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/requiem-resume
+      - name: Prepare Xcode and recover local storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          xcrun simctl runtime delete all || true
+          for candidate in /Applications/Xcode*.app; do
+            [ -d "$candidate" ] || continue
+            if [ "$(cd "$candidate" && pwd -P)/Contents/Developer" = "$(cd "$DEVELOPER_DIR" && pwd -P)" ]; then continue; fi
+            sudo rm -rf "$candidate"
+          done
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd xxhash
+          df -h "$RUNNER_TEMP"
+      - name: Restore Linux workspace and compile iOS
+        timeout-minutes: 280
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u requiem/mac_build.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/requiem-output/*.ipa
+            ${{ runner.temp }}/requiem-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve resumable Metal cache on unsuccessful build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-checkpoint
+          path: ${{ runner.temp }}/requiem-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/requiem-work/logs/
+          if-no-files-found: warn

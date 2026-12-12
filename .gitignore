@@ -1,10 +1,10 @@
 __pycache__/
 *.pyc
-*.rar
 *.nup
-*.img
+*.nsp
+*.rar
 *.ipa
+*.img
 *.tar
-*.part
-*.keys
+*.db
 .env

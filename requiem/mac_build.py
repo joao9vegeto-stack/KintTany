@@ -1,0 +1,96 @@
+"""Verified handoff + bounded Mac compilation + resumable native cache."""
+import hashlib,json,os,re,shutil,signal,sqlite3,subprocess,sys,tarfile,time,zipfile
+from pathlib import Path
+ROOT=Path(__file__).resolve().parent
+C=json.loads((ROOT/"config.json").read_text())
+def digest(p):
+    with Path(p).open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+def validate():
+    h=json.loads((ROOT/"handoff.json").read_text())
+    for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
+        if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
+    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<70000:raise RuntimeError("Incomplete Linux split")
+    for k in ("work","romfs"):
+        item=h[k]
+        if not item.get("id") or int(item["size"])<=0 or not re.fullmatch(r"[a-f0-9]{64}",item["sha256"]):raise RuntimeError("Invalid Drive asset "+k)
+    return h
+def identity(h):
+    return {k:h[k] for k in ("title_id","engine_pin","patch_id","source_sha256","work","romfs")}
+def restore_cache(work,checkpoint,h):
+    if not checkpoint.exists():return
+    if json.loads((checkpoint/"identity.json").read_text())!=identity(h):raise RuntimeError("Wrong checkpoint identity")
+    dst=work/"shader/cache";dst.mkdir(parents=True,exist_ok=True)
+    for p in checkpoint.glob("*.db"):
+        with sqlite3.connect("file:"+str(p)+"?mode=ro",uri=True) as db:
+            if db.execute("PRAGMA quick_check").fetchone()[0]!="ok":raise RuntimeError("Corrupt shader checkpoint "+p.name)
+        shutil.copy2(p,dst/p.name)
+    print("Restored verified Metal cache",flush=True)
+def save_cache(work,checkpoint,h):
+    checkpoint.mkdir(parents=True,exist_ok=True)
+    cache=work/"shader/cache"
+    for p in cache.glob("*.db"):
+        dest=checkpoint/p.name
+        if dest.exists():dest.unlink()
+        try:
+            with sqlite3.connect("file:"+str(p)+"?mode=ro",uri=True,timeout=10) as src,sqlite3.connect(dest) as dst:
+                src.backup(dst,pages=1024,sleep=.05)
+                if dst.execute("PRAGMA quick_check").fetchone()[0]!="ok":raise RuntimeError("Invalid cache")
+            print("Checkpoint:",dest.name,dest.stat().st_size,flush=True)
+        except Exception as e:
+            dest.unlink(missing_ok=True); print("Cannot preserve",p.name,type(e).__name__,flush=True)
+    (checkpoint/"identity.json").write_text(json.dumps(identity(h),indent=2))
+def main():
+    h=validate()
+    if "--validate-only" in sys.argv:return
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    from drive_chunks import download_drive_file
+    cred=service_account.Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),scopes=["https://www.googleapis.com/auth/drive.readonly"])
+    api=build("drive","v3",credentials=cred,cache_discovery=False)
+    temp=Path(os.environ["RUNNER_TEMP"]);work=temp/"requiem-work";out=temp/"requiem-output";engine=temp/"requiem-engine"
+    work.mkdir();out.mkdir()
+    required=int(h["romfs"]["size"])+int(h["work"]["size"])+40*2**30
+    if shutil.disk_usage(temp).free<required:raise RuntimeError("Insufficient Mac free space; need "+str(required/2**30)+" GiB")
+    for key,dest in (("work",temp/"requiem-work.tar"),("romfs",temp/"RomFS.img")):
+        item=h[key]
+        meta=api.files().get(fileId=item["id"],fields="id,name,size,md5Checksum,parents,trashed",supportsAllDrives=True).execute()
+        if meta.get("trashed") or C["drive_folder_id"] not in meta.get("parents",[]) or int(meta["size"])!=int(item["size"]):raise RuntimeError("Wrong Drive input "+key)
+        download_drive_file(api,{**meta,**item},dest,credentials=cred)
+        if digest(dest)!=item["sha256"]:raise RuntimeError("SHA256 mismatch "+key)
+        if key=="work":
+            with tarfile.open(dest) as t:t.extractall(work,filter="data")
+            dest.unlink()
+    (temp/"RomFS.img").rename(work/"extract/v0/RomFS.img")
+    stage=json.loads((work/"linux-stage.json").read_text())
+    for k in ("title_id","engine_pin","patch_id","source_sha256","shader_count"):
+        if stage[k]!=h[k]:raise RuntimeError("Linux provenance mismatch "+k)
+    subprocess.run(["git","init",str(engine)],check=True)
+    subprocess.run(["git","-C",str(engine),"fetch","--depth","1",C["engine_repo"],C["engine_pin"]],check=True)
+    subprocess.run(["git","-C",str(engine),"checkout","--detach","FETCH_HEAD"],check=True)
+    if subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()!=C["engine_pin"]:raise RuntimeError("Engine mismatch")
+    restore_cache(work,temp/"requiem-resume",h)
+    ipa=out/"Requiem2iOS.ipa"
+    # Absolute budget measured from the first workflow step; leave time for
+    # cache/log/IPA artifact transfer even when 75k Metal compiles exceed one job.
+    left=int(os.environ["REQUIEM_MAC_DEADLINE"])-int(time.time())
+    if left<600:raise RuntimeError("Not enough Mac budget")
+    proc=subprocess.Popen([sys.executable,"-u",str(ROOT/"mac_entry.py"),str(engine),str(work),str(ipa)],start_new_session=True)
+    try:
+        rc=proc.wait(timeout=left)
+    except subprocess.TimeoutExpired:
+        print("Mac budget reached; preserving shader cache for a new handoff run",flush=True)
+        os.killpg(proc.pid,signal.SIGINT)
+        try:proc.wait(timeout=45)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid,signal.SIGKILL);proc.wait()
+        rc=124
+    if rc:
+        save_cache(work,temp/"requiem-checkpoint",h)
+        raise SystemExit(rc)
+    with zipfile.ZipFile(ipa) as z:
+        if z.testzip() is not None:raise RuntimeError("IPA CRC failure")
+        names=z.namelist()
+        if not any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in names):raise RuntimeError("Invalid IPA")
+        if any(n.lower().endswith("/romfs.img") for n in names):raise RuntimeError("IPA unexpectedly includes game RomFS")
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":"pt-BR","device_validation":False,"extended_va_required":True},indent=2))
+if __name__=="__main__":main()
