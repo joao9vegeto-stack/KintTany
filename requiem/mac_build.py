@@ -70,6 +70,8 @@ def main():
     subprocess.run(["git","-C",str(engine),"fetch","--depth","1",C["engine_repo"],C["engine_pin"]],check=True)
     subprocess.run(["git","-C",str(engine),"checkout","--detach","FETCH_HEAD"],check=True)
     if subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()!=C["engine_pin"]:raise RuntimeError("Engine mismatch")
+    from launcher_patch import apply as apply_launcher
+    apply_launcher(engine)
     restore_cache(work,temp/"requiem-resume",h)
     ipa=out/"Requiem2iOS.ipa"
     # Absolute budget measured from the first workflow step; leave time for
@@ -94,5 +96,5 @@ def main():
         names=z.namelist()
         if not any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in names):raise RuntimeError("Invalid IPA")
         if any(n.lower().endswith("/romfs.img") for n in names):raise RuntimeError("IPA unexpectedly includes game RomFS")
-    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":"pt-BR","device_validation":False,"extended_va_required":True},indent=2))
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":"pt-BR","device_validation":False,"extended_va_required":True,"launcher_missing_romfs":"deferred host boot, refresh, validated Play"},indent=2))
 if __name__=="__main__":main()

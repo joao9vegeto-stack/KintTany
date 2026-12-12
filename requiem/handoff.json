@@ -1,0 +1,26 @@
+{
+  "project": "Requiem2iOS",
+  "branch": "Requiem2iOS",
+  "title_id": "0400A58024718000",
+  "package_version": "v0",
+  "engine_pin": "924c55ab992f435b337d79b06f4272b6b472cb35",
+  "drive_folder_id": "1j54uzxKbGHwD1kYMeRtWMBtqUfRZA3ca",
+  "patch_id": "upstream-re-engine-v0-924c55ab",
+  "linux_stage": "build_shaders",
+  "romfs": {
+    "id": "1OGxswJFTTnms_2zI7xnfdLExSbOAvN_c",
+    "name": "romfs.img",
+    "size": 30409403776,
+    "sha256": "b0fac2cf993e3f345b01fd9cc5a3b2e8c1cde152c1427d2a0895a7daf4627b6e",
+    "md5": "2f6415a627003d875287a5b223f0ef43"
+  },
+  "work": {
+    "id": "1XiXsFmcXQ1_To4-zZO14euvXIc1F-Y-1",
+    "name": "linux-work.tar",
+    "size": 2434959360,
+    "sha256": "4f41db87cc690211431135c923cf86ebed442333804becb00e94e895662275c6",
+    "md5": "827621630d90f0795b41a270c6f511ce"
+  },
+  "source_sha256": "954dca2775b00006c9afd03551fd4177bbdd3a3defd94705225969fcfc07e875",
+  "shader_count": 74956
+}
