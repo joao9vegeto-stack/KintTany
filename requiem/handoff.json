@@ -26,10 +26,10 @@
   "mac_parallel_revision": "distributed-metal-v1",
   "metal_shards": 4,
   "repack": {
-    "source_run_id": 48952577267,
-    "source_artifact": "Requiem2iOS-3",
-    "source_commit": "48a0eb33430da7432e5f03e865dae995a0a1c00d",
-    "revision": "bounded-storage-index-v2",
-    "audit_run_id": 48990357516
+    "source_run_id": 48991609512,
+    "source_artifact": "Requiem2iOS-5",
+    "source_commit": "628754815cf10fc330b7d2581d1f8e9fea24c5c1",
+    "revision": "storage-zero-runtime-v3",
+    "upstream_fix": "a5995bced9f7bd9a2b883d92c3e1f1c915cfeb6d"
   }
 }
