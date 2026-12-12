@@ -10,6 +10,8 @@ def validate():
     for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
     if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<70000:raise RuntimeError("Incomplete Linux split")
+    if h.get("resume_run_id") is not None and not re.fullmatch(r"[0-9]+",str(h["resume_run_id"])):raise RuntimeError("Invalid resume run")
+    if not re.fullmatch(r"[a-f0-9]{64}",h.get("source_sha256","")):raise RuntimeError("Invalid source hash")
     for k in ("work","romfs"):
         item=h[k]
         if not item.get("id") or int(item["size"])<=0 or not re.fullmatch(r"[a-f0-9]{64}",item["sha256"]):raise RuntimeError("Invalid Drive asset "+k)

@@ -5,6 +5,8 @@ C=json.loads((Path(__file__).resolve().parent/"config.json").read_text())
 engine,work,out=map(lambda p:Path(p).resolve(),sys.argv[1:4])
 for p in (engine/"scripts",engine/"dm/tools",engine/"dm/games",engine/"dm/gfx/tools"): sys.path.insert(0,str(p))
 import build_ipa_from_nsp as b
+from colab.portable import install
+install(b)
 original_run=b.run
 def guarded_run(cmd,*a,**k):
     if any(Path(str(x)).name=="shader_split.py" for x in cmd):

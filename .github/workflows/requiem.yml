@@ -41,7 +41,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m py_compile requiem/*.py requiem/colab/*.py
           python requiem/mac_build.py --validate-only
-          echo "run=$(python -c 'import json; print(json.load(open("requiem/handoff.json")).get("resume_run_id",""))') " | sed 's/ $//' >> "$GITHUB_OUTPUT"
+          echo "run=$(python -c 'import json; print(json.load(open("requiem/handoff.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
       - name: Restore checkpoint from previous run
         if: steps.verify.outputs.run != ''
         uses: actions/download-artifact@v4
@@ -64,10 +64,10 @@ jobs:
             sudo rm -rf "$candidate"
           done
           brew install xcodegen zstd glslang
-          python -m pip install requests google-api-python-client google-auth lz4 'capstone>=5,<6' fonttools zbic backports.zstd xxhash
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash
           df -h "$RUNNER_TEMP"
       - name: Restore Linux workspace and compile iOS
-        timeout-minutes: 280
+        timeout-minutes: 325
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u requiem/mac_build.py

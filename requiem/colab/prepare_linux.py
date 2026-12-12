@@ -30,6 +30,16 @@ def run(engine,source,work):
     # backports or arbitrary shader-table modifications.
     b.check_prereqs=lambda *a,**k:None
     b.check_metal=lambda *a,**k:None
+    # NUP is parsed by pack_nup, never by the macOS nx_extract executable.
+    b.find_nx_extract=lambda *a,**k:None
+    from portable import install
+    install(b)
+    original_rewrite=b.rewrite
+    def verified_rewrite(py, repo, exe_dir, *a, **k):
+        for m,bid in C["build_ids"].items():
+            if b.build_id(exe_dir/m)!=bid: raise RuntimeError("Unregistered module build: "+m)
+        return original_rewrite(py,repo,exe_dir,*a,**k)
+    b.rewrite=verified_rewrite
     def stop(name):
         def boundary(*a,**kw): raise MacRequired(name)
         return boundary
@@ -50,7 +60,7 @@ def run(engine,source,work):
         profile=engine/"dm/games"/C["title_id"]
         local=work/"profile"/C["title_id"]
         table=(local/"shader_map.tsv") if (local/"shader_map.tsv").is_file() else profile/"shader_map.tsv"
-        rows=[l for l in table.read_text().splitlines() if l.strip() and not l.startswith("#")]
+        rows={c[3] for line in table.read_text().splitlines() if len(c:=line.split("\t"))>4 and c[0].endswith(".bin")}
         if len(rows)<70000: raise RuntimeError("Incomplete shader map: "+str(len(rows)))
         with source.open("rb") as f: sha=hashlib.file_digest(f,"sha256").hexdigest()
         result={**{k:C[k] for k in ("patch_id","engine_pin","title_id","package_version")},"stage":"build_shaders","shader_count":len(rows),"source_sha256":sha}
