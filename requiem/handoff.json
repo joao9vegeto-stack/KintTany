@@ -22,5 +22,6 @@
     "md5": "827621630d90f0795b41a270c6f511ce"
   },
   "source_sha256": "954dca2775b00006c9afd03551fd4177bbdd3a3defd94705225969fcfc07e875",
-  "shader_count": 74956
+  "shader_count": 74956,
+  "mac_parallel_revision": "hardware-aware-v1"
 }

@@ -78,16 +78,8 @@ def main():
     # cache/log/IPA artifact transfer even when 75k Metal compiles exceed one job.
     left=int(os.environ["REQUIEM_MAC_DEADLINE"])-int(time.time())
     if left<600:raise RuntimeError("Not enough Mac budget")
-    proc=subprocess.Popen([sys.executable,"-u",str(ROOT/"mac_entry.py"),str(engine),str(work),str(ipa)],start_new_session=True)
-    try:
-        rc=proc.wait(timeout=left)
-    except subprocess.TimeoutExpired:
-        print("Mac budget reached; preserving shader cache for a new handoff run",flush=True)
-        os.killpg(proc.pid,signal.SIGINT)
-        try:proc.wait(timeout=45)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-        rc=124
+    from mac_parallel import compile_with_budget
+    rc=compile_with_budget(engine,work,ipa,int(os.environ["REQUIEM_MAC_DEADLINE"]))
     if rc:
         save_cache(work,temp/"requiem-checkpoint",h)
         raise SystemExit(rc)

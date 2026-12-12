@@ -17,8 +17,6 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       IPHONEOS_DEPLOYMENT_TARGET: '26.0'
-      J: '1'
-      DMSH_PROCS: '2'
       DM_REWRITE_J: '1'
       DM_RENDER_SCALE: '1.0'
       DM_SHOW_FPS: '1'
@@ -64,7 +62,8 @@ jobs:
             sudo rm -rf "$candidate"
           done
           brew install xcodegen zstd glslang
-          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil
+          sysctl hw.ncpu hw.memsize
           df -h "$RUNNER_TEMP"
       - name: Restore Linux workspace and compile iOS
         timeout-minutes: 325

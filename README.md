@@ -11,3 +11,5 @@ Title ID: 0400A58024718000; registered v0; original RE Engine PAK reader; Portug
 5. First build: no precompiled PSO archive (GPU none); keep resolution native scale 1.0. Build report and IPA in Actions. Device testing is required before game-specific optimization/repack.
 
 Source reference: https://github.com/seedds/nxnative/tree/924c55ab992f435b337d79b06f4272b6b472cb35/dm/games/0400A58024718000
+
+Mac compiler parallelism is selected from actual CPU count and RAM. The first run used J=1 and DMSH_PROCS=2; this revision separates Mac scheduling from Linux and logs CPU, available RAM, swap and rolling shader rate. On sustained memory pressure or worker OOM it retries with a smaller pool using the same native cache. The 265-minute absolute deadline remains unchanged.
