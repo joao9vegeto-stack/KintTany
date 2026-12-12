@@ -17,7 +17,7 @@ jobs:
       max-parallel: 4
       matrix:
         index: [0, 1, 2, 3]
-    if: github.ref == 'refs/heads/Requiem2iOS'
+    if: github.ref == 'refs/heads/Requiem2iOS' && !contains(github.event.head_commit.message, '[requiem-repack]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -105,7 +105,7 @@ jobs:
           if-no-files-found: warn
   build:
     needs: shader
-    if: github.ref == 'refs/heads/Requiem2iOS'
+    if: github.ref == 'refs/heads/Requiem2iOS' && !contains(github.event.head_commit.message, '[requiem-repack]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -196,3 +196,42 @@ jobs:
           name: Requiem2iOS-logs-${{ github.run_number }}
           path: ${{ runner.temp }}/requiem-work/logs/
           if-no-files-found: warn
+
+  repack:
+    name: Reuse verified IPA - GPU compatibility
+    if: github.ref == 'refs/heads/Requiem2iOS' && contains(github.event.head_commit.message, '[requiem-repack]')
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify repack request
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Requiem2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile requiem/gpu_repack.py
+          python -c 'import json; h=json.load(open("requiem/handoff.json")); assert h["repack"]["source_run_id"]==48952577267 and h["repack"]["source_artifact"]=="Requiem2iOS-3"'
+      - name: Download the original verified IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: Requiem2iOS-3
+          run-id: '48952577267'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/requiem-original
+      - name: Repack and verify original shader and executable bytes
+        run: python -u requiem/gpu_repack.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/requiem-output/*.ipa
+            ${{ runner.temp }}/requiem-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0

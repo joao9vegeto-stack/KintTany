@@ -24,5 +24,11 @@
   "source_sha256": "954dca2775b00006c9afd03551fd4177bbdd3a3defd94705225969fcfc07e875",
   "shader_count": 74956,
   "mac_parallel_revision": "distributed-metal-v1",
-  "metal_shards": 4
+  "metal_shards": 4,
+  "repack": {
+    "source_run_id": 48952577267,
+    "source_artifact": "Requiem2iOS-3",
+    "source_commit": "48a0eb33430da7432e5f03e865dae995a0a1c00d",
+    "revision": "gpu-stability-v1"
+  }
 }
