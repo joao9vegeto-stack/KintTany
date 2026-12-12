@@ -29,6 +29,7 @@
     "source_run_id": 48952577267,
     "source_artifact": "Requiem2iOS-3",
     "source_commit": "48a0eb33430da7432e5f03e865dae995a0a1c00d",
-    "revision": "gpu-stability-v1"
+    "revision": "bounded-storage-index-v2",
+    "audit_run_id": 48990357516
   }
 }

@@ -198,10 +198,12 @@ jobs:
           if-no-files-found: warn
 
   repack:
-    name: Reuse verified IPA - GPU compatibility
+    name: Reuse IPA - targeted storage-buffer shader hardening
     if: github.ref == 'refs/heads/Requiem2iOS' && contains(github.event.head_commit.message, '[requiem-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
@@ -210,22 +212,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify repack request
+      - name: Validate exact source and range semantics
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Requiem2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile requiem/gpu_repack.py
-          python -c 'import json; h=json.load(open("requiem/handoff.json")); assert h["repack"]["source_run_id"]==48952577267 and h["repack"]["source_artifact"]=="Requiem2iOS-3"'
-      - name: Download the original verified IPA
+          python -m py_compile requiem/gpu_targeted.py
+          python requiem/gpu_targeted.py --selftest
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+      - name: Download verified audit results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Requiem2iOS-gpu-audit-[02]-1
+          run-id: '48990357516'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/requiem-audit
+          merge-multiple: false
+      - name: Download original IPA
         uses: actions/download-artifact@v4
         with:
           name: Requiem2iOS-3
           run-id: '48952577267'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/requiem-original
-      - name: Repack and verify original shader and executable bytes
-        run: python -u requiem/gpu_repack.py
+      - name: Compile only two kernels and repack
+        run: python -u requiem/gpu_targeted.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
         with:
@@ -235,3 +247,10 @@ jobs:
             ${{ runner.temp }}/requiem-output/build-report.json
           if-no-files-found: error
           compression-level: 0
+      - name: Preserve exact patched shader sources and libraries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-targeted-kernels-${{ github.run_number }}
+          path: ${{ runner.temp }}/requiem-shader-patch/
+          if-no-files-found: warn
