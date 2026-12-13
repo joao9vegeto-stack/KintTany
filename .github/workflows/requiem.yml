@@ -198,12 +198,15 @@ jobs:
           if-no-files-found: warn
 
   repack:
-    name: Reuse Run 6 IPA - bounded convergent SIMD partition
+    name: Native relink and three targeted counter-poll kernels
     if: github.ref == 'refs/heads/Requiem2iOS' && contains(github.event.head_commit.message, '[requiem-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      DM_SHOW_FPS: '1'
+      DM_RENDER_SCALE: '1.0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -212,29 +215,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test partition equivalence
+      - name: Prepare native host build
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Requiem2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile requiem/gpu_simd.py
-          python requiem/gpu_simd.py --selftest
+          python -m py_compile requiem/runtime_poll_relink.py
+          sudo xcode-select --switch "$DEVELOPER_DIR"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           xcrun --sdk iphoneos metal --version
-      - uses: actions/download-artifact@v4
+          brew install xcodegen zstd glslang
+          python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash
+      - name: Restore exact verified Run 7 IPA
+        uses: actions/download-artifact@v4
         with:
-          name: Requiem2iOS-gpu-audit-2-1
+          name: Requiem2iOS-7
+          run-id: '49048921708'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/requiem-original
+      - name: Restore original audited kernels
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Requiem2iOS-gpu-audit-[13]-1
           run-id: '48990357516'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/requiem-audit
-      - uses: actions/download-artifact@v4
-        with:
-          name: Requiem2iOS-6
-          run-id: '49031450137'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/requiem-original
-      - name: Compile one compute kernel and verify all original ZIP entries
-        run: python -u requiem/gpu_simd.py
+          merge-multiple: false
+      - name: Build native host and three kernels, verify guest pages and IPA
+        run: python -u requiem/runtime_poll_relink.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
         with:
@@ -244,10 +252,12 @@ jobs:
             ${{ runner.temp }}/requiem-output/build-report.json
           if-no-files-found: error
           compression-level: 0
-      - name: Publish patched shader
+      - name: Preserve exact kernels and native diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Requiem2iOS-targeted-kernels-${{ github.run_number }}
-          path: ${{ runner.temp }}/requiem-shader-patch/
+          name: Requiem2iOS-poll-logs-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/requiem-shader-patch/
+            ${{ runner.temp }}/requiem-relink/native-xcodebuild.log
           if-no-files-found: warn

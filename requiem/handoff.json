@@ -26,10 +26,10 @@
   "mac_parallel_revision": "distributed-metal-v1",
   "metal_shards": 4,
   "repack": {
-    "source_run_id": 49031450137,
-    "source_artifact": "Requiem2iOS-6",
-    "source_commit": "2b9bdee86b16b6686b88c19abf83527ae3b9cff3",
-    "revision": "convergent-simd-partition-v4",
+    "source_run_id": 49048921708,
+    "source_artifact": "Requiem2iOS-7",
+    "source_commit": "00aeeed072f6b76e4c65322ecd8cce770493036d",
+    "revision": "persistent-counter-poll-and-graceful-exit-v5",
     "audit_run_id": 48990357516
   }
 }
