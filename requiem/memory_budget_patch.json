@@ -1,0 +1,14 @@
+[
+  [
+    "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:30\";",
+    "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:300\";"
+  ],
+  [
+    "static int small_working_set(uint64_t working_set) { return working_set && working_set < (6ull << 30); }",
+    "static int small_working_set(uint64_t working_set) { return working_set && working_set < (9ull << 30); }"
+  ],
+  [
+    "    if (!lv && mp_act_level()) {\n        int bp = res_budget_pressure(atomic_load_explicit(&g_res_alloc_bytes, memory_order_relaxed), g_dev ? (uint64_t)g_dev.recommendedMaxWorkingSetSize : 0);\n        if (bp >= 2 && (!g_budget_trim_last || g_tu_now < g_budget_trim_last || g_tu_now - g_budget_trim_last >= PKG_SWEEP_DS)) {",
+    "    if (!lv && mp_act_level()) {\n        // Requiem on unified-memory iOS: a large fraction of allocations can be outside the current residency set.\n        // Sample total allocation at most once per second; trim only existing safe idle caches.\n        static uint32_t rq_last_sample; static uint64_t rq_alloc;\n        if (g_dev && (!rq_last_sample || g_tu_now < rq_last_sample || g_tu_now - rq_last_sample >= 10)) {\n            rq_last_sample = g_tu_now ? g_tu_now : 1;\n            rq_alloc = (uint64_t)g_dev.currentAllocatedSize;\n        }\n        uint64_t resident = atomic_load_explicit(&g_res_alloc_bytes, memory_order_relaxed);\n        uint64_t ws = g_dev ? (uint64_t)g_dev.recommendedMaxWorkingSetSize : 0;\n        // Reserve 12.5% of the recommended set for streaming and transient allocations.\n        uint64_t target = ws - ws / 8;\n        int bp = res_budget_pressure(MAX(resident, rq_alloc), target);\n        if (bp >= 2 && (!g_budget_trim_last || g_tu_now < g_budget_trim_last || g_tu_now - g_budget_trim_last >= PKG_SWEEP_DS)) {\n            MLOG(\"Requiem memory budget: GPU allocated %llu MB, resident %llu MB, trim target %llu MB, level %d\", (unsigned long long)(rq_alloc >> 20), (unsigned long long)(resident >> 20), (unsigned long long)(target >> 20), bp);"
+  ]
+]
