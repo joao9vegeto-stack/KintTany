@@ -1,0 +1,61 @@
+name: Requiem2iOS - external A19 Pro pipeline pack
+on:
+  push:
+    branches: [Requiem2iOS]
+    paths: ['requiem/pso_package.py']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: requiem-pso-package
+  cancel-in-progress: true
+jobs:
+  package:
+    if: github.ref == 'refs/heads/Requiem2iOS'
+    runs-on: xcode-27
+    timeout-minutes: 300
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify Apple offline pipeline compiler
+        run: |
+          set -euo pipefail
+          python -m py_compile requiem/pso_package.py
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          xcrun --sdk iphoneos metal-tt -version
+          xcrun --sdk iphoneos metal-pack -version
+          df -h "$RUNNER_TEMP"
+      - name: Restore exact Run 6 IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: Requiem2iOS-6
+          run-id: '49031450137'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/requiem-original
+      - name: Compile bounded prioritized pipelines offline (A19 Pro, iOS 26)
+        run: python -u requiem/pso_package.py
+        timeout-minutes: 250
+      - name: Publish independent importable pipeline package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-PSO-g18p-ios26-${{ github.run_number }}
+          path: ${{ runner.temp }}/requiem-pso-output/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve compiler logs and diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Requiem2iOS-PSO-logs-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/requiem-pso-work/compiler/**/*.log
+            ${{ runner.temp }}/requiem-pso-output/pipeline-report.json
+          if-no-files-found: warn
