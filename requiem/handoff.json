@@ -26,9 +26,10 @@
   "mac_parallel_revision": "distributed-metal-v1",
   "metal_shards": 4,
   "repack": {
-    "source_run_id": 49054061119,
-    "source_artifact": "Requiem2iOS-8",
-    "source_commit": "e1391db422fdbb1d3da36298daa5c0139ab11fd0",
-    "revision": "isolated-persistent-encoders-profiler-v6"
+    "source_run_id": 49058640927,
+    "source_artifact": "Requiem2iOS-9",
+    "source_commit": "cbee0ca8ba0e84880e230dd8c207959c5952ca0a",
+    "revision": "persistent-worker-occupancy-v7",
+    "audit_run_id": 48990357516
   }
 }
