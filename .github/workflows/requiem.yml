@@ -198,15 +198,12 @@ jobs:
           if-no-files-found: warn
 
   repack:
-    name: Native host relink - storage buffer correctness and build identity
+    name: Reuse Run 6 IPA - bounded convergent SIMD partition
     if: github.ref == 'refs/heads/Requiem2iOS' && contains(github.event.head_commit.message, '[requiem-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
-      DM_SHOW_FPS: '1'
-      DM_RENDER_SCALE: '1.0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -215,26 +212,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Prepare native runtime build
+      - name: Test partition equivalence
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Requiem2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile requiem/runtime_relink.py
-          sudo xcode-select --switch "$DEVELOPER_DIR"
+          python -m py_compile requiem/gpu_simd.py
+          python requiem/gpu_simd.py --selftest
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           xcrun --sdk iphoneos metal --version
-          brew install xcodegen zstd glslang
-          python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash
-      - name: Download original verified Run 5 IPA
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: Requiem2iOS-5
-          run-id: '48991609512'
+          name: Requiem2iOS-gpu-audit-2-1
+          run-id: '48990357516'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/requiem-audit
+      - uses: actions/download-artifact@v4
+        with:
+          name: Requiem2iOS-6
+          run-id: '49031450137'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/requiem-original
-      - name: Rebuild only native host and verify exact original guest pages
-        run: python -u requiem/runtime_relink.py
+      - name: Compile one compute kernel and verify all original ZIP entries
+        run: python -u requiem/gpu_simd.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
         with:
@@ -244,10 +244,10 @@ jobs:
             ${{ runner.temp }}/requiem-output/build-report.json
           if-no-files-found: error
           compression-level: 0
-      - name: Preserve native build diagnostics
+      - name: Publish patched shader
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Requiem2iOS-native-logs-${{ github.run_number }}
-          path: ${{ runner.temp }}/requiem-relink/native-xcodebuild.log
+          name: Requiem2iOS-targeted-kernels-${{ github.run_number }}
+          path: ${{ runner.temp }}/requiem-shader-patch/
           if-no-files-found: warn
