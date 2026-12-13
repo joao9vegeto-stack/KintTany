@@ -29,7 +29,7 @@
     "source_run_id": 49086073657,
     "source_artifact": "Requiem2iOS-13",
     "source_commit": "4d8244206423283cc7efd587edca3a86a17f4ddc",
-    "revision": "remaining-persistent-workers-v11",
-    "audit_run_id": 48990357516
+    "shader_source_run_id": 49101125032,
+    "revision": "restore-device-tested-executable-v12"
   }
 }
