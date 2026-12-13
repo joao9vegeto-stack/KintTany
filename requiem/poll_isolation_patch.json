@@ -1,0 +1,26 @@
+[
+  [
+    "uint16_t cfmt, dfmt; } gp_lab;",
+    "uint16_t cfmt, dfmt; char rq_kernel[24]; } gp_lab;"
+  ],
+  [
+    "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\");",
+    "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:30\";"
+  ],
+  [
+    "    if (g_gp_min_ms < 0) { const char *e = getenv(\"DM_NVN_GPUPROF_MIN\"); g_gp_min_ms = e ? atof(e) : 0;",
+    "    if (g_gp_min_ms < 0) { const char *e = getenv(\"DM_NVN_GPUPROF_MIN\"); g_gp_min_ms = e ? atof(e) : 80;"
+  ],
+  [
+    "        else MLOG(\"[gpuprof] F%llu %4d %8.1f us compute / copy after pass %llu start %+.1f seg %u copies %u (uniform updates %u) dispatches %u\", (unsigned long long)frame, i, us, (unsigned long long)l->pass, rel_us, l->seg, l->draws, l->h, l->w);",
+    "        else MLOG(\"[gpuprof] F%llu %4d %8.1f us compute / copy after pass %llu start %+.1f seg %u copies %u (uniform updates %u) dispatches %u\", (unsigned long long)frame, i, us, (unsigned long long)l->pass, rel_us, l->seg, l->draws, l->h, l->w);\n        if (l->rq_kernel[0]) MLOG(\"[requiem-gpu] F%llu encoder %d kernel %s %.3f ms (encoder interval; dispatch and any indirect argument copies)\", (unsigned long long)frame, i, l->rq_kernel, us / 1000.0);"
+  ],
+  [
+    "    encode_args(nil, cs, 5, 0);\n    id<MTL4ComputeCommandEncoder> ce = dispatch_enc_cs(cs, dp->ind);",
+    "    encode_args(nil, cs, 5, 0);\n    // Requiem: do not let unrelated compute work overlap these persistent polling grids.\n    // Keep all game dispatches, bindings, loop guards and actual counter updates intact.\n    static int rq_mode = -1;\n    if (rq_mode < 0) { rq_mode = sw_mode(\"DM_REQUIEM_ISOLATE_POLL\", 1); MLOG(\"Requiem persistent poll isolation mode %d (DM_REQUIEM_ISOLATE_POLL; 0 off, 1 on, ab comparative)\", rq_mode); }\n    int rq_isolate = sw_on(rq_mode) && (!strcmp(cs->key, \"cc1baed32a8ed2e1_b\") || !strcmp(cs->key, \"f0fccfe78c982eda_b\") || !strcmp(cs->key, \"0d9d7953d2910767_b\"));\n    if (rq_isolate && g_blit) { enc_b_end(g_blit); g_blit = nil; }\n    id<MTL4ComputeCommandEncoder> ce = dispatch_enc_cs(cs, dp->ind);\n    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);"
+  ],
+  [
+    "    bufsnap_after(cs, ce);\n}\n// Image stores",
+    "    bufsnap_after(cs, ce);\n    if (rq_isolate && g_blit == ce) { enc_b_end(g_blit); g_blit = nil; }\n}\n// Image stores"
+  ]
+]

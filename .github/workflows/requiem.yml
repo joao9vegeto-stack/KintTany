@@ -198,7 +198,7 @@ jobs:
           if-no-files-found: warn
 
   repack:
-    name: Native relink and three targeted counter-poll kernels
+    name: Native relink - isolate persistent dispatches and measure GPU
     if: github.ref == 'refs/heads/Requiem2iOS' && contains(github.event.head_commit.message, '[requiem-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -220,29 +220,21 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Requiem2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile requiem/runtime_poll_relink.py
+          python -m py_compile requiem/runtime_isolate_relink.py
           sudo xcode-select --switch "$DEVELOPER_DIR"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           xcrun --sdk iphoneos metal --version
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash
-      - name: Restore exact verified Run 7 IPA
+      - name: Restore exact verified Run 8 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Requiem2iOS-7
-          run-id: '49048921708'
+          name: Requiem2iOS-8
+          run-id: '49054061119'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/requiem-original
-      - name: Restore original audited kernels
-        uses: actions/download-artifact@v4
-        with:
-          pattern: Requiem2iOS-gpu-audit-[13]-1
-          run-id: '48990357516'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/requiem-audit
-          merge-multiple: false
-      - name: Build native host and three kernels, verify guest pages and IPA
-        run: python -u requiem/runtime_poll_relink.py
+      - name: Relink runtime only and verify all original guest and shader bytes
+        run: python -u requiem/runtime_isolate_relink.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
         with:
@@ -252,12 +244,11 @@ jobs:
             ${{ runner.temp }}/requiem-output/build-report.json
           if-no-files-found: error
           compression-level: 0
-      - name: Preserve exact kernels and native diagnostics
+      - name: Preserve native diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Requiem2iOS-poll-logs-${{ github.run_number }}
+          name: Requiem2iOS-isolation-logs-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/requiem-shader-patch/
             ${{ runner.temp }}/requiem-relink/native-xcodebuild.log
           if-no-files-found: warn
