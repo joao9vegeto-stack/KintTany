@@ -26,9 +26,9 @@
   "mac_parallel_revision": "distributed-metal-v1",
   "metal_shards": 4,
   "repack": {
-    "source_run_id": 49189645214,
-    "source_artifact": "Requiem2iOS-17",
-    "source_commit": "63982ca04e81c4539ad38170cbaa71cb097bfa83",
-    "revision": "sparse-feedback-census-v14"
+    "source_run_id": 49194580986,
+    "source_artifact": "Requiem2iOS-18",
+    "source_commit": "ed24931db6675a6c624ad98a9a87ac9eafc856ea",
+    "revision": "mdx-compute-encoder-reuse-v15"
   }
 }
