@@ -30,6 +30,8 @@
     "source_artifact": "Requiem2iOS-13",
     "source_commit": "4d8244206423283cc7efd587edca3a86a17f4ddc",
     "shader_source_run_id": 49101125032,
-    "revision": "restore-device-tested-executable-v12"
+    "revision": "restore-device-tested-executable-v12",
+    "retry_of_run_id": 49178021243,
+    "retry_reason": "Fresh workflow after cancellation of attempt 2; unchanged recovery implementation"
   }
 }
