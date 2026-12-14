@@ -26,12 +26,9 @@
   "mac_parallel_revision": "distributed-metal-v1",
   "metal_shards": 4,
   "repack": {
-    "source_run_id": 49086073657,
-    "source_artifact": "Requiem2iOS-13",
-    "source_commit": "4d8244206423283cc7efd587edca3a86a17f4ddc",
-    "shader_source_run_id": 49101125032,
-    "revision": "restore-device-tested-executable-v12",
-    "retry_of_run_id": 49178021243,
-    "retry_reason": "Fresh workflow after cancellation of attempt 2; unchanged recovery implementation"
+    "source_run_id": 49185578555,
+    "source_artifact": "Requiem2iOS-16",
+    "source_commit": "dee0b383e3ed37883eb23bc253eb59f21944b439",
+    "revision": "classic-dyld-bind-loader-v13"
   }
 }
