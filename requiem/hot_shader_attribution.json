@@ -1,0 +1,22 @@
+[
+  [
+    "char rq_kernel[24]; } gp_lab;",
+    "char rq_kernel[24]; \n    struct { char key[24]; uint32_t count; uint8_t stage; } rq_bind[48];\n    uint16_t rq_bind_n; uint32_t rq_bind_dropped;\n} gp_lab;"
+  ],
+  [
+    "static const void *g_gp_e;   // the encoder g_gp_cur belongs to:",
+    "static const void *g_gp_e;\n// Only sampled encoders; never touch guest memory or issue extra GPU work.\n// Count shader-binding observations, not draws or individual GPU timings.\nstatic inline void rq_gp_bind(const void *enc, const char *key, unsigned stage) {\n    if (__builtin_expect(g_gp_cur < 0, 1) || !enc || enc != g_gp_e || !key || !*key) return;\n    gp_lab *l = &g_gp_lab[g_gp_cur];\n    for (unsigned i = 0; i < l->rq_bind_n; i++) {\n        if (l->rq_bind[i].stage == stage && !strcmp(l->rq_bind[i].key, key)) {\n            l->rq_bind[i].count++; return;\n        }\n    }\n    if (l->rq_bind_n >= 48) { l->rq_bind_dropped++; return; }\n    unsigned i = l->rq_bind_n++;\n    strlcpy(l->rq_bind[i].key, key, sizeof l->rq_bind[i].key);\n    l->rq_bind[i].stage = (uint8_t)stage; l->rq_bind[i].count = 1;\n}\n// the encoder g_gp_cur belongs to:"
+  ],
+  [
+    "    cbs_note(sh); za_shader((__bridge const void *)sh, sh->key[0] ? sh->key : sh->builtin ? sh->builtin : \"?\"); AP_B;",
+    "    if (__builtin_expect(g_gp_cur >= 0, 0) && en && nvn_stage != 5)\n        rq_gp_bind((__bridge const void *)en, sh->key, (unsigned)nvn_stage);\n    cbs_note(sh); za_shader((__bridge const void *)sh, sh->key[0] ? sh->key : sh->builtin ? sh->builtin : \"?\"); AP_B;"
+  ],
+  [
+    "    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);",
+    "    if (__builtin_expect(g_gp_cur >= 0, 0))\n        rq_gp_bind((__bridge const void *)ce, cs->key, 5);\n    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);"
+  ],
+  [
+    "        if (l->rq_kernel[0]) MLOG(\"[requiem-gpu] F%llu encoder %d kernel %s %.3f ms (encoder interval; dispatch and any indirect argument copies)\", (unsigned long long)frame, i, l->rq_kernel, us / 1000.0); }",
+    "        if (l->rq_kernel[0]) MLOG(\"[requiem-gpu] F%llu encoder %d kernel %s %.3f ms (encoder interval; dispatch and any indirect argument copies)\", (unsigned long long)frame, i, l->rq_kernel, us / 1000.0); }\n        if (us >= 500.0 && l->rq_bind_n) {\n            for (unsigned k = 0; k < l->rq_bind_n; k++)\n                MLOG(\"[requiem-hot] F%llu encoder %d %.3f ms (whole encoder) stage %u shader %s bind observations %u\", (unsigned long long)frame, i, us / 1000.0, l->rq_bind[k].stage, l->rq_bind[k].key, l->rq_bind[k].count);\n            if (l->rq_bind_dropped) MLOG(\"[requiem-hot] F%llu encoder %d %u additional bind observations not recorded\", (unsigned long long)frame, i, l->rq_bind_dropped);\n        }"
+  ]
+]
