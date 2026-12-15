@@ -1,8 +1,6 @@
 {
-  "source_run": 49495491902,
-  "source_audit": 49530687068,
-  "revision": "prag-metal40-quit-v5-swift-fix",
-  "targeted_shaders": 3,
-  "native_quit_menu": true,
-  "previous_failed_run": 49536955748
+  "source_run": 49538397463,
+  "revision": "prag-va-three-slots-v6",
+  "shader_recompile": false,
+  "emergency_slots": 3
 }

@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Metal 4.0 preflight and native quit menu
+    name: Pragmata Run 7 exact-shader VA relink
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -227,39 +227,11 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore verified Run 4 shader audit (no heavy CAS download)
+      - name: Restore exact tested Run 7 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-repack-logs-4
-          run-id: '49530687068'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/prag-run4-audit
-      - name: Verify audit layout
-        run: |
-          set -euo pipefail
-          mv "$RUNNER_TEMP/prag-run4-audit/prag-audit" "$RUNNER_TEMP/prag-audit"
-          python -m py_compile prag/shader_audit.py
-      - name: Compile and verify all three corrected Metal 4.0 shaders first
-        run: |
-          set -euo pipefail
-          PYTHONPATH=prag python -u - <<'PY'
-          import os, json
-          from pathlib import Path
-          from shader_audit import apply_verified
-          t=Path(os.environ["RUNNER_TEMP"])
-          p=t/"prag-preflight"
-          (p/"app").mkdir(parents=True)
-          (p/"work").mkdir()
-          result=apply_verified(t/"prag-audit",p/"app",p/"work")
-          assert len(result)==3
-          (p/"overrides.json").write_text(json.dumps(result,indent=2))
-          print("All three Metal 4.0 shaders compiled and verified",flush=True)
-          PY
-      - name: Restore verified Run 1 IPA
-        uses: actions/download-artifact@v4
-        with:
-          name: Prag2iOS-1
-          run-id: '49495491902'
+          name: Prag2iOS-7
+          run-id: '49538397463'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
       - name: Relink native host and validate original guest and shaders
@@ -280,7 +252,4 @@ jobs:
           name: Prag2iOS-repack-logs-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/prag-relink/native-xcodebuild.log
-            ${{ runner.temp }}/prag-audit
-            ${{ runner.temp }}/prag-preflight/overrides.json
-            ${{ runner.temp }}/prag-preflight/work/*.metal
           if-no-files-found: warn

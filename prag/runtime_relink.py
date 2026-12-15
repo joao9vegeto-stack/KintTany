@@ -205,8 +205,8 @@ def generate_and_build(engine,work,patch_dir,original_app_plist,original_binary)
 
 ROOT=Path(__file__).resolve().parent
 CHAIN="7752ec7001b4"
-SOURCE_RUN="49495491902"
-SOURCE_SHA="76de76fd29e5a6f01f9741dd32501e7885ef9c83"
+SOURCE_RUN="49538397463"
+SOURCE_SHA="5685dca891b4e5e8e957a463f11d899229f3f33a"
 ICON_URL="https://shared.fastly.steamstatic.com/community_assets/images/apps/3357650/9e2b5cfcd2dcc25531f84135a994d1365daf7369.ico"
 
 def once(s,a,b):
@@ -239,7 +239,9 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three verified Metal 4.0 shader replacements; native quit menu\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three Run 7 shader binaries preserved; 3 early VA slots; native quit menu\\n");\n'+a)
+    a='    dm_session_events_init(doc.fileSystemRepresentation, NULL, 1);   // before program_env so a missing variant or RomFS writes boot_failed'
+    s=once(s,a,'    setenv("DM_EVENTS", "Prag2iOS-session.ndjson", 0);\n'+a)
     main.write_text(s)
     if CHAIN not in (engine/"dm/gfx/nvn/dmsh_chain.h").read_text():fail("Shader ABI mismatch")
 
@@ -294,11 +296,11 @@ def main():
     if os.environ["GITHUB_REF"]!="refs/heads/Prag2iOS":fail("Wrong branch")
     t=Path(os.environ["RUNNER_TEMP"])
     work=t/"prag-relink";out=t/"prag-output";engine=t/"prag-engine";srcdir=t/"prag-original"
-    src=srcdir/"Prag2iOS-76de76fd-run1.ipa"
+    src=srcdir/"Prag2iOS-5685dca8-run7.ipa"
     for p in (work,out,engine,work/"original_dm",work/"original_rewritten"):p.mkdir(parents=True,exist_ok=True)
     old=json.loads((srcdir/"build-report.json").read_text())
     if old["project"]!="Prag2iOS" or old["title_id"]!=TITLE or str(old["run_id"])!=SOURCE_RUN or old["github_sha"]!=SOURCE_SHA:fail("Wrong source report")
-    if src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Original IPA digest mismatch")
+    if old["ipa_sha256"]!="0d6bf04f64f871f98fa0fe036b6965c272df12cc3e745d99ebdff519a857c728" or src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 7 IPA digest mismatch")
     original=work/"original-DmIOS";patches=work/"original_rewritten";origdm=work/"original_dm"
     libname=BUNDLE+"msl/b-"+CHAIN+".img";exename=BUNDLE+"DmIOS"
     stage=work/"zip-stage";stage.mkdir()
@@ -341,17 +343,13 @@ def main():
     target=stage/exename;shutil.copy2(executable,target);target.chmod(0o755)
     checked=assert_guest_pages_identical(original,target)
     if ident.encode() not in target.read_bytes():fail("Missing build identity")
-    icon_hash=add_icons(app,work)
-    # The actual three target libraries were compiled before restoring the large IPA.
-    pre=t/"prag-preflight"
-    overrides=json.loads((pre/"overrides.json").read_text())
+    # Preserve the exact device-tested Run 7 shaders and artwork.
+    icon_hash=old["icon_source_sha256"]
+    overrides=old["shader_overrides"]
     expected={"msl/b-"+CHAIN+"/"+key+"_b.metallib" for key in ("251426e9d44fd558","12a52b683eec95c1","9cbd1ee02dae9f36")}
-    if set(overrides)!=expected:fail("Missing shader preflight output")
+    if set(overrides)!=expected:fail("Run 7 missing corrected shaders")
     for rel,meta in overrides.items():
-        source=pre/"app"/rel; dest=app/rel
-        if sha256(source)!=meta["sha256"] or dest.exists():fail("Preflight shader identity mismatch "+rel)
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(source,dest)
+        if sha256(app/rel)!=meta["sha256"]:fail("Run 7 shader identity mismatch "+rel)
     ent=work/"entitlements.plist"
     e=subprocess.run(["codesign","-d","--entitlements",":-",str(original)],capture_output=True,check=True)
     if not e.stdout.strip():fail("Original entitlement request missing")
@@ -361,8 +359,7 @@ def main():
     checked=assert_guest_pages_identical(original,target)
     dst=out/("Prag2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     shutil.copyfile(src,dst)
-    changed=[exename,BUNDLE+"Info.plist"]+[str(p.relative_to(stage)) for p in app.glob("PragIcon*.png")]
-    changed += [BUNDLE+n for n in overrides]
+    changed=[exename]
     if (app/"_CodeSignature/CodeResources").exists():changed.append(BUNDLE+"_CodeSignature/CodeResources")
     cmd(["zip","-q","-9","-X",str(dst.resolve()),*changed],cwd=stage)
     with zipfile.ZipFile(src) as a,zipfile.ZipFile(dst) as b:
@@ -378,7 +375,7 @@ def main():
             if member_hash(b,BUNDLE+n)!=meta["sha256"]:fail("Targeted shader mismatch "+n)
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-metal40-quit-v5","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":len(overrides),"compiled_game_shaders":len(overrides),"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":62,"persistent_poll_isolation":True,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-va-three-slots-v6","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":63,"persistent_poll_isolation":True,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes":3221225472,"emergency_va_slots":3,"session_events_default":"Prag2iOS-session.ndjson","icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()
