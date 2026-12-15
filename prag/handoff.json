@@ -1,0 +1,28 @@
+{
+  "project": "Prag2iOS",
+  "branch": "Prag2iOS",
+  "title_id": "0400C76024710000",
+  "package_version": "v196608",
+  "engine_pin": "924c55ab992f435b337d79b06f4272b6b472cb35",
+  "drive_folder_id": "1BlLmwzfM-7tlVwWbxiS2UZbbqYzTwJ0W",
+  "patch_id": "pragmata-v196608-distributed-metal-v1",
+  "linux_stage": "build_shaders",
+  "romfs": {
+    "id": "1TgvIFr5tPj23crljzl3umixElecSf7DZ",
+    "name": "romfs.img",
+    "size": 13811265696,
+    "sha256": "afd3b58d0c78e5e8677666aec69588b1e821355b5a100882e92656f23b36fdcc",
+    "md5": "6499ecf779b1f923ebf56e7721c122fc"
+  },
+  "work": {
+    "id": "1qwUFHlRjW7_d0XKq2383hpFuNLAc6tiF",
+    "name": "linux-work.tar",
+    "size": 1165629440,
+    "sha256": "fe489b49d0ce253200320caa73d3c8d53f589c3af9a6b779cdda1eb06075eb43",
+    "md5": "3fbd2ca067d397616ce83140d209d551"
+  },
+  "source_sha256": "962b8f1e53b9abf96c489d91b3391f64365cbafb36006812be33e7646cb0fe82",
+  "shader_count": 36779,
+  "metal_shards": 4,
+  "mac_parallel_revision": "distributed-metal-v1"
+}
