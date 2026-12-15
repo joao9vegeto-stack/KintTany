@@ -217,16 +217,17 @@ def patch_runtime(engine,ident):
     from launcher_patch import apply
     from hooklink_settings import apply as settings
     apply(engine);settings(engine)
-    hle=engine/"dm/gfx/nvn/hle_nvn.c"
-    s=hle.read_text()
-    for a,b in json.loads((ROOT/"va_sparse_patch.json").read_text()):s=once(s,a,b)
-    hle.write_text(s)
+    # Production backports with exact source anchors, applied in verified order.
+    for part in json.loads((ROOT/"runtime_backports.json").read_text()):
+        f=engine/part["path"]; body=f.read_text()
+        for a,b in part["hunks"]:body=once(body,a,b)
+        f.write_text(body)
     f=engine/"dm/gfx/nvn/nvn_mtl.m"
-    s=f.read_text()
+    body=f.read_text()
     a="        const uint64_t reserve = 2ull << 30;\n        int have_vm = map_bytes && arch_vm_room(&free_va, &largest);"
-    b="        const uint64_t reserve = (TARGET_OS_IPHONE ? 8ull : 2ull) << 30;\n        int have_vm = map_bytes && arch_vm_room(&free_va, &largest);"
-    s=once(s,a,b)
-    f.write_text(s)
+    b="        const uint64_t reserve = (TARGET_OS_IPHONE ? 5ull : 2ull) << 30;\n        int have_vm = map_bytes && arch_vm_room(&free_va, &largest);"
+    body=once(body,a,b)
+    f.write_text(body)
     launcher=engine/"dm/ios/Sources/Launcher.swift"
     s=launcher.read_text()
     s=once(s,'    private func appIcon() -> UIImage? {','    private func appIcon() -> UIImage? {\n        if let p = Bundle.main.path(forResource: "PragIcon", ofType: "png"), let i = UIImage(contentsOfFile: p) { return i }')
@@ -234,7 +235,7 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 8 GiB; emergency pool 1 GiB; original shaders\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; sparse feedback and bounded storage; persistent compute diagnostics; original shaders\\n");\n'+a)
     main.write_text(s)
     if CHAIN not in (engine/"dm/gfx/nvn/dmsh_chain.h").read_text():fail("Shader ABI mismatch")
 
@@ -260,7 +261,14 @@ def add_icons(app,work):
     with Image.open(source) as im:
         im.load()
         if min(im.size)<120:fail("Official artwork too small")
-        im=ImageOps.fit(im.convert("RGB"),(1024,1024),method=Image.Resampling.LANCZOS)
+        # Preserve the complete original artwork with a safe margin for the rounded mask.
+        from PIL import ImageFilter
+        art=im.convert("RGB")
+        backdrop=ImageOps.fit(art,(1024,1024),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(55))
+        backdrop=Image.blend(backdrop,Image.new("RGB",(1024,1024),(12,18,28)),0.55)
+        foreground=ImageOps.contain(art,(900,900),method=Image.Resampling.LANCZOS)
+        backdrop.paste(foreground,((1024-foreground.width)//2,(1024-foreground.height)//2))
+        im=backdrop
         im.save(app/"PragIcon.png")
         for size,name in [(120,"PragIcon60@2x.png"),(180,"PragIcon60@3x.png"),(152,"PragIcon76@2x.png"),(167,"PragIcon83.5@2x.png")]:
             im.resize((size,size),Image.Resampling.LANCZOS).save(app/name)
@@ -347,7 +355,7 @@ def main():
         if member_hash(b,exename)!=sha256(target):fail("Executable mismatch")
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-va-icon-v1","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"device_validation":False,"va_reserve_gib":8,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-sparse-storage-poll-v2","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":58,"persistent_poll_isolation":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()
