@@ -1,5 +1,6 @@
 {
   "source_run": 49495491902,
-  "revision": "prag-verified-compute-v3",
-  "max_targeted_shaders": 1
+  "source_audit": 49530687068,
+  "revision": "prag-persistent-queue-v4",
+  "targeted_shaders": 3
 }

@@ -235,7 +235,7 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; full compute ordering; verified targeted shader audit\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three verified shader replacements; persistent queue acquire/release\\n");\n'+a)
     main.write_text(s)
     if CHAIN not in (engine/"dm/gfx/nvn/dmsh_chain.h").read_text():fail("Shader ABI mismatch")
 
@@ -366,7 +366,7 @@ def main():
             if member_hash(b,BUNDLE+n)!=meta["sha256"]:fail("Targeted shader mismatch "+n)
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-verified-compute-v3","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":len(overrides),"compiled_game_shaders":len(overrides),"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":61,"persistent_poll_isolation":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-persistent-queue-v4","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":len(overrides),"compiled_game_shaders":len(overrides),"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":62,"persistent_poll_isolation":True,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()

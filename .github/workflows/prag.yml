@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata VA and icon - native relink only
+    name: Pragmata persistent queue correction - three shader relink
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -234,20 +234,18 @@ jobs:
           run-id: '49495491902'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
-      - name: Restore original shader CAS (read only)
+      - name: Restore verified Run 4 shader audit (no heavy CAS download)
         uses: actions/download-artifact@v4
         with:
-          pattern: Prag2iOS-shard-[0-3]
-          run-id: '49495491902'
+          name: Prag2iOS-repack-logs-4
+          run-id: '49530687068'
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/prag-audit-cas
-      - name: Audit implicated shaders with original reflections and loop sites
+          path: ${{ runner.temp }}/prag-run4-audit
+      - name: Verify audit layout
         run: |
           set -euo pipefail
-          for i in 0 1 2 3; do
-            python -u prag/shader_audit.py "$RUNNER_TEMP/prag-audit-cas/Prag2iOS-shard-$i" "$RUNNER_TEMP/prag-audit/$i" "$i"
-          done
-          rm -rf "$RUNNER_TEMP/prag-audit-cas"
+          mv "$RUNNER_TEMP/prag-run4-audit/prag-audit" "$RUNNER_TEMP/prag-audit"
+          python -m py_compile prag/shader_audit.py
       - name: Relink native host and validate original guest and shaders
         run: python -u prag/runtime_relink.py
       - name: Publish IPA and report

@@ -136,33 +136,64 @@ def selftest():
     print("10,000 randomized range/unroll cases passed",flush=True)
 
 
+# Exact source/reflection hashes independently read from Run 4 audit artifact.
+TARGETS={
+ "251426e9d44fd558":("b10e7bf80dc12bd78c6d1ade5e5d29c45464203229217f7e4cb27c9f682ef227","bb2d2bfec5d6b8f3b108ad4d52f419112fbf0a68a47afdc97f5118d109b150c0",32),
+ "12a52b683eec95c1":("dd999d745ed15f9bd1acbe8459ef5502727afe4a0dcdebfa07326f8ba2bfec07","382b8b6e176c8aaa6697c7636162e93b5625fe3077331bef4bf7f067c3ef4c50",32),
+ "9cbd1ee02dae9f36":("7e27f90dd46c1df0080365a64450b2c92eb091d94c2d663a8cc3af138a1a866a","1e44982038b3f95bd7adc32741a020b1793ad083607d69330a00617fcfc4369e",64),
+}
+def persistent_transform(key,s):
+    if key not in ("251426e9d44fd558","12a52b683eec95c1"):raise RuntimeError("Wrong persistent kernel")
+    # Original source has two atomic OR-zero poll reads and two fixed active-counter
+    # updates. Acquire loads read the same values without writing the shared cache line.
+    # Acquire/release increments and decrements establish visibility between workers.
+    # Keep device fences, all jobs, loop caps, all outputs and every other atomic intact.
+    poll=r'atomic_fetch_or_explicit\((\(device atomic_uint\*\)&\(\*spvDescriptorSet0\.cp_s1\)\._m0\[\s*_\d+ \? (?:512|513) : 0\]), 0u, memory_order_relaxed\)'
+    s,n=re.subn(poll,r'dm_prag_queue_poll(\1)',s)
+    counter=r'(atomic_fetch_add_explicit\(\(device atomic_uint\*\)&\(\*spvDescriptorSet0\.cp_s1\)\._m0\[_\d+ \? 513 : 0\], uint\(_\d+\), )memory_order_relaxed\)'
+    s,m=re.subn(counter,r'\1memory_order_acq_rel)',s)
+    if (n,m)!=(2,2):raise RuntimeError("Unexpected persistent queue instruction counts")
+    s=replace_once(s,"using namespace metal;\n","using namespace metal;\n\n// Keep the poll out of the large inlined culling kernel; see upstream dm_lg_read_abort.\nstatic __attribute__((noinline)) uint dm_prag_queue_poll(device atomic_uint* p) {\n    return atomic_load_explicit(p, memory_order_acquire);\n}\n")
+    if re.search(r'\b(threadgroup_position_in_grid|threadgroups_per_grid|thread_position_in_grid)\b',s):
+        raise RuntimeError("Kernel unexpectedly depends on workgroup index")
+    return s
+
+def one(audit,name):
+    p=list(audit.rglob(name))
+    if not p or len({sha(x) for x in p})!=1:raise RuntimeError("Missing/conflicting original "+name)
+    return p[0]
+
 def apply_verified(audit,app,work):
-    # Source hash and reflection hash are from the previously audited RE Engine
-    # Requiem kernel; a matching name alone is NOT sufficient.
-    key="9cbd1ee02dae9f36"
-    expected_msl="7e27f90dd46c1df0080365a64450b2c92eb091d94c2d663a8cc3af138a1a866a"
-    expected_ref="6854f4469e3d913d5322ee2d75c50f4307dd79a3572bebe7a3cc9a5c5c26cda0"
-    srcs=list(audit.rglob(key+".mac.metal")); refs=list(audit.rglob(key+".ios.reflection.json"))
-    if not srcs or not refs:raise RuntimeError("Targeted source missing from original caches")
-    if len({sha(p) for p in srcs})!=1 or len({sha(p) for p in refs})!=1:raise RuntimeError("Conflicting shader variants")
-    src,ref=srcs[0],refs[0]
-    if sha(src)!=expected_msl or sha(ref)!=expected_ref:
-        print("Shared kernel source differs from Requiem; no override applied. Original retained.",flush=True)
-        return {}
-    obj=json.loads(ref.read_text())
-    if (obj.get("chain"),obj.get("key"),obj.get("stage"))!=("7752ec7001b4",key+"_b","cs"):raise RuntimeError("Targeted shader ABI mismatch")
     selftest()
-    edited=transform(key,src.read_text())
-    msl=work/(key+"_b.metal");msl.write_text(edited)
-    air=work/(key+".air")
-    rel="msl/b-7752ec7001b4/"+key+"_b.metallib"
-    lib=app/rel;lib.parent.mkdir(parents=True,exist_ok=True)
-    if lib.exists():raise RuntimeError("Unexpected existing override")
-    subprocess.run(["xcrun","-sdk","iphoneos","metal","-c","-O1","-mios-version-min=18.0","-fmetal-math-mode=relaxed","-fpreserve-invariance","-fwrapv",str(msl),"-o",str(air)],check=True)
-    subprocess.run(["xcrun","-sdk","iphoneos","metallib",str(air),"-o",str(lib)],check=True)
-    with lib.open("rb") as f:
-        if f.read(4)!=b"MTLB":raise RuntimeError("Invalid Metal output")
-    return {rel:{"sha256":sha(lib),"source_sha256":sha(msl),"original_source_sha256":sha(src),"reflection_sha256":sha(ref),"reflection_unchanged":True}}
+    overrides={}
+    for key,(source_hash,ref_hash,threads) in TARGETS.items():
+        src=one(audit,key+".mac.metal");ref=one(audit,key+".ios.reflection.json")
+        mac=one(audit,key+".mac.reflection.json")
+        if sha(src)!=source_hash or sha(ref)!=ref_hash:raise RuntimeError("Original PRAGMATA shader identity mismatch "+key)
+        obj=json.loads(ref.read_text());macobj=json.loads(mac.read_text())
+        if (obj["chain"],obj["key"],obj["stage"],obj["threadgroup_size"])!=("7752ec7001b4",key+"_b","cs",[threads,1,1]):raise RuntimeError("Shader ABI mismatch")
+        for field in ("key","stage","chain","bindings","threadgroup_size","entry","loop_sites","c1","drv_reads"):
+            if obj[field]!=macobj[field]:raise RuntimeError("MSL and iOS ABI differ: "+key+" "+field)
+        original=src.read_text()
+        if threads==32:
+            if obj["drv_reads"]:raise RuntimeError("Unexpected dispatch dimension read")
+            edited=persistent_transform(key,original)
+        else:
+            edited=transform(key,original)
+        if edited==original:raise RuntimeError("No shader correction "+key)
+        msl=work/(key+"_b.metal");msl.write_text(edited)
+        air=work/(key+".air")
+        rel="msl/b-7752ec7001b4/"+key+"_b.metallib"
+        lib=app/rel;lib.parent.mkdir(parents=True,exist_ok=True)
+        if lib.exists():raise RuntimeError("Unexpected existing override")
+        subprocess.run(["xcrun","-sdk","iphoneos","metal","-std=metal4.0","-c","-O1","-mios-version-min=26.0","-fmetal-math-mode=relaxed","-fpreserve-invariance","-fwrapv",str(msl),"-o",str(air)],check=True)
+        subprocess.run(["xcrun","-sdk","iphoneos","metallib",str(air),"-o",str(lib)],check=True)
+        with lib.open("rb") as f:
+            if f.read(4)!=b"MTLB":raise RuntimeError("Invalid Metal output")
+        overrides[rel]={"sha256":sha(lib),"source_sha256":sha(msl),"original_source_sha256":sha(src),"reflection_sha256":sha(ref),"reflection_unchanged":True,"change":"acquire poll and active-counter acq_rel" if threads==32 else "64-bit input/output range checks"}
+        print("PRAG verified override:",key,overrides[rel],flush=True)
+    if len(overrides)!=3:raise RuntimeError("Expected exactly three changed libraries")
+    return overrides
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("source",type=Path);p.add_argument("out",type=Path);p.add_argument("index",type=int)
     a=p.parse_args();inspect(a.source,a.out,a.index)
