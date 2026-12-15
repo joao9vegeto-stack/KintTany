@@ -1,8 +1,7 @@
 {
-  "source_run": 49542436337,
-  "revision": "prag-gpu-queue3-order-v7",
-  "shader_recompile": 1,
-  "emergency_slots": 3,
-  "retry_of_run": 49642815555,
-  "retry_reason": "User requested a new workflow run rather than rerunning the existing job"
+  "source_run": 49644716265,
+  "revision": "prag-pool-first-va-v8",
+  "shader_recompile": false,
+  "arena_slots_max": 8,
+  "host_floor_gib": 2
 }

@@ -4,11 +4,11 @@
     "hunks": [
       [
         "static uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL",
-        "// PRAGMATA: protect late sparse streaming allocations from VA fragmentation.\nenum { PRAG_VPOOL_SPARES = 3 };\nstatic void *rq_vpool_spares[PRAG_VPOOL_SPARES];\nstatic int rq_vpool_spare_attempted;\nstatic uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL"
+        "// PRAGMATA: reserve full-sized sparse pool VA before shader mappings fragment the task.\nenum { PRAG_VPOOL_SPARES = 8 };\nstatic void *rq_vpool_spares[PRAG_VPOOL_SPARES];\nstatic int rq_vpool_spare_attempted;\nstatic unsigned prag_va_available_locked(void) {\n    unsigned n = 0;\n    for (int i = 0; i < PRAG_VPOOL_SPARES; ++i) n += rq_vpool_spares[i] != NULL;\n    return n;\n}\nstatic void *prag_va_new_slot(void) {\n    const uint64_t len = 1ull << 30;\n    void *raw = mmap(NULL, len + VRUN_SEG, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);\n    if (raw == MAP_FAILED) return NULL;\n    uintptr_t r = (uintptr_t)raw, al = (r + VRUN_SEG - 1) & ~((uintptr_t)VRUN_SEG - 1);\n    if (al > r) munmap((void *)r, (size_t)(al-r));\n    uintptr_t tail = (r+len+VRUN_SEG)-(al+len);\n    if (tail) munmap((void *)(al+len), (size_t)tail);\n    return (void *)al;\n}\n// Called by the Metal image loader, after archive admission but before mapping any packed shader image.\n// Never block on the sparse-pool lock from the shader loader.\nunsigned prag_va_prime(unsigned limit) {\n#if TARGET_OS_IPHONE\n    if (pthread_mutex_trylock(&g_vp_mu)) return 0;\n    if (!rq_vpool_spare_attempted && limit) {\n        rq_vpool_spare_attempted = 1;\n        if (limit > PRAG_VPOOL_SPARES) limit = PRAG_VPOOL_SPARES;\n        for (unsigned i = 0; i < limit; ++i) {\n            void *a = prag_va_new_slot();\n            if (!a) { LOG(\"[nvn] Pragmata VA: early arena slot %u failed (errno %d)\", i+1, errno); break; }\n            rq_vpool_spares[i] = a;\n            LOG(\"[nvn] Pragmata VA: early arena slot %u at %p (1 GiB, no physical backing)\", i+1, a);\n        }\n    }\n    unsigned n = prag_va_available_locked();\n    pthread_mutex_unlock(&g_vp_mu);\n    return n;\n#else\n    (void)limit;\n    return 0;\n#endif\n}\nstatic uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL"
       ],
       [
         "    if (a == MAP_FAILED) { LOG(\"[RED] virtual pool %p: cannot reserve %#llx bytes of address space (errno %d)\", (const void *)o, (unsigned long long)len, errno); return NULL; }",
-        "#if TARGET_OS_IPHONE\n    if (len == (1ull << 30)) {\n        pthread_mutex_lock(&g_vp_mu);\n        if (a != MAP_FAILED && !rq_vpool_spare_attempted) {\n            rq_vpool_spare_attempted = 1;\n            // Reserve aligned, inaccessible address space while large gaps still exist.\n            // Each slot is independently owned; no physical backing until MapVirtual.\n            for (int i = 0; i < PRAG_VPOOL_SPARES; ++i) {\n                void *raw = mmap(NULL, len + VRUN_SEG, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);\n                if (raw == MAP_FAILED) {\n                    LOG(\"[nvn] Pragmata VA: early spare %d/%d unavailable (errno %d)\", i+1, PRAG_VPOOL_SPARES, errno);\n                    continue;\n                }\n                uintptr_t r = (uintptr_t)raw, al = (r + VRUN_SEG - 1) & ~((uintptr_t)VRUN_SEG - 1);\n                if (al > r) munmap((void *)r, (size_t)(al-r));\n                uintptr_t tail = (r+len+VRUN_SEG)-(al+len);\n                if (tail) munmap((void *)(al+len), (size_t)tail);\n                rq_vpool_spares[i] = (void *)al;\n                LOG(\"[nvn] Pragmata VA: reserved early spare %d/%d (1 GiB) at %p\", i+1, PRAG_VPOOL_SPARES, rq_vpool_spares[i]);\n            }\n        }\n        if (a == MAP_FAILED) {\n            for (int i = 0; i < PRAG_VPOOL_SPARES; ++i) {\n                if (!rq_vpool_spares[i]) continue;\n                a = rq_vpool_spares[i]; rq_vpool_spares[i] = NULL;\n                LOG(\"[nvn] Pragmata VA: adopted early spare %d/%d for virtual pool %p\", i+1, PRAG_VPOOL_SPARES, (const void *)o);\n                break;\n            }\n        }\n        int available = 0;\n        for (int i = 0; i < PRAG_VPOOL_SPARES; ++i) available += rq_vpool_spares[i] != NULL;\n        LOG(\"[nvn] Pragmata VA: pool %p requested %#llx reserved %#llx at %p; %d spare slots remain\", (const void *)o, (unsigned long long)o->size, (unsigned long long)len, a, available);\n        pthread_mutex_unlock(&g_vp_mu);\n    }\n#endif\n    if (a == MAP_FAILED) { LOG(\"[RED] virtual pool %p: cannot reserve %#llx bytes of address space (errno %d)\", (const void *)o, (unsigned long long)len, errno); return NULL; }"
+        "#if TARGET_OS_IPHONE\n    if (len == (1ull << 30)) {\n        pthread_mutex_lock(&g_vp_mu);\n        LOG(\"[nvn] Pragmata VA: pool %p requested %#llx reserved %#llx at %p; %u arena slots remain\", (const void *)o, (unsigned long long)o->size, (unsigned long long)len, a, prag_va_available_locked());\n        pthread_mutex_unlock(&g_vp_mu);\n    }\n#endif\n    if (a == MAP_FAILED) { LOG(\"[RED] virtual pool %p: cannot reserve %#llx bytes of address space (errno %d)\", (const void *)o, (unsigned long long)len, errno); return NULL; }"
       ],
       [
         "    if (!o->mem && (o->flags & 0x200)) { uint8_t *vr = vpool_reserve(o); if (vr) o->mem = vr; }   // a virtual pool's own address range until its first mapping decides (see MapVirtual)",
@@ -352,6 +352,28 @@
       [
         "g_gp_min_ms = e ? atof(e) : 80;",
         "g_gp_min_ms = e ? atof(e) : 25;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/hle_nvn.c",
+    "hunks": [
+      [
+        "    void *a = MAP_FAILED;\n    if (len >= VRUN_SEG) {",
+        "    void *a = MAP_FAILED;\n#if TARGET_OS_IPHONE\n    if (len == (1ull << 30)) {\n        // Fallback if a different initialization path reached NVN before the shader loader.\n        prag_va_prime(3);\n        pthread_mutex_lock(&g_vp_mu);\n        for (int i = 0; i < PRAG_VPOOL_SPARES; ++i) {\n            if (!rq_vpool_spares[i]) continue;\n            a = rq_vpool_spares[i]; rq_vpool_spares[i] = NULL;\n            LOG(\"[nvn] Pragmata VA: assigned arena slot %d/%d to pool %p\", i+1, PRAG_VPOOL_SPARES, (const void *)o);\n            break;\n        }\n        pthread_mutex_unlock(&g_vp_mu);\n    }\n#endif\n    if (a == MAP_FAILED && len >= VRUN_SEG) {"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "        if (have_vm && map_bytes <= largest && reserve <= largest - map_bytes) {",
+        "        // On iOS the game has seven observed 1 GiB virtual pools. Give these\n        // contiguous ranges priority over the 4 GiB packed shader mapping.\n        if (TARGET_OS_IPHONE) {\n            extern unsigned prag_va_prime(unsigned limit);\n            const uint64_t slot_cost = (1ull << 30) + (4ull << 20);\n            const uint64_t host_floor = 2ull << 30;\n            unsigned count = have_vm && largest > host_floor ? (unsigned)((largest-host_floor)/slot_cost) : 0;\n            if (count > 8) count = 8;\n            unsigned n = prag_va_prime(count);\n            MLOG(\"Pragmata VA: shader image uses per-entry loading; arena %u/%u; largest gap before arena %.1f MiB; host floor 2048 MiB\", n, count, largest/1048576.0);\n        } else if (have_vm && map_bytes <= largest && reserve <= largest - map_bytes) {"
+      ],
+      [
+        "static int lib_borrow(void) { int m = lib_copy_mode(); return m == 2 || (m == 0 && TARGET_OS_OSX); }",
+        "static int lib_borrow(void) { int m = lib_copy_mode(); return !TARGET_OS_IPHONE && (m == 2 || (m == 0 && TARGET_OS_OSX)); }"
       ]
     ]
   }

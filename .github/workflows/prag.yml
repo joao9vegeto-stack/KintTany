@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Run 8 GPU queue and hazard audit
+    name: Pragmata Run 11 pool-first virtual address arena
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -227,24 +227,11 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore pinned original shader audit (no full shader CAS)
+      - name: Restore exact tested Run 11 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-repack-logs-4
-          run-id: '49530687068'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/prag-run4-audit
-      - name: Verify and compile only the third persistent queue shader
-        run: |
-          set -euo pipefail
-          mv "$RUNNER_TEMP/prag-run4-audit/prag-audit" "$RUNNER_TEMP/prag-audit"
-          python -m py_compile prag/run9_shader.py prag/shader_audit.py
-          PYTHONPATH=prag python -u prag/run9_shader.py
-      - name: Restore exact tested Run 8 IPA
-        uses: actions/download-artifact@v4
-        with:
-          name: Prag2iOS-8
-          run-id: '49542436337'
+          name: Prag2iOS-11
+          run-id: '49644716265'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
       - name: Relink native host and validate original guest and shaders
@@ -265,6 +252,4 @@ jobs:
           name: Prag2iOS-repack-logs-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/prag-relink/native-xcodebuild.log
-            ${{ runner.temp }}/prag-run9-preflight/overrides.json
-            ${{ runner.temp }}/prag-run9-preflight/work/*.metal
           if-no-files-found: warn
