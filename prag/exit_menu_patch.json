@@ -4,7 +4,7 @@
     "hunks": [
       [
         "    items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)\n    return items",
-        "    items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)\n    let quit = UIAction(title: \"Confirmar saída\", image: UIImage(systemName: \"power\"), attributes: .destructive) { _ in\n        front_prag_quit()\n    }\n    let exitMenu = UIMenu(title: \"Sair do jogo\", image: UIImage(systemName: \"rectangle.portrait.and.arrow.right\"), subtitle: \"O progresso ainda não salvo poderá ser perdido.\", children: [quit])\n    items.append(UIMenu(options: .displayInline, children: [exitMenu]))\n    return items"
+        "    items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)\n    let quit = UIAction(title: \"Confirmar saída\", image: UIImage(systemName: \"power\"), attributes: .destructive) { _ in\n        front_prag_quit()\n    }\n    let exitMenu = UIMenu(title: \"Sair do jogo\", subtitle: \"O progresso ainda não salvo poderá ser perdido.\", image: UIImage(systemName: \"rectangle.portrait.and.arrow.right\"), children: [quit])\n    items.append(UIMenu(options: .displayInline, children: [exitMenu]))\n    return items"
       ]
     ]
   },
