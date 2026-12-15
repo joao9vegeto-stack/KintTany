@@ -205,8 +205,8 @@ def generate_and_build(engine,work,patch_dir,original_app_plist,original_binary)
 
 ROOT=Path(__file__).resolve().parent
 CHAIN="7752ec7001b4"
-SOURCE_RUN="49538397463"
-SOURCE_SHA="5685dca891b4e5e8e957a463f11d899229f3f33a"
+SOURCE_RUN="49542436337"
+SOURCE_SHA="5ec03fc87405c0222f5d61049d11a7d5b0c8b783"
 ICON_URL="https://shared.fastly.steamstatic.com/community_assets/images/apps/3357650/9e2b5cfcd2dcc25531f84135a994d1365daf7369.ico"
 
 def once(s,a,b):
@@ -239,7 +239,7 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three Run 7 shader binaries preserved; 3 early VA slots; native quit menu\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three Run 8 shader binaries preserved; third queue fixed; 3 early VA slots; native quit menu\\n");\n'+a)
     a='    dm_session_events_init(doc.fileSystemRepresentation, NULL, 1);   // before program_env so a missing variant or RomFS writes boot_failed'
     s=once(s,a,'    setenv("DM_EVENTS", "Prag2iOS-session.ndjson", 0);\n'+a)
     main.write_text(s)
@@ -296,11 +296,11 @@ def main():
     if os.environ["GITHUB_REF"]!="refs/heads/Prag2iOS":fail("Wrong branch")
     t=Path(os.environ["RUNNER_TEMP"])
     work=t/"prag-relink";out=t/"prag-output";engine=t/"prag-engine";srcdir=t/"prag-original"
-    src=srcdir/"Prag2iOS-5685dca8-run7.ipa"
+    src=srcdir/"Prag2iOS-5ec03fc8-run8.ipa"
     for p in (work,out,engine,work/"original_dm",work/"original_rewritten"):p.mkdir(parents=True,exist_ok=True)
     old=json.loads((srcdir/"build-report.json").read_text())
     if old["project"]!="Prag2iOS" or old["title_id"]!=TITLE or str(old["run_id"])!=SOURCE_RUN or old["github_sha"]!=SOURCE_SHA:fail("Wrong source report")
-    if old["ipa_sha256"]!="0d6bf04f64f871f98fa0fe036b6965c272df12cc3e745d99ebdff519a857c728" or src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 7 IPA digest mismatch")
+    if old["ipa_sha256"]!="af0738802d8c3fa988f5e8e5d29b24cabeec5095473dcc4a789c946530b7ffa4" or src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 8 IPA digest mismatch")
     original=work/"original-DmIOS";patches=work/"original_rewritten";origdm=work/"original_dm"
     libname=BUNDLE+"msl/b-"+CHAIN+".img";exename=BUNDLE+"DmIOS"
     stage=work/"zip-stage";stage.mkdir()
@@ -350,6 +350,15 @@ def main():
     if set(overrides)!=expected:fail("Run 7 missing corrected shaders")
     for rel,meta in overrides.items():
         if sha256(app/rel)!=meta["sha256"]:fail("Run 7 shader identity mismatch "+rel)
+    pre=t/"prag-run9-preflight"
+    additional=json.loads((pre/"overrides.json").read_text())
+    expected_add="msl/b-"+CHAIN+"/8c48c7ffd257c63d_b.metallib"
+    if set(additional)!={expected_add} or expected_add in overrides:fail("Wrong Run 9 override set")
+    for rel,meta in additional.items():
+        source=pre/"app"/rel;dest=app/rel
+        if sha256(source)!=meta["sha256"] or dest.exists():fail("Third shader preflight mismatch")
+        dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,dest)
+    overrides={**overrides,**additional}
     ent=work/"entitlements.plist"
     e=subprocess.run(["codesign","-d","--entitlements",":-",str(original)],capture_output=True,check=True)
     if not e.stdout.strip():fail("Original entitlement request missing")
@@ -359,7 +368,7 @@ def main():
     checked=assert_guest_pages_identical(original,target)
     dst=out/("Prag2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     shutil.copyfile(src,dst)
-    changed=[exename]
+    changed=[exename]+[BUNDLE+n for n in additional]
     if (app/"_CodeSignature/CodeResources").exists():changed.append(BUNDLE+"_CodeSignature/CodeResources")
     cmd(["zip","-q","-9","-X",str(dst.resolve()),*changed],cwd=stage)
     with zipfile.ZipFile(src) as a,zipfile.ZipFile(dst) as b:
@@ -375,7 +384,7 @@ def main():
             if member_hash(b,BUNDLE+n)!=meta["sha256"]:fail("Targeted shader mismatch "+n)
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-va-three-slots-v6","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":63,"persistent_poll_isolation":True,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes":3221225472,"emergency_va_slots":3,"session_events_default":"Prag2iOS-session.ndjson","icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-gpu-queue3-order-v7","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":1,"compiled_game_shaders":1,"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":66,"persistent_poll_isolation":True,"persistent_queue_count":3,"targeted_culling_isolation":True,"known_ssbo_hazard_ordering":True,"gpu_profile_every":120,"gpu_profile_threshold_ms":25,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes":3221225472,"emergency_va_slots":3,"session_events_default":"Prag2iOS-session.ndjson","icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()

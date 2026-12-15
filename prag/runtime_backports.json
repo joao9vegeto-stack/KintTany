@@ -78,7 +78,7 @@
       ],
       [
         "    encode_args(nil, cs, 5, 0);\n    id<MTL4ComputeCommandEncoder> ce = dispatch_enc_cs(cs, dp->ind);",
-        "    encode_args(nil, cs, 5, 0);\n    // Pragmata: do not let unrelated compute work overlap these persistent polling grids.\n    // Keep all game dispatches, bindings, loop guards and actual counter updates intact.\n    static int rq_mode = -1;\n    if (rq_mode < 0) { rq_mode = sw_mode(\"DM_PRAG_ISOLATE_POLL\", 1); MLOG(\"Pragmata persistent poll isolation mode %d (DM_PRAG_ISOLATE_POLL; 0 off, 1 on, ab comparative)\", rq_mode); }\n    int rq_isolate = sw_on(rq_mode) && (!strcmp(cs->key, \"251426e9d44fd558_b\") || !strcmp(cs->key, \"12a52b683eec95c1_b\"));\n    if (rq_isolate && g_blit) { enc_b_end(g_blit); g_blit = nil; }\n    id<MTL4ComputeCommandEncoder> ce = dispatch_enc_cs(cs, dp->ind);\n    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);"
+        "    encode_args(nil, cs, 5, 0);\n    // Pragmata: do not let unrelated compute work overlap these persistent polling grids.\n    // Keep all game dispatches, bindings, loop guards and actual counter updates intact.\n    static int rq_mode = -1;\n    if (rq_mode < 0) { rq_mode = sw_mode(\"DM_PRAG_ISOLATE_POLL\", 1); MLOG(\"Pragmata persistent poll isolation mode %d (DM_PRAG_ISOLATE_POLL; 0 off, 1 on, ab comparative)\", rq_mode); }\n    int rq_isolate = sw_on(rq_mode) && ((!strcmp(cs->key, \"251426e9d44fd558_b\") || !strcmp(cs->key, \"12a52b683eec95c1_b\") || !strcmp(cs->key, \"8c48c7ffd257c63d_b\")) || !strcmp(cs->key, \"782e8acb3b830c9c_b\") || !strcmp(cs->key, \"9cbd1ee02dae9f36_b\"));\n    // Bound the identified culling-chain hazards without globally serializing thousands of unrelated dispatches.\n    if (rq_isolate) { static unsigned seen; unsigned bit = !strcmp(cs->key,\"8c48c7ffd257c63d_b\") ? 1u : !strcmp(cs->key,\"782e8acb3b830c9c_b\") ? 2u : !strcmp(cs->key,\"9cbd1ee02dae9f36_b\") ? 4u : 0u; if (bit && !(seen & bit)) { seen |= bit; MLOG(\"[prag-run9] isolate %s grid %ux%ux%u indirect %#llx\", cs->key, dp->x, dp->y, dp->z, (unsigned long long)dp->ind); } }\n    if (rq_isolate && g_blit) { enc_b_end(g_blit); g_blit = nil; }\n    id<MTL4ComputeCommandEncoder> ce = dispatch_enc_cs(cs, dp->ind);\n    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);"
       ],
       [
         "    bufsnap_after(cs, ce);\n}\n// Image stores",
@@ -316,7 +316,7 @@
     "hunks": [
       [
         "    } else enc_c_dispatch(ce, MTLSizeMake(dp->x, dp->y, dp->z), MTLSizeMake(tg[0], tg[1], tg[2]));\n    bufsnap_after(cs, ce);\n    if (rq_isolate",
-        "    } else {\n        // The two audited queue kernels claim jobs via atomics; neither consumes workgroup ID or dispatch dimensions.\n        // On A19 limit the exact original 128x1x1 grid to fewer concurrently competing workers. Leave other shapes/indirect grids untouched.\n        NSUInteger gx = dp->x;\n        if (TARGET_OS_IPHONE && tg[0] == 32 && tg[1] == 1 && tg[2] == 1 && dp->x == 128 && dp->y == 1 && dp->z == 1 &&\n            (!strcmp(cs->key, \"251426e9d44fd558_b\") || !strcmp(cs->key, \"12a52b683eec95c1_b\"))) {\n            static int workers = -1;\n            if (workers < 0) { const char *v = getenv(\"DM_PRAG_QUEUE_WORKERS\"); workers = v ? atoi(v) : 16; if (workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 16; }\n            gx = (NSUInteger)workers;\n            static unsigned printed;\n            unsigned bit = !strcmp(cs->key, \"251426e9d44fd558_b\") ? 1u : 2u;\n            if (!(printed & bit)) { printed |= bit; MLOG(\"[prag-queue] %s 128 -> %lu workgroups; original local size 32; indirect grids unchanged (DM_PRAG_QUEUE_WORKERS=128 restores original)\", cs->key, (unsigned long)gx); }\n        }\n        enc_c_dispatch(ce, MTLSizeMake(gx, dp->y, dp->z), MTLSizeMake(tg[0], tg[1], tg[2]));\n    }\n    bufsnap_after(cs, ce);\n    if (rq_isolate"
+        "    } else {\n        // The three audited queue kernels claim jobs via atomics; neither consumes workgroup ID or dispatch dimensions.\n        // On A19 limit the exact original 128x1x1 grid to fewer concurrently competing workers. Leave other shapes/indirect grids untouched.\n        NSUInteger gx = dp->x;\n        if (TARGET_OS_IPHONE && tg[0] == 32 && tg[1] == 1 && tg[2] == 1 && dp->x == 128 && dp->y == 1 && dp->z == 1 &&\n            (!strcmp(cs->key, \"251426e9d44fd558_b\") || !strcmp(cs->key, \"12a52b683eec95c1_b\") || !strcmp(cs->key, \"8c48c7ffd257c63d_b\"))) {\n            static int workers = -1;\n            if (workers < 0) { const char *v = getenv(\"DM_PRAG_QUEUE_WORKERS\"); workers = v ? atoi(v) : 16; if (workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 16; }\n            gx = (NSUInteger)workers;\n            static unsigned printed;\n            unsigned bit = !strcmp(cs->key, \"251426e9d44fd558_b\") ? 1u : !strcmp(cs->key, \"12a52b683eec95c1_b\") ? 2u : 4u;\n            if (!(printed & bit)) { printed |= bit; MLOG(\"[prag-queue] %s 128 -> %lu workgroups; original local size 32; indirect grids unchanged (DM_PRAG_QUEUE_WORKERS=128 restores original)\", cs->key, (unsigned long)gx); }\n        }\n        enc_c_dispatch(ce, MTLSizeMake(gx, dp->y, dp->z), MTLSizeMake(tg[0], tg[1], tg[2]));\n    }\n    bufsnap_after(cs, ce);\n    if (rq_isolate"
       ]
     ]
   },
@@ -325,7 +325,7 @@
     "hunks": [
       [
         "    return lib_mark_file(lib_from_map((msl_map){.data = m, .size = len, .base = m, .base_len = len}, err), path);",
-        "    id<MTLLibrary> lib = lib_mark_file(lib_from_map((msl_map){.data = m, .size = len, .base = m, .base_len = len}, err), path);\n    if (lib && ([path.lastPathComponent isEqualToString:@\"251426e9d44fd558_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"12a52b683eec95c1_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"9cbd1ee02dae9f36_b.metallib\"]))\n        MLOG(\"[prag-queue] loaded verified loose shader %s (%zu bytes)\", path.lastPathComponent.UTF8String, len);\n    return lib;"
+        "    id<MTLLibrary> lib = lib_mark_file(lib_from_map((msl_map){.data = m, .size = len, .base = m, .base_len = len}, err), path);\n    if (lib && ([path.lastPathComponent isEqualToString:@\"251426e9d44fd558_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"12a52b683eec95c1_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"9cbd1ee02dae9f36_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"8c48c7ffd257c63d_b.metallib\"]))\n        MLOG(\"[prag-queue] loaded verified loose shader %s (%zu bytes)\", path.lastPathComponent.UTF8String, len);\n    return lib;"
       ]
     ]
   },
@@ -335,6 +335,23 @@
       [
         "NVN(nvnBufferGetAddress, NVNbufferAddress, const NVNbuffer *buf) { vpool_taken(BF(buf)->pool); return (NVNbufferAddress)(BF(buf)->pool->mem + BF(buf)->off); }",
         "NVN(nvnBufferGetAddress, NVNbufferAddress, const NVNbuffer *buf) {\n    if (!buf || !BF(buf)->pool || !BF(buf)->pool->mem) die(\"Pragmata NVN: GetAddress on buffer without initialized storage; see preceding virtual pool allocation log\");\n    vpool_taken(BF(buf)->pool);\n    return (NVNbufferAddress)(BF(buf)->pool->mem + BF(buf)->off);\n}"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    int copy = g_dr_n + a.n > DW_MAX || g_dw_n + a.n > DW_MAX;\n    for (int i = 0; i < a.n && !copy; i++) copy = bw_hit(a.r[i].lo, a.r[i].hi) || (a.r[i].write && br_hit(a.r[i].lo, a.r[i].hi));",
+        "    int copy = g_dr_n + a.n > DW_MAX || g_dw_n + a.n > DW_MAX;\n    for (int i = 0; i < a.n && !copy; i++) {\n        copy = bw_hit(a.r[i].lo, a.r[i].hi) || (a.r[i].write && br_hit(a.r[i].lo, a.r[i].hi));\n        // Pragmata: known SSBO ranges must also be ordered against earlier known dispatch writes/reads.\n        // Do not serialize all opaque bindless kernels: their guest barriers and targeted isolation remain in force.\n        if (!TARGET_OS_IPHONE) continue;\n        for (int k = 0; k < g_dw_n && !copy; ++k) if (g_dw_hi[k] != ~0ull) copy = a.r[i].lo < g_dw_hi[k] && g_dw_lo[k] < a.r[i].hi;\n        if (a.r[i].write) for (int k = 0; k < g_dr_n && !copy; ++k) if (g_dr_hi[k] != ~0ull) copy = a.r[i].lo < g_dr_hi[k] && g_dr_lo[k] < a.r[i].hi;\n    }"
+      ],
+      [
+        "if (!e) e = \"every:30\";",
+        "if (!e) e = \"every:120\";"
+      ],
+      [
+        "g_gp_min_ms = e ? atof(e) : 80;",
+        "g_gp_min_ms = e ? atof(e) : 25;"
       ]
     ]
   }
