@@ -205,8 +205,8 @@ def generate_and_build(engine,work,patch_dir,original_app_plist,original_binary)
 
 ROOT=Path(__file__).resolve().parent
 CHAIN="7752ec7001b4"
-SOURCE_RUN="49651671519"
-SOURCE_SHA="3d31364556a26926de127ad3095030ab0398757c"
+SOURCE_RUN="49667359396"
+SOURCE_SHA="5273cd753e9ddea81499599e9c12a449ab9fb1a2"
 ICON_URL="https://shared.fastly.steamstatic.com/community_assets/images/apps/3357650/9e2b5cfcd2dcc25531f84135a994d1365daf7369.ico"
 
 def once(s,a,b):
@@ -239,7 +239,7 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; pool-first VA arena; conservative alias ordering; texture discovery every 5 frames; four shaders preserved\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; pool-first VA; reflection-based compute isolation; sparse dependency recheck; streaming marks; four shaders preserved\\n");\n'+a)
     a='    dm_session_events_init(doc.fileSystemRepresentation, NULL, 1);   // before program_env so a missing variant or RomFS writes boot_failed'
     s=once(s,a,'    setenv("DM_EVENTS", "Prag2iOS-session.ndjson", 0);\n'+a)
     main.write_text(s)
@@ -296,11 +296,11 @@ def main():
     if os.environ["GITHUB_REF"]!="refs/heads/Prag2iOS":fail("Wrong branch")
     t=Path(os.environ["RUNNER_TEMP"])
     work=t/"prag-relink";out=t/"prag-output";engine=t/"prag-engine";srcdir=t/"prag-original"
-    src=srcdir/"Prag2iOS-3d313645-run12.ipa"
+    src=srcdir/"Prag2iOS-5273cd75-run13.ipa"
     for p in (work,out,engine,work/"original_dm",work/"original_rewritten"):p.mkdir(parents=True,exist_ok=True)
     old=json.loads((srcdir/"build-report.json").read_text())
     if old["project"]!="Prag2iOS" or old["title_id"]!=TITLE or str(old["run_id"])!=SOURCE_RUN or old["github_sha"]!=SOURCE_SHA:fail("Wrong source report")
-    if old["ipa_sha256"]!="afe45439c403bf66924a0fa434ea28a5cd6c6203a8ab54e46d0215c0c81e3b71" or src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 12 IPA digest mismatch")
+    if old["ipa_sha256"]!="4ab1503a6803b2742897e8152c49f6ab417283baf7b695e0896b0faf76bced93" or src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 13 IPA digest mismatch")
     original=work/"original-DmIOS";patches=work/"original_rewritten";origdm=work/"original_dm"
     libname=BUNDLE+"msl/b-"+CHAIN+".img";exename=BUNDLE+"DmIOS"
     stage=work/"zip-stage";stage.mkdir()
@@ -375,7 +375,7 @@ def main():
             if member_hash(b,BUNDLE+n)!=meta["sha256"]:fail("Targeted shader mismatch "+n)
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-alias-order-v9","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":71,"persistent_poll_isolation":True,"persistent_queue_count":3,"targeted_culling_isolation":True,"known_ssbo_hazard_ordering":True,"unknown_alias_ordering_default":True,"texture_probe_interval_frames":5,"gpu_profile_every":120,"gpu_profile_threshold_ms":25,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes_max":8589934592,"emergency_va_slots_max":8,"va_arena_host_floor_gib":2,"shader_whole_image_ios":False,"session_events_default":"Prag2iOS-session.ndjson","icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-compute-streaming-v10","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":77,"persistent_poll_isolation":True,"persistent_queue_count":3,"targeted_culling_isolation":True,"known_ssbo_hazard_ordering":True,"unknown_alias_ordering_default":True,"loop_isolation_min_sites":8,"dynamic_storage_conflict_recheck":True,"gmem_prediction_relearn":True,"streaming_mark_hold_frames":5,"texture_probe_interval_frames":5,"gpu_profile_every":120,"gpu_profile_threshold_ms":25,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes_max":8589934592,"emergency_va_slots_max":8,"va_arena_host_floor_gib":2,"shader_whole_image_ios":False,"session_events_default":"Prag2iOS-session.ndjson","icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()

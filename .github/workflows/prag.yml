@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Run 12 global dependency ordering
+    name: Pragmata Run 13 compute and streaming correctness
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -227,11 +227,11 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore exact tested Run 12 IPA
+      - name: Restore exact tested Run 13 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-12
-          run-id: '49651671519'
+          name: Prag2iOS-13
+          run-id: '49667359396'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
       - name: Relink native host and validate original guest and shaders
@@ -252,4 +252,34 @@ jobs:
           name: Prag2iOS-repack-logs-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/prag-relink/native-xcodebuild.log
+          if-no-files-found: warn
+
+  shader_batch_audit:
+    name: Global shader cache inventory and compute classification
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install zstandard
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-shard-[0-3]
+          run-id: '49495491902'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-shards
+          merge-multiple: false
+      - name: Verify and classify original shader caches
+        run: python -u prag/batch_shader_audit.py "$RUNNER_TEMP/prag-shards" "$RUNNER_TEMP/prag-batch-audit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-batch-audit-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-batch-audit
           if-no-files-found: warn

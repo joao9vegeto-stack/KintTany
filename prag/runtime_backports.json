@@ -389,5 +389,34 @@
         "    // iOS: discover streamed textures at a shorter interval, preserving the existing depth-safe probe split.\n    if ((f % (TARGET_OS_IPHONE ? 5 : 30)) == 0) { g_pm_probe_tu = g_tu_now; return 0; }"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    if (rq_isolate && g_blit) { enc_b_end(g_blit); g_blit = nil; }",
+        "    // Classify all complex/previously capped compute kernels by reflection, not shader hash.\n    // Preserve every original dispatch and its dimensions (except the previously validated queue overrides).\n    if (TARGET_OS_IPHONE && (cs->rf.loop_sites >= 8 || atomic_load(&cs->loop_reported))) rq_isolate = 1;\n    if (rq_isolate && g_blit) { enc_b_end(g_blit); g_blit = nil; }"
+      ],
+      [
+        "    if (added && g_gml_stable < GML_STABLE) g_gml_stable = 0; else if (g_gml_stable < INT_MAX) g_gml_stable++;",
+        "    // A newly observed write range invalidates the learned set\\'s stability, including after initial learning.\n    if (added) g_gml_stable = 0; else if (g_gml_stable < INT_MAX) g_gml_stable++;"
+      ],
+      [
+        "    if (!mtl_pool_span(addr, &plo, &phi) || phi <= addr) return 0;\n    if (ubd_hits(addr, phi)) return 1;",
+        "    // Unknown span cannot establish that deferred writes are independent.\n    if (!mtl_pool_span(addr, &plo, &phi) || phi <= addr) return TARGET_OS_IPHONE ? g_nubd != 0 : 0;\n    if (ubd_hits(addr, phi)) return 1;"
+      ],
+      [
+        "    if ((unsigned)st >= NVN_RESOURCE_STAGES) return ubd_conflict_sh_(sh, st);\n    uint64_t fgen = fbc_gen_load();",
+        "    if ((unsigned)st >= NVN_RESOURCE_STAGES) return ubd_conflict_sh_(sh, st);\n    sh_lists(sh);\n    // A sparse remap can change the destination without changing a shader or a uniform binding.\n    // Never reuse a negative result for address-derived buffers on iOS.\n    if (TARGET_OS_IPHONE && sh->has_unk_buf) { sh->ubsc_ver = 0; return ubd_conflict_sh_(sh, st); }\n    uint64_t fgen = fbc_gen_load();"
+      ],
+      [
+        "        __unsafe_unretained NvShader *vs = pr->sh[0], *fs = pr->sh[1];\n        unsigned vm = vs ? vs_streams(&vs->rf) : 0xffffu;",
+        "        __unsafe_unretained NvShader *vs = pr->sh[0], *fs = pr->sh[1];\n        if (TARGET_OS_IPHONE) { if (vs) sh_lists(vs); if (fs) sh_lists(fs); if ((vs && vs->has_unk_buf) || (fs && fs->has_unk_buf)) return ubd_conflict_slow(pr, dw, di); }\n        unsigned vm = vs ? vs_streams(&vs->rf) : 0xffffu;"
+      ],
+      [
+        "            if (!made) { pool_mark_warm(1); if (g_walk_req >= POOL_REQ_BYTES) return; g_walk_req += pool_tex_size(&g_treg[id_].t); }",
+        "            if (!made) { pool_mark_warm(TARGET_OS_IPHONE ? 5 : 1); if (g_walk_req >= POOL_REQ_BYTES) return; g_walk_req += pool_tex_size(&g_treg[id_].t); }"
+      ]
+    ]
   }
 ]

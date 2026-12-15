@@ -1,0 +1,54 @@
+"""Read-only inventory of the four original shader CAS shards."""
+import collections,json,re,sqlite3,sys
+from pathlib import Path
+from shader_audit import read,sha
+ROOT=Path(__file__).resolve().parent
+KEYS=set("a39d5e8748386dea 99c378c3a1ca4c9f 07dcb2ed7a1c1a97 452dcabfa5aa121e 630acb587f05a52d 8c0a245ceb21cbe9 d47f4e6760c75574 0535f104d9df4ec2 5b0ef7fe965b8f52 9d46a215f4d1919d 254bb6c29584d73b f00d7da7c8199e2d 251426e9d44fd558 12a52b683eec95c1 8c48c7ffd257c63d".split())
+def main():
+    base=Path(sys.argv[1]);out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
+    h=json.loads((ROOT/"handoff.json").read_text())
+    identity={k:h[k] for k in ("title_id","engine_pin","patch_id","source_sha256","work","romfs")}
+    seen=set();counts=collections.Counter();rows=[];found=set()
+    for i in range(4):
+        manifests=list((base/f"Prag2iOS-shard-{i}").rglob("manifest.json"))
+        if len(manifests)!=1:raise RuntimeError("Expected one shard manifest")
+        mf=manifests[0];m=json.loads(mf.read_text())
+        if m["identity"]!=identity or m["shard"]["index"]!=i or m["shard"]["count"]!=4:raise RuntimeError("Wrong cache identity")
+        if not re.fullmatch(r"cas-[a-f0-9]{12}\.db",m["file"]):raise RuntimeError("Wrong cache name")
+        p=mf.parent/m["file"]
+        if sha(p)!=m["sha256"]:raise RuntimeError("Cache digest mismatch")
+        with sqlite3.connect(p.resolve().as_uri()+"?mode=ro&immutable=1",uri=True) as db:
+            db.execute("PRAGMA query_only=ON")
+            for (name,) in db.execute("SELECT name FROM entry WHERE name LIKE 'index/%.json'"):
+                match=re.fullmatch(r"index/([0-9a-f]{16})\.json",name)
+                if not match:continue
+                key=match[1]
+                if key in seen:continue
+                seen.add(key)
+                meta=json.loads(read(db,name));d=meta["digest"]
+                if not re.fullmatch(r"[0-9a-f]{64}",d):raise RuntimeError("Invalid digest")
+                prefix=f"shader/{d}/"
+                raw=read(db,prefix+f"ios/{key}_b.json")
+                if raw is None:counts["missing_reflection"]+=1;continue
+                refl=json.loads(raw);stage=refl.get("stage","unknown");counts[stage]+=1
+                sites=refl.get("loop_sites",[]);flags=[]
+                if sites:flags.append("guarded_loops")
+                if stage=="cs" or key in KEYS:
+                    source=read(db,prefix+f"mac/{key}_b.metal")
+                    if source is not None:
+                        s=source.decode("utf-8")
+                        if re.search(r"atomic_fetch_or_explicit\([^\n]*,\s*0u,\s*memory_order_relaxed\)",s):flags.append("atomic_or_zero_review")
+                        if "atomic_thread_fence(" in s:flags.append("device_fence")
+                        if "threadgroup_barrier(" in s:flags.append("group_barrier")
+                        if key in KEYS:
+                            (out/f"{key}.metal").write_bytes(source)
+                            (out/f"{key}.json").write_bytes(raw)
+                    else:counts["missing_compute_or_candidate_source"]+=1
+                for f in flags:counts[f]+=1
+                if stage=="cs" or key in KEYS:rows.append({"key":key,"stage":stage,"loop_sites":len(sites),"flags":flags,"local_size":refl.get("threadgroup_size"),"candidate":key in KEYS})
+                if key in KEYS:found.add(key)
+        print("Shard",i,"unique indexed",len(seen),flush=True)
+    report={"indexed":len(seen),"expected_shader_map_entries":36779,"counts":dict(counts),"missing_candidates":sorted(KEYS-found),"classification_only":True,"compute_and_failure_candidates":rows}
+    (out/"batch-audit.json").write_text(json.dumps(report,indent=2)+"\n")
+    print(json.dumps({k:v for k,v in report.items() if k!="compute_and_failure_candidates"},indent=2),flush=True)
+if __name__=="__main__":main()
