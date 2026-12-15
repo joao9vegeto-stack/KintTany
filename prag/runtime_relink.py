@@ -207,7 +207,7 @@ ROOT=Path(__file__).resolve().parent
 CHAIN="7752ec7001b4"
 SOURCE_RUN="49495491902"
 SOURCE_SHA="76de76fd29e5a6f01f9741dd32501e7885ef9c83"
-ICON_URL="https://img-eshop.cdn.nintendo.net/i/07461170af40446c6f50fb94f6a0e08f8eb43975165a6a13c04f4cc22e1cb3c4.jpg"
+ICON_URL="https://shared.fastly.steamstatic.com/community_assets/images/apps/3357650/9e2b5cfcd2dcc25531f84135a994d1365daf7369.ico"
 
 def once(s,a,b):
     if s.count(a)!=1:fail("Exact source anchor mismatch: "+a[:100])
@@ -235,7 +235,7 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; sparse feedback and bounded storage; persistent compute diagnostics; original shaders\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; full compute ordering; verified targeted shader audit\\n");\n'+a)
     main.write_text(s)
     if CHAIN not in (engine/"dm/gfx/nvn/dmsh_chain.h").read_text():fail("Shader ABI mismatch")
 
@@ -250,28 +250,34 @@ def member_hash(z,n):
     with z.open(n) as f:return hashlib.file_digest(f,"sha256").hexdigest()
 
 def add_icons(app,work):
-    import urllib.request
-    source=work/"prag-official.jpg"
-    req=urllib.request.Request(ICON_URL,headers={"User-Agent":"Mozilla/5.0"})
-    with urllib.request.urlopen(req,timeout=60) as r:
-        data=r.read(16*1024*1024+1)
-    if len(data)>16*1024*1024 or len(data)<1024:fail("Invalid eShop artwork")
-    source.write_bytes(data)
-    from PIL import Image, ImageOps
-    with Image.open(source) as im:
-        im.load()
-        if min(im.size)<120:fail("Official artwork too small")
-        # Preserve the complete original artwork with a safe margin for the rounded mask.
-        from PIL import ImageFilter
-        art=im.convert("RGB")
-        backdrop=ImageOps.fit(art,(1024,1024),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(55))
-        backdrop=Image.blend(backdrop,Image.new("RGB",(1024,1024),(12,18,28)),0.55)
-        foreground=ImageOps.contain(art,(900,900),method=Image.Resampling.LANCZOS)
-        backdrop.paste(foreground,((1024-foreground.width)//2,(1024-foreground.height)//2))
-        im=backdrop
-        im.save(app/"PragIcon.png")
-        for size,name in [(120,"PragIcon60@2x.png"),(180,"PragIcon60@3x.png"),(152,"PragIcon76@2x.png"),(167,"PragIcon83.5@2x.png")]:
-            im.resize((size,size),Image.Resampling.LANCZOS).save(app/name)
+    import urllib.request, io
+    from PIL import Image
+    urls=[ICON_URL,"https://shared.fastly.steamstatic.com/community_assets/images/apps/3357650/0d8b721b0f2f732184338c7831aa220c21e8a9da.tga"]
+    last=None
+    for url in urls:
+        try:
+            req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
+            with urllib.request.urlopen(req,timeout=60) as r:data=r.read(16*1024*1024+1)
+            if not 1024<=len(data)<=16*1024*1024:raise ValueError("invalid icon payload")
+            with Image.open(io.BytesIO(data)) as src:
+                if src.format=="ICO":
+                    size=max(src.ico.sizes(),key=lambda a:a[0]*a[1])
+                    art=src.ico.getimage(size).convert("RGBA")
+                else:art=src.convert("RGBA")
+            if art.width!=art.height or art.width<128:raise ValueError("not a square application icon")
+            source=work/"prag-official-icon";source.write_bytes(data)
+            print("Official application icon",url,art.size,flush=True)
+            break
+        except Exception as e:last=e
+    else:
+        # Do not publish a deceptive replacement if the actual square art is unavailable.
+        fail("Official square icon unavailable: "+str(last))
+    base=Image.new("RGBA",art.size,(12,18,28,255))
+    base.alpha_composite(art)
+    im=base.convert("RGB").resize((1024,1024),Image.Resampling.LANCZOS)
+    im.save(app/"PragIcon.png")
+    for size,name in [(120,"PragIcon60@2x.png"),(180,"PragIcon60@3x.png"),(152,"PragIcon76@2x.png"),(167,"PragIcon83.5@2x.png")]:
+        im.resize((size,size),Image.Resampling.LANCZOS).save(app/name)
     p=app/"Info.plist";info=plistlib.loads(p.read_bytes())
     info.pop("CFBundleIconName",None)
     info["CFBundleIcons"]={"CFBundlePrimaryIcon":{"CFBundleIconFiles":["PragIcon60"],"UIPrerenderedIcon":True}}
@@ -332,6 +338,8 @@ def main():
     checked=assert_guest_pages_identical(original,target)
     if ident.encode() not in target.read_bytes():fail("Missing build identity")
     icon_hash=add_icons(app,work)
+    from shader_audit import apply_verified
+    overrides=apply_verified(t/"prag-audit",app,work)
     ent=work/"entitlements.plist"
     e=subprocess.run(["codesign","-d","--entitlements",":-",str(original)],capture_output=True,check=True)
     if not e.stdout.strip():fail("Original entitlement request missing")
@@ -342,6 +350,7 @@ def main():
     dst=out/("Prag2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     shutil.copyfile(src,dst)
     changed=[exename,BUNDLE+"Info.plist"]+[str(p.relative_to(stage)) for p in app.glob("PragIcon*.png")]
+    changed += [BUNDLE+n for n in overrides]
     if (app/"_CodeSignature/CodeResources").exists():changed.append(BUNDLE+"_CodeSignature/CodeResources")
     cmd(["zip","-q","-9","-X",str(dst.resolve()),*changed],cwd=stage)
     with zipfile.ZipFile(src) as a,zipfile.ZipFile(dst) as b:
@@ -353,9 +362,11 @@ def main():
             if (i.CRC,i.file_size,i.compress_size,i.compress_type,i.external_attr)!=(j.CRC,j.file_size,j.compress_size,j.compress_type,j.external_attr):fail("Original member changed "+n)
             if member_hash(a,n)!=member_hash(b,n):fail("Original bytes changed "+n)
         if member_hash(b,exename)!=sha256(target):fail("Executable mismatch")
+        for n,meta in overrides.items():
+            if member_hash(b,BUNDLE+n)!=meta["sha256"]:fail("Targeted shader mismatch "+n)
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-sparse-storage-poll-v2","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":58,"persistent_poll_isolation":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-verified-compute-v3","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":len(overrides),"compiled_game_shaders":len(overrides),"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":61,"persistent_poll_isolation":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()

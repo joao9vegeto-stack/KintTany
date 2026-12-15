@@ -292,5 +292,32 @@
         "                    static uint64_t n; static int clog = -1; if (clog < 0) clog = getenv(\"DM_NVN_CLEARLOG\") != NULL; if (clog && n++ < 40) MLOG(\"color clear drawn as a triangle frame %llu pass %llu target %d ser=%llu %ux%u mid=%d mask=%#x scissor=%d,%d,%d,%d color=%g,%g,%g,%g\", (unsigned long long)atomic_load(&g_cur_frame), g_stat_pass, c->index,\n                        (unsigned long long)R.rt.color[c->index]->serial, R.rt.color[c->index]->d.width, R.rt.color[c->index]->d.height, g_enc != nil, c->mask, R.sc.x, R.sc.y, R.sc.w, R.sc.h, c->rgba[0], c->rgba[1], c->rgba[2], c->rgba[3]);\n                    clear_color_tri(c); break; }\n                fb_snap_invalidate(R.rt.color[c->index]->serial);\n                R.clear_c[c->index] = 1; R.clear_c_bar[c->index] = g_fb_bar + 1; R.cc[c->index] = MTLClearColorMake(c->rgba[0], c->rgba[1], c->rgba[2], c->rgba[3]);\n                PD(\"c %llu color clear recorded slot%d ser=%llu mask=%#x scissor=%d:%d,%d,%d,%d\", g_stat_pass, c->index, (unsigned long long)R.rt.color[c->index]->serial, c->mask, R.has_sc, R.sc.x, R.sc.y, R.sc.w, R.sc.h);\n                break;"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "if (v < 0) { const char *e = getenv(\"DM_NVN_DISPATCH_BARRIER\"); v = e && !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_DISPATCH_BARRIER\", 0) : !(e && !strcmp(e, \"full\"));",
+        "if (v < 0) { const char *e = getenv(\"DM_NVN_DISPATCH_BARRIER\"); if (!e) e = \"full\"; v = !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_DISPATCH_BARRIER\", 0) : strcmp(e, \"full\") != 0;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "return has_user || prewarm_files > 0;",
+        "return has_user && prewarm_files > 0;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:300\";",
+        "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:30\";"
+      ]
+    ]
   }
 ]

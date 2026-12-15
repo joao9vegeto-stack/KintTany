@@ -226,7 +226,7 @@ jobs:
           sudo xcode-select --switch "$DEVELOPER_DIR"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
-          python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow
+          python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
       - name: Restore verified Run 1 IPA
         uses: actions/download-artifact@v4
         with:
@@ -234,6 +234,20 @@ jobs:
           run-id: '49495491902'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
+      - name: Restore original shader CAS (read only)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-shard-[0-3]
+          run-id: '49495491902'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-audit-cas
+      - name: Audit implicated shaders with original reflections and loop sites
+        run: |
+          set -euo pipefail
+          for i in 0 1 2 3; do
+            python -u prag/shader_audit.py "$RUNNER_TEMP/prag-audit-cas/Prag2iOS-shard-$i" "$RUNNER_TEMP/prag-audit/$i" "$i"
+          done
+          rm -rf "$RUNNER_TEMP/prag-audit-cas"
       - name: Relink native host and validate original guest and shaders
         run: python -u prag/runtime_relink.py
       - name: Publish IPA and report
@@ -250,5 +264,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Prag2iOS-repack-logs-${{ github.run_number }}
-          path: ${{ runner.temp }}/prag-relink/native-xcodebuild.log
+          path: |
+            ${{ runner.temp }}/prag-relink/native-xcodebuild.log
+            ${{ runner.temp }}/prag-audit
           if-no-files-found: warn

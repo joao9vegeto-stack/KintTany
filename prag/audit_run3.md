@@ -1,0 +1,5 @@
+# Run 3 audit / corrective experiment
+- GPU p50 6.15 ms through frame 1200; 325–332 ms sustained starting 1273; max 842.97 ms; loop sites 251426e9d44fd558:13 and 12a52b683eec95c1:12; actual GPU hang fence 16871 frame 1904. No VA allocation failure in this log. First failed buffer includes shared RE kernel 9cbd1ee02dae9f36.
+- Default conservative full compute ordering (existing diagnostic mode), keep earlier storage/sparse fixes and 5 GiB margin; restore community warmup when user list is empty; sample GPU timings every 30 frames. No global loop cap changes, no shader skipping.
+- Read original CAS shards; extract MSL+reflection for 8 implicated kernels and publish audit. Compile exactly 1 shader only if both known Requiem source and reflection hashes match; otherwise preserve original. Keep packed image and guest sections identical. The GPU queue mismatch remains open upstream #2664; no device validation.
+- Replace cropped cover with publisher Steam square client icon; fails if neither publisher square asset is available. No new Linux processing.
