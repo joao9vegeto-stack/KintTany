@@ -2,5 +2,7 @@
   "source_run": 49542436337,
   "revision": "prag-gpu-queue3-order-v7",
   "shader_recompile": 1,
-  "emergency_slots": 3
+  "emergency_slots": 3,
+  "retry_of_run": 49640431436,
+  "retry_reason": "Cancelled before runner allocation; retry identical repack"
 }
