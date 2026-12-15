@@ -145,15 +145,16 @@ TARGETS={
 def persistent_transform(key,s):
     if key not in ("251426e9d44fd558","12a52b683eec95c1"):raise RuntimeError("Wrong persistent kernel")
     # Original source has two atomic OR-zero poll reads and two fixed active-counter
-    # updates. Acquire loads read the same values without writing the shared cache line.
-    # Acquire/release increments and decrements establish visibility between workers.
-    # Keep device fences, all jobs, loop caps, all outputs and every other atomic intact.
+    # updates. Metal 4.0 permits relaxed atomics on this target. Read-only polling
+    # avoids modifying the counter cache line; retain the guest's original device
+    # fences and active-counter updates exactly. No new memory-order guarantee.
     poll=r'atomic_fetch_or_explicit\((\(device atomic_uint\*\)&\(\*spvDescriptorSet0\.cp_s1\)\._m0\[\s*_\d+ \? (?:512|513) : 0\]), 0u, memory_order_relaxed\)'
     s,n=re.subn(poll,r'dm_prag_queue_poll(\1)',s)
     counter=r'(atomic_fetch_add_explicit\(\(device atomic_uint\*\)&\(\*spvDescriptorSet0\.cp_s1\)\._m0\[_\d+ \? 513 : 0\], uint\(_\d+\), )memory_order_relaxed\)'
-    s,m=re.subn(counter,r'\1memory_order_acq_rel)',s)
+    m=len(re.findall(counter,s))
     if (n,m)!=(2,2):raise RuntimeError("Unexpected persistent queue instruction counts")
-    s=replace_once(s,"using namespace metal;\n","using namespace metal;\n\n// Keep the poll out of the large inlined culling kernel; see upstream dm_lg_read_abort.\nstatic __attribute__((noinline)) uint dm_prag_queue_poll(device atomic_uint* p) {\n    return atomic_load_explicit(p, memory_order_acquire);\n}\n")
+    s=replace_once(s,"using namespace metal;\n","using namespace metal;\n\n// Keep the poll out of the large inlined culling kernel; see upstream dm_lg_read_abort.\nstatic __attribute__((noinline)) uint dm_prag_queue_poll(device atomic_uint* p) {\n    return atomic_load_explicit(p, memory_order_relaxed);\n}\n")
+    if re.search(r'\bmemory_order_(?:acquire|release|acq_rel)\b',s):raise RuntimeError("Unsupported Metal 4.0 memory order")
     if re.search(r'\b(threadgroup_position_in_grid|threadgroups_per_grid|thread_position_in_grid)\b',s):
         raise RuntimeError("Kernel unexpectedly depends on workgroup index")
     return s
@@ -190,7 +191,7 @@ def apply_verified(audit,app,work):
         subprocess.run(["xcrun","-sdk","iphoneos","metallib",str(air),"-o",str(lib)],check=True)
         with lib.open("rb") as f:
             if f.read(4)!=b"MTLB":raise RuntimeError("Invalid Metal output")
-        overrides[rel]={"sha256":sha(lib),"source_sha256":sha(msl),"original_source_sha256":sha(src),"reflection_sha256":sha(ref),"reflection_unchanged":True,"change":"acquire poll and active-counter acq_rel" if threads==32 else "64-bit input/output range checks"}
+        overrides[rel]={"sha256":sha(lib),"source_sha256":sha(msl),"original_source_sha256":sha(src),"reflection_sha256":sha(ref),"reflection_unchanged":True,"change":"relaxed read-only poll; original device fences and counter writes retained" if threads==32 else "64-bit input/output range checks"}
         print("PRAG verified override:",key,overrides[rel],flush=True)
     if len(overrides)!=3:raise RuntimeError("Expected exactly three changed libraries")
     return overrides

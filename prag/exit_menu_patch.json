@@ -1,0 +1,29 @@
+[
+  {
+    "path": "dm/ios/Sources/GameMenu.swift",
+    "hunks": [
+      [
+        "    items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)\n    return items",
+        "    items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)\n    let quit = UIAction(title: \"Confirmar saída\", image: UIImage(systemName: \"power\"), attributes: .destructive) { _ in\n        front_prag_quit()\n    }\n    let exitMenu = UIMenu(title: \"Sair do jogo\", image: UIImage(systemName: \"rectangle.portrait.and.arrow.right\"), subtitle: \"O progresso ainda não salvo poderá ser perdido.\", children: [quit])\n    items.append(UIMenu(options: .displayInline, children: [exitMenu]))\n    return items"
+      ]
+    ]
+  },
+  {
+    "path": "dm/ios/Sources/DmGameMenu.h",
+    "hunks": [
+      [
+        "void *dm_game_menu(void);   // GameMenu.swift: a retained UIMenu, rebuilt each time it opens",
+        "void *dm_game_menu(void);   // GameMenu.swift: a retained UIMenu, rebuilt each time it opens\nvoid front_prag_quit(void);   // confirmed quit: flush committed saves and use native host shutdown"
+      ]
+    ]
+  },
+  {
+    "path": "dm/ios/Sources/front_ios.m",
+    "hunks": [
+      [
+        "static CAMetalLayer *g_layer;",
+        "// Use the same native graceful shutdown as program handoffs and SIGTERM.\nextern void dm_host_shutdown(const char *why);\nvoid front_prag_quit(void) {\n    static _Atomic int requested;\n    if (atomic_exchange(&requested, 1)) return;\n    LOG(\"Prag2iOS: user confirmed quit; flushing committed saves\");\n    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{\n        if (!save_sync_flush(3000)) LOG(\"Prag2iOS: cloud sync pending; local committed save retained\");\n        dm_host_shutdown(\"Prag2iOS menu quit\");\n    });\n}\n\nstatic CAMetalLayer *g_layer;"
+      ]
+    ]
+  }
+]

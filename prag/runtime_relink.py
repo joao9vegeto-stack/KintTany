@@ -217,6 +217,10 @@ def patch_runtime(engine,ident):
     from launcher_patch import apply
     from hooklink_settings import apply as settings
     apply(engine);settings(engine)
+    for part in json.loads((ROOT/"exit_menu_patch.json").read_text()):
+        f=engine/part["path"]; body=f.read_text()
+        for a,b in part["hunks"]:body=once(body,a,b)
+        f.write_text(body)
     # Production backports with exact source anchors, applied in verified order.
     for part in json.loads((ROOT/"runtime_backports.json").read_text()):
         f=engine/part["path"]; body=f.read_text()
@@ -235,7 +239,7 @@ def patch_runtime(engine,ident):
     main=engine/"dm/ios/Sources/main.m"
     s=main.read_text()
     a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
-    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three verified shader replacements; persistent queue acquire/release\\n");\n'+a)
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 5 GiB; three verified Metal 4.0 shader replacements; native quit menu\\n");\n'+a)
     main.write_text(s)
     if CHAIN not in (engine/"dm/gfx/nvn/dmsh_chain.h").read_text():fail("Shader ABI mismatch")
 
@@ -338,8 +342,16 @@ def main():
     checked=assert_guest_pages_identical(original,target)
     if ident.encode() not in target.read_bytes():fail("Missing build identity")
     icon_hash=add_icons(app,work)
-    from shader_audit import apply_verified
-    overrides=apply_verified(t/"prag-audit",app,work)
+    # The actual three target libraries were compiled before restoring the large IPA.
+    pre=t/"prag-preflight"
+    overrides=json.loads((pre/"overrides.json").read_text())
+    expected={"msl/b-"+CHAIN+"/"+key+"_b.metallib" for key in ("251426e9d44fd558","12a52b683eec95c1","9cbd1ee02dae9f36")}
+    if set(overrides)!=expected:fail("Missing shader preflight output")
+    for rel,meta in overrides.items():
+        source=pre/"app"/rel; dest=app/rel
+        if sha256(source)!=meta["sha256"] or dest.exists():fail("Preflight shader identity mismatch "+rel)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(source,dest)
     ent=work/"entitlements.plist"
     e=subprocess.run(["codesign","-d","--entitlements",":-",str(original)],capture_output=True,check=True)
     if not e.stdout.strip():fail("Original entitlement request missing")
@@ -366,7 +378,7 @@ def main():
             if member_hash(b,BUNDLE+n)!=meta["sha256"]:fail("Targeted shader mismatch "+n)
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-persistent-queue-v4","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":len(overrides),"compiled_game_shaders":len(overrides),"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":62,"persistent_poll_isolation":True,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-metal40-quit-v5","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":len(overrides),"compiled_game_shaders":len(overrides),"shader_overrides":overrides,"device_validation":False,"va_reserve_gib":5,"runtime_backport_hunks":62,"persistent_poll_isolation":True,"queue_workers_default":16,"queue_worker_limit_exact_grid":[128,1,1],"queue_poll_acquire":False,"queue_poll_relaxed_read_only":True,"native_quit_menu":True,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()

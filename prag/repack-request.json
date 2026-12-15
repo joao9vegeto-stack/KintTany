@@ -1,6 +1,7 @@
 {
   "source_run": 49495491902,
   "source_audit": 49530687068,
-  "revision": "prag-persistent-queue-v4",
-  "targeted_shaders": 3
+  "revision": "prag-metal40-quit-v5",
+  "targeted_shaders": 3,
+  "native_quit_menu": true
 }
