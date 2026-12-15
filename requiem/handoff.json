@@ -30,7 +30,7 @@
     "source_artifact": "Requiem2iOS-19",
     "source_commit": "6dff22a562b16b06c7895747362de1ec28fd1501",
     "revision": "virtual-range-index-tess-hot-attribution-v16",
-    "retry_of_run_id": 49261575507,
-    "retry_reason": "Fresh run after runner cancellation before any job step; unchanged optimization implementation"
+    "retry_of_run_id": 49496181054,
+    "retry_reason": "Fix hot-shader diagnostic lexical scope (11 undeclared identifier errors); surface compiler diagnostics inline"
   }
 }

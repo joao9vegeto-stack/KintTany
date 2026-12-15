@@ -16,8 +16,10 @@ def cmd(argv,*,cwd=None,env=None,log=None):
         with Path(log).open("a") as f:
             r=subprocess.run([str(x) for x in argv],cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
         if r.returncode:
-            tail=Path(log).read_text(errors="replace")[-5000:]
-            fail(f"native build exit {r.returncode}; log: {log}\n{tail}")
+            body=Path(log).read_text(errors="replace")
+            errors="\n".join(line for line in body.splitlines() if re.search(r"\b(?:fatal )?error:|Undefined symbols|duplicate symbol|ld: ",line))
+            tail=body[-5000:]
+            fail(f"native build exit {r.returncode}; log: {log}\nCompiler diagnostics:\n{errors[:20000]}\n{tail}")
     else:
         subprocess.run([str(x) for x in argv],cwd=cwd,env=env,check=True)
 
