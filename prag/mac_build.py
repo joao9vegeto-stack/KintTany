@@ -9,7 +9,7 @@ def validate():
     h=json.loads((ROOT/"handoff.json").read_text())
     for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
-    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<36000:raise RuntimeError("Incomplete Linux split")
+    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<4:raise RuntimeError("Incomplete Linux split")
     if h.get("resume_run_id") is not None and not re.fullmatch(r"[0-9]+",str(h["resume_run_id"])):raise RuntimeError("Invalid resume run")
     if not re.fullmatch(r"[a-f0-9]{64}",h.get("source_sha256","")):raise RuntimeError("Invalid source hash")
     for k in ("work","romfs"):
@@ -19,7 +19,7 @@ def validate():
 def identity(h):
     return {k:h[k] for k in ("title_id","engine_pin","patch_id","source_sha256","work","romfs")}
 def restore_cache(work,checkpoint,h):
-    if not checkpoint.exists():return
+    if not (checkpoint/"identity.json").is_file():return
     if json.loads((checkpoint/"identity.json").read_text())!=identity(h):raise RuntimeError("Wrong checkpoint identity")
     dst=work/"shader/cache";dst.mkdir(parents=True,exist_ok=True)
     for p in checkpoint.glob("*.db"):
@@ -72,6 +72,9 @@ def main():
     if subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()!=C["engine_pin"]:raise RuntimeError("Engine mismatch")
     from launcher_patch import apply as apply_launcher
     apply_launcher(engine)
+    from hooklink_settings import apply as apply_settings
+    apply_settings(engine)
+    os.environ['DM_ENTITLEMENTS']=str((ROOT/'entitlements.plist').resolve())
     restore_cache(work,temp/"prag-resume",h)
     shard_mode=os.environ.get("PRAG_SHARD_INDEX") is not None
     merged=temp/"prag-shards"

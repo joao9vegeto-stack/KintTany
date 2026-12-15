@@ -51,9 +51,10 @@ jobs:
           echo "run=$(python -c 'import json; print(json.load(open("prag/handoff.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
       - name: Restore checkpoint from previous run
         if: steps.verify.outputs.run != ''
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-checkpoint
+          name: Prag2iOS-shard-checkpoint-${{ matrix.index }}
           run-id: ${{ steps.verify.outputs.run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-resume
