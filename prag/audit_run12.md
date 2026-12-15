@@ -1,0 +1,3 @@
+# Run 12
+
+Session 307.785 s, seven VA slots assigned; the previous allocation failure did not recur. First failing GPU submission included 53 keys. The list is not a causal identification. Runtime now defaults to the existing full ordering path for unknown ranges and preserves range-aware batching for known nonconflicting accesses. Include all-memory sentinels in dependency checks. Texture discovery probes every five frames on iOS instead of thirty; preserve depth-safe probe split. This is a system-level experiment, not proof of a fix. No changes to guest code, shader binaries, or resolution. DM_NVN_DISPATCH_RANGELESS=1 permits comparison. References: Apple Metal resource synchronization; nxnative issues 2618, 3229, 1326. Device validation pending.

@@ -1,7 +1,5 @@
 {
-  "source_run": 49644716265,
-  "revision": "prag-pool-first-va-v8",
-  "shader_recompile": false,
-  "arena_slots_max": 8,
-  "host_floor_gib": 2
+  "source_run": 49651671519,
+  "revision": "prag-alias-order-v9",
+  "shader_recompile": false
 }

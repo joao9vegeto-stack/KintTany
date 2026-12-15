@@ -343,7 +343,7 @@
     "hunks": [
       [
         "    int copy = g_dr_n + a.n > DW_MAX || g_dw_n + a.n > DW_MAX;\n    for (int i = 0; i < a.n && !copy; i++) copy = bw_hit(a.r[i].lo, a.r[i].hi) || (a.r[i].write && br_hit(a.r[i].lo, a.r[i].hi));",
-        "    int copy = g_dr_n + a.n > DW_MAX || g_dw_n + a.n > DW_MAX;\n    for (int i = 0; i < a.n && !copy; i++) {\n        copy = bw_hit(a.r[i].lo, a.r[i].hi) || (a.r[i].write && br_hit(a.r[i].lo, a.r[i].hi));\n        // Pragmata: known SSBO ranges must also be ordered against earlier known dispatch writes/reads.\n        // Do not serialize all opaque bindless kernels: their guest barriers and targeted isolation remain in force.\n        if (!TARGET_OS_IPHONE) continue;\n        for (int k = 0; k < g_dw_n && !copy; ++k) if (g_dw_hi[k] != ~0ull) copy = a.r[i].lo < g_dw_hi[k] && g_dw_lo[k] < a.r[i].hi;\n        if (a.r[i].write) for (int k = 0; k < g_dr_n && !copy; ++k) if (g_dr_hi[k] != ~0ull) copy = a.r[i].lo < g_dr_hi[k] && g_dr_lo[k] < a.r[i].hi;\n    }"
+        "    int copy = g_dr_n + a.n > DW_MAX || g_dw_n + a.n > DW_MAX;\n    for (int i = 0; i < a.n && !copy; i++) {\n        copy = bw_hit(a.r[i].lo, a.r[i].hi) || (a.r[i].write && br_hit(a.r[i].lo, a.r[i].hi));\n        // Pragmata: known SSBO ranges must also be ordered against earlier known dispatch writes/reads.\n        // Include unknown-range sentinels when checking dependencies.\n        if (!TARGET_OS_IPHONE) continue;\n        for (int k = 0; k < g_dw_n && !copy; ++k) copy = a.r[i].lo < g_dw_hi[k] && g_dw_lo[k] < a.r[i].hi;\n        if (a.r[i].write) for (int k = 0; k < g_dr_n && !copy; ++k) copy = a.r[i].lo < g_dr_hi[k] && g_dr_lo[k] < a.r[i].hi;\n    }"
       ],
       [
         "if (!e) e = \"every:30\";",
@@ -374,6 +374,19 @@
       [
         "static int lib_borrow(void) { int m = lib_copy_mode(); return m == 2 || (m == 0 && TARGET_OS_OSX); }",
         "static int lib_borrow(void) { int m = lib_copy_mode(); return !TARGET_OS_IPHONE && (m == 2 || (m == 0 && TARGET_OS_OSX)); }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "if (mode < 0) mode = sw_mode(\"DM_NVN_DISPATCH_RANGELESS\", 1);",
+        "if (mode < 0) mode = sw_mode(\"DM_NVN_DISPATCH_RANGELESS\", TARGET_OS_IPHONE ? 0 : 1);"
+      ],
+      [
+        "    // Periodic 1-frame discovery probe every 30 frames (covers stand-in promotion, evicted reload, type bridges, and tu_pass usage).\n    if ((f % 30) == 0) { g_pm_probe_tu = g_tu_now; return 0; }",
+        "    // iOS: discover streamed textures at a shorter interval, preserving the existing depth-safe probe split.\n    if ((f % (TARGET_OS_IPHONE ? 5 : 30)) == 0) { g_pm_probe_tu = g_tu_now; return 0; }"
       ]
     ]
   }
