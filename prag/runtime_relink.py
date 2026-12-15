@@ -1,0 +1,353 @@
+from __future__ import annotations
+import argparse, hashlib, json, os, plistlib, re, shutil, struct, subprocess, sys, time, zipfile
+from pathlib import Path
+
+TITLE="0400C76024710000"
+PIN="924c55ab992f435b337d79b06f4272b6b472cb35"
+BUNDLE="Payload/DmIOS.app/"
+BLOCK=16*1024*1024
+
+def fail(msg):
+    raise RuntimeError("[Prag2iOS native relink] "+str(msg))
+
+def cmd(argv,*,cwd=None,env=None,log=None):
+    print("+", " ".join(map(str,argv)),flush=True)
+    if log:
+        with Path(log).open("a") as f:
+            r=subprocess.run([str(x) for x in argv],cwd=cwd,env=env,stdout=f,stderr=subprocess.STDOUT)
+        if r.returncode:
+            body=Path(log).read_text(errors="replace")
+            errors="\n".join(line for line in body.splitlines() if re.search(r"\b(?:fatal )?error:|Undefined symbols|duplicate symbol|ld: ",line))
+            tail=body[-5000:]
+            fail(f"native build exit {r.returncode}; log: {log}\nCompiler diagnostics:\n{errors[:20000]}\n{tail}")
+    else:
+        subprocess.run([str(x) for x in argv],cwd=cwd,env=env,check=True)
+
+def sha256(path):
+    h=hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for part in iter(lambda:f.read(BLOCK),b""):h.update(part)
+    return h.hexdigest()
+
+def extract_member(z,name,path,limit=None):
+    info=z.getinfo(name)
+    if limit and info.file_size>limit:fail("member too large: "+name)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with z.open(info) as inp,path.open("wb") as out:shutil.copyfileobj(inp,out,BLOCK)
+    if path.stat().st_size!=info.file_size:fail("incomplete ZIP member: "+name)
+
+def sections_macho(executable):
+    """Read thin little-endian arm64 MH_EXECUTE LC_SEGMENT_64 section ranges."""
+    secs={}
+    with Path(executable).open("rb") as f:
+        hdr=f.read(32)
+        if len(hdr)!=32:fail("truncated Mach-O")
+        magic,cpu,sub,filetype,ncmds,cmdbytes,flags,reserved=struct.unpack("<IiiIIIII",hdr)
+        if magic!=0xfeedfacf or cpu!=0x0100000c or filetype!=2:
+            fail(f"original binary is not thin arm64 executable ({magic:#x}, {cpu:#x}, {filetype})")
+        fsize=Path(executable).stat().st_size
+        end=32+cmdbytes
+        if ncmds>1000 or cmdbytes>16*1024*1024 or end>fsize:fail("bad Mach-O commands")
+        loc=32
+        for _ in range(ncmds):
+            f.seek(loc)
+            desc=f.read(8)
+            if len(desc)!=8:fail("truncated Mach-O command")
+            command,size=struct.unpack("<II",desc)
+            if size<8 or loc+size>end:fail("invalid Mach-O load command size")
+            if command==0x19:
+                block=desc+f.read(size-8)
+                if len(block)<72:fail("truncated LC_SEGMENT_64")
+                nsects=struct.unpack_from("<I",block,64)[0]
+                if nsects>1000 or 72+80*nsects>len(block):fail("invalid Mach-O section table")
+                for i in range(nsects):
+                    sect=block[72+80*i:72+80*(i+1)]
+                    name,segment,addr,nb,off,align=struct.unpack_from("<16s16sQQII",sect)
+                    name=name.rstrip(b"\0").decode("ascii","replace")
+                    segment=segment.rstrip(b"\0").decode("ascii","replace")
+                    if not nb or off+nb>fsize:continue
+                    if (segment,name) in secs:fail("duplicate Mach-O section: "+segment+","+name)
+                    secs[(segment,name)]=(off,nb)
+            loc+=size
+    return secs
+
+def section_sha256(executable, location):
+    offset, size = location
+    h=hashlib.sha256()
+    with Path(executable).open("rb") as f:
+        f.seek(offset)
+        while size:
+            part=f.read(min(size,BLOCK))
+            if not part: fail("short section while verifying original guest code")
+            h.update(part);size-=len(part)
+    return h.hexdigest()
+
+def assert_guest_pages_identical(original_binary,new_binary):
+    old=sections_macho(original_binary)
+    new=sections_macho(new_binary)
+    checked={}
+    for n in ("main","sdk"):
+        keys=[("__TEXT",f"__dm{n}x0"),(f"__DM{n}W","__img"),("__TEXT",f"__dm{n}x1")]
+        if ("__TEXT",f"__dm{n}x2") in old:keys.append(("__TEXT",f"__dm{n}x2"))
+        for key in keys:
+            if key not in old or key not in new:fail("guest segment disappeared: "+str(key))
+            if old[key][1]!=new[key][1]:fail("guest section changed size: "+str(key))
+            digest=section_sha256(original_binary,old[key])
+            if section_sha256(new_binary,new[key])!=digest:
+                fail("original guest ARM64 code/data changed during host relink: "+str(key))
+            checked["/".join(key)]={"bytes":old[key][1],"sha256":digest}
+    return checked
+
+def extract_guest_sections(old_binary,ipa,z,patch_dir):
+    fixups={}
+    src_prefix=BUNDLE+"dm/"
+    for n in ("main","sdk"):
+        member=src_prefix+n+".fixups.tsv"
+        if member not in z.namelist():fail("original IPA missing "+member)
+        target=patch_dir/(n+".fixups.tsv")
+        extract_member(z,member,target,16*1024*1024)
+        fixups[n]={}
+        for line in target.read_text(errors="replace").splitlines():
+            if line.startswith("# ") and len(line.split())>=3:
+                fields=line[2:].split(None,1)
+                fixups[n][fields[0]]=fields[1].split()[0]
+    secs=sections_macho(old_binary)
+    manifest={}
+    with Path(old_binary).open("rb") as f:
+        for n in fixups:
+            names=[("__TEXT",f"__dm{n}x0"),(f"__DM{n}W","__img"),("__TEXT",f"__dm{n}x1")]
+            if ("__TEXT",f"__dm{n}x2") in secs:names.append(("__TEXT",f"__dm{n}x2"))
+            if any(x not in secs for x in names):fail(f"missing original guest embedded sections for {n}: "+repr([x for x in names if x not in secs]))
+            result=patch_dir/(n+".patched.bin")
+            total=0; sizes=[]
+            with result.open("wb") as out:
+                for segment in names:
+                    off,size=secs[segment]
+                    f.seek(off)
+                    left=size
+                    while left:
+                        part=f.read(min(left,BLOCK))
+                        if not part:fail("short Mach-O section for "+n)
+                        out.write(part);left-=len(part)
+                    sizes.append(size);total+=size
+            if total<0x4000 or total>1_500_000_000:fail("reconstructed guest module size suspicious: "+n)
+            hdr=fixups[n]
+            for req in ("TEXT_END","PATCH_OFF","KEY_PAGE_OFF","KEY_PAGE_SIZE"):
+                if req not in hdr:fail("missing guest fixup header: "+n+" "+req)
+            text_end=int(hdr["TEXT_END"],16)
+            if sizes[0]!=(text_end+0x3fff)&~0x3fff:
+                fail(f"rewritten module {n} text section differs from original fixups")
+            if total%0x4000:fail("misaligned guest module "+n)
+            manifest[n]={"total_bytes":total,"section_bytes":sizes,"sha256":sha256(result)}
+    # Other original rewrite tables are used *unaltered* by the runtime.
+    for info in z.infolist():
+        if not info.filename.startswith(src_prefix) or info.is_dir():continue
+        rel=info.filename[len(src_prefix):]
+        if "/" in rel or not rel.endswith((".fixups.tsv",".gates.tsv",".cuts.tsv",".obs.tsv",".tsv")):continue
+        target=patch_dir/rel
+        if not target.exists():extract_member(z,info.filename,target,256*1024*1024)
+    return manifest
+
+def generate_and_build(engine,work,patch_dir,original_app_plist,original_binary):
+    ios=engine/"dm/ios"
+    gen=ios/"Gen"
+    if gen.exists():shutil.rmtree(gen)
+    gen.mkdir();(gen/"dm").mkdir()
+    env=dict(os.environ)
+    env.update(GAME=TITLE,DM_BUNDLE_ID="org.nxnative."+TITLE.lower(),
+               DM_DISPLAY_NAME=str(original_app_plist.get("CFBundleDisplayName","PRAGMATA")),
+               DM_APP_VERSION=str(original_app_plist.get("CFBundleShortVersionString","1.0")),
+               DM_APP_CATEGORY="public.app-category.action-games",DM_TEAM_ID="0000000000",
+               DM_LANG=str(original_app_plist.get("DMLanguage","en-US")),DM_SHOW_FPS="YES",
+               DM_SCHEME_NAME="DmIOS",GFXAPI="nvn")
+    xconfig=subprocess.run([sys.executable,"tools/gen_build.py",engine/"dm/host",gen],
+                            cwd=ios,env=env,capture_output=True,text=True)
+    if xconfig.returncode:fail("native host generation failed: "+(xconfig.stdout+xconfig.stderr)[-4500:])
+    embed=subprocess.run([sys.executable,"tools/gen_embed.py",patch_dir,gen/"embed.S","main","sdk"],
+                         cwd=ios,env=env,capture_output=True,text=True)
+    if embed.returncode:fail("embedded original guest pages failed: "+embed.stderr[-4500:])
+    xconfig_text=xconfig.stdout
+    if "HEADER_SEARCH_PATHS" not in xconfig_text or "DM_FRAMEWORKS" not in xconfig_text:
+        fail("native host source/SDK generation is incomplete")
+    outroot=(work/"XcodeDerived").resolve()
+    xconfig_text+="\nOTHER_LDFLAGS = $(inherited) $(DM_FRAMEWORKS) -lz -Wl,-no_fixup_chains -Wl,-headerpad,0x4000 "+embed.stdout.strip()+"\n"
+    xconfig_text+="DM_XCODE_OUTPUT_ROOT = "+str(outroot)+"\n"
+    (gen/"dm.xcconfig").write_text(xconfig_text,encoding="utf-8")
+    # Restore original tables and the exact launcher from original IPA in Gen/dm.
+    for p in (work/"original_dm").rglob("*"):
+        if p.is_file():
+            dest=gen/"dm"/p.relative_to(work/"original_dm")
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(p,dest)
+    (gen/"Assets.xcassets").mkdir()
+    (gen/"Assets.xcassets"/"Contents.json").write_text('{"info":{"author":"xcode","version":1}}\n')
+    (gen/"Info.plist").write_bytes(plistlib.dumps(original_app_plist))
+    cmd(["xcodegen","generate","-q"],cwd=ios,env=env)
+    logfile=(work/"native-xcodebuild.log").resolve()
+    cmd(["xcodebuild","-project","DmIOS.xcodeproj","-scheme","DmIOS","-configuration","Release",
+         "-destination","generic/platform=iOS","-derivedDataPath",outroot,
+         "CODE_SIGNING_ALLOWED=NO","CODE_SIGNING_REQUIRED=NO","CODE_SIGN_IDENTITY=",
+         "DM_COPY_GAME_RESOURCES=NO",f"DM_XCODE_OUTPUT_ROOT={outroot}",
+         f"SYMROOT={outroot}/Build/Products",f"OBJROOT={outroot}/Build/Intermediates.noindex","build"],
+        cwd=ios,env=env,log=logfile)
+    product=outroot/"Build/Products/Release-iphoneos/DmIOS.app/DmIOS"
+    if not product.is_file() or product.stat().st_size<10*1024*1024:fail("missing/empty native host build binary")
+    sec=sections_macho(product)
+    for n in ("main","sdk"):
+        if ("__TEXT",f"__dm{n}x0") not in sec:fail("new binary lost original guest code: "+n)
+    checked=assert_guest_pages_identical(original_binary,product)
+    target=work/"DmIOS-relinked"
+    shutil.copy2(product,target)
+    target.chmod(target.stat().st_mode|0o111)
+    return target,logfile,checked
+
+
+
+ROOT=Path(__file__).resolve().parent
+CHAIN="7752ec7001b4"
+SOURCE_RUN="49495491902"
+SOURCE_SHA="76de76fd29e5a6f01f9741dd32501e7885ef9c83"
+ICON_URL="https://img-eshop.cdn.nintendo.net/i/07461170af40446c6f50fb94f6a0e08f8eb43975165a6a13c04f4cc22e1cb3c4.jpg"
+
+def once(s,a,b):
+    if s.count(a)!=1:fail("Exact source anchor mismatch: "+a[:100])
+    return s.replace(a,b,1)
+
+def patch_runtime(engine,ident):
+    from launcher_patch import apply
+    from hooklink_settings import apply as settings
+    apply(engine);settings(engine)
+    hle=engine/"dm/gfx/nvn/hle_nvn.c"
+    s=hle.read_text()
+    for a,b in json.loads((ROOT/"va_sparse_patch.json").read_text()):s=once(s,a,b)
+    hle.write_text(s)
+    f=engine/"dm/gfx/nvn/nvn_mtl.m"
+    s=f.read_text()
+    a="        const uint64_t reserve = 2ull << 30;\n        int have_vm = map_bytes && arch_vm_room(&free_va, &largest);"
+    b="        const uint64_t reserve = (TARGET_OS_IPHONE ? 8ull : 2ull) << 30;\n        int have_vm = map_bytes && arch_vm_room(&free_va, &largest);"
+    s=once(s,a,b)
+    f.write_text(s)
+    launcher=engine/"dm/ios/Sources/Launcher.swift"
+    s=launcher.read_text()
+    s=once(s,'    private func appIcon() -> UIImage? {','    private func appIcon() -> UIImage? {\n        if let p = Bundle.main.path(forResource: "PragIcon", ofType: "png"), let i = UIImage(contentsOfFile: p) { return i }')
+    launcher.write_text(s)
+    main=engine/"dm/ios/Sources/main.m"
+    s=main.read_text()
+    a="    front_hud_env();   // DM_METAL_HUD from the launch environment or an env file"
+    s=once(s,a,'    fprintf(stderr, "boot: '+ident+'; VA reserve 8 GiB; emergency pool 1 GiB; original shaders\\n");\n'+a)
+    main.write_text(s)
+    if CHAIN not in (engine/"dm/gfx/nvn/dmsh_chain.h").read_text():fail("Shader ABI mismatch")
+
+def zip_table(z):
+    a={}
+    for i in z.infolist():
+        if i.filename in a:fail("Duplicate ZIP member "+i.filename)
+        a[i.filename]=i
+    return a
+
+def member_hash(z,n):
+    with z.open(n) as f:return hashlib.file_digest(f,"sha256").hexdigest()
+
+def add_icons(app,work):
+    import urllib.request
+    source=work/"prag-official.jpg"
+    req=urllib.request.Request(ICON_URL,headers={"User-Agent":"Mozilla/5.0"})
+    with urllib.request.urlopen(req,timeout=60) as r:
+        data=r.read(16*1024*1024+1)
+    if len(data)>16*1024*1024 or len(data)<1024:fail("Invalid eShop artwork")
+    source.write_bytes(data)
+    from PIL import Image, ImageOps
+    with Image.open(source) as im:
+        im.load()
+        if min(im.size)<120:fail("Official artwork too small")
+        im=ImageOps.fit(im.convert("RGB"),(1024,1024),method=Image.Resampling.LANCZOS)
+        im.save(app/"PragIcon.png")
+        for size,name in [(120,"PragIcon60@2x.png"),(180,"PragIcon60@3x.png"),(152,"PragIcon76@2x.png"),(167,"PragIcon83.5@2x.png")]:
+            im.resize((size,size),Image.Resampling.LANCZOS).save(app/name)
+    p=app/"Info.plist";info=plistlib.loads(p.read_bytes())
+    info.pop("CFBundleIconName",None)
+    info["CFBundleIcons"]={"CFBundlePrimaryIcon":{"CFBundleIconFiles":["PragIcon60"],"UIPrerenderedIcon":True}}
+    info["CFBundleIcons~ipad"]={"CFBundlePrimaryIcon":{"CFBundleIconFiles":["PragIcon60","PragIcon76","PragIcon83.5"],"UIPrerenderedIcon":True}}
+    info["CFBundleIconFiles"]=["PragIcon60"]
+    p.write_bytes(plistlib.dumps(info))
+    return sha256(source)
+
+def main():
+    if os.environ["GITHUB_REF"]!="refs/heads/Prag2iOS":fail("Wrong branch")
+    t=Path(os.environ["RUNNER_TEMP"])
+    work=t/"prag-relink";out=t/"prag-output";engine=t/"prag-engine";srcdir=t/"prag-original"
+    src=srcdir/"Prag2iOS-76de76fd-run1.ipa"
+    for p in (work,out,engine,work/"original_dm",work/"original_rewritten"):p.mkdir(parents=True,exist_ok=True)
+    old=json.loads((srcdir/"build-report.json").read_text())
+    if old["project"]!="Prag2iOS" or old["title_id"]!=TITLE or str(old["run_id"])!=SOURCE_RUN or old["github_sha"]!=SOURCE_SHA:fail("Wrong source report")
+    if src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Original IPA digest mismatch")
+    original=work/"original-DmIOS";patches=work/"original_rewritten";origdm=work/"original_dm"
+    libname=BUNDLE+"msl/b-"+CHAIN+".img";exename=BUNDLE+"DmIOS"
+    stage=work/"zip-stage";stage.mkdir()
+    app=stage/BUNDLE
+    with zipfile.ZipFile(src) as z:
+        entries=zip_table(z)
+        plist=plistlib.loads(z.read(BUNDLE+"Info.plist"))
+        if plist["DMTitleID"]!=TITLE or plist["CFBundleExecutable"]!="DmIOS":fail("Wrong original game")
+        if libname not in entries or any(n.lower().endswith("/romfs.img") for n in entries):fail("Invalid thin IPA")
+        extract_member(z,exename,original,1_500_000_000);original.chmod(0o755)
+        for i in z.infolist():
+            if i.is_dir() or not i.filename.startswith(BUNDLE+"dm/"):continue
+            rel=Path(i.filename[len(BUNDLE+"dm/"):])
+            if rel.is_absolute() or ".." in rel.parts:fail("Unsafe member")
+            extract_member(z,i.filename,origdm/rel,256*1024*1024)
+        if (origdm/"nro.tsv").exists():fail("NRO reconstruction unsupported")
+        guest=extract_guest_sections(original,src,z,patches)
+        # Stage the original app to regenerate the resource signature after icon changes.
+        for i in z.infolist():
+            if i.is_dir() or not i.filename.startswith(BUNDLE):continue
+            rel=Path(i.filename)
+            if rel.is_absolute() or ".." in rel.parts:fail("Unsafe IPA member")
+            dest=stage/rel
+            mode=(i.external_attr>>16)&0xffff
+            if mode & 0o170000 == 0o120000:fail("Unexpected symlink in IPA")
+            extract_member(z,i.filename,dest)
+            if mode & 0o777:dest.chmod(mode&0o777)
+    cmd(["git","init","-q",engine])
+    cmd(["git","-C",engine,"fetch","--depth","1","https://github.com/seedds/nxnative.git",PIN])
+    cmd(["git","-C",engine,"checkout","--detach","FETCH_HEAD"])
+    if subprocess.check_output(["git","-C",engine,"rev-parse","HEAD"],text=True).strip()!=PIN:fail("Engine mismatch")
+    ident="Prag2iOS Run #"+os.environ["GITHUB_RUN_NUMBER"]+" / "+os.environ["GITHUB_SHA"][:8]
+    patch_runtime(engine,ident)
+    profile=engine/"dm/games"/TITLE
+    for p in origdm.iterdir():
+        if p.is_file() and p.name in ("shader_map.tsv","shader_pairs.tsv","pso_pairs.tsv","c1_full.tsv","cb_extent.tsv","pso_manifest.tsv.gz","pso_manifest.tsv"):
+            shutil.copy2(p,profile/p.name)
+    os.environ.update(DM_GAMES_DIR=str(profile.parent),DM_GAMES_FIRST="1",DM_GAME=TITLE,DM_LANG="pt-BR",IPHONEOS_DEPLOYMENT_TARGET="26.0")
+    executable,buildlog,checked=generate_and_build(engine,work,patches,plist,original)
+    target=stage/exename;shutil.copy2(executable,target);target.chmod(0o755)
+    checked=assert_guest_pages_identical(original,target)
+    if ident.encode() not in target.read_bytes():fail("Missing build identity")
+    icon_hash=add_icons(app,work)
+    ent=work/"entitlements.plist"
+    e=subprocess.run(["codesign","-d","--entitlements",":-",str(original)],capture_output=True,check=True)
+    if not e.stdout.strip():fail("Original entitlement request missing")
+    ent.write_bytes(e.stdout);plistlib.loads(ent.read_bytes())
+    cmd(["codesign","--force","--sign","-","--timestamp=none","--entitlements",ent,app])
+    cmd(["codesign","--verify","--strict",app])
+    checked=assert_guest_pages_identical(original,target)
+    dst=out/("Prag2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
+    shutil.copyfile(src,dst)
+    changed=[exename,BUNDLE+"Info.plist"]+[str(p.relative_to(stage)) for p in app.glob("PragIcon*.png")]
+    if (app/"_CodeSignature/CodeResources").exists():changed.append(BUNDLE+"_CodeSignature/CodeResources")
+    cmd(["zip","-q","-9","-X",str(dst.resolve()),*changed],cwd=stage)
+    with zipfile.ZipFile(src) as a,zipfile.ZipFile(dst) as b:
+        aa=zip_table(a);bb=zip_table(b)
+        if set(bb)!=set(aa)|set(changed):fail("Unexpected IPA member change")
+        for n,i in aa.items():
+            if n in changed or i.is_dir():continue
+            j=bb[n]
+            if (i.CRC,i.file_size,i.compress_size,i.compress_type,i.external_attr)!=(j.CRC,j.file_size,j.compress_size,j.compress_type,j.external_attr):fail("Original member changed "+n)
+            if member_hash(a,n)!=member_hash(b,n):fail("Original bytes changed "+n)
+        if member_hash(b,exename)!=sha256(target):fail("Executable mismatch")
+        if b.testzip() is not None:fail("ZIP integrity failure")
+        libhash=member_hash(b,libname)
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag-va-icon-v1","guest_sections_verified":checked,"shader_image_sha256":libhash,"game_shaders_recompiled":0,"compiled_game_shaders":0,"device_validation":False,"va_reserve_gib":8,"emergency_va_bytes":1073741824,"icon_source":ICON_URL,"icon_source_sha256":icon_hash,"build_identity":ident}
+    (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
+    print(json.dumps(report,indent=2),flush=True)
+if __name__=="__main__":main()

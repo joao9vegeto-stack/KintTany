@@ -1,0 +1,18 @@
+[
+  [
+    "static uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL",
+    "// One fully reserved 1 GiB emergency range for RE Engine's late streaming pool.\n// No physical RAM committed: PROT_NONE. Only use on mmap failure; never replace a live mapping.\nstatic void *rq_vpool_spare;\nstatic int rq_vpool_spare_attempted;\nstatic uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL"
+  ],
+  [
+    "    if (a == MAP_FAILED) { LOG(\"[RED] virtual pool %p: cannot reserve %#llx bytes of address space (errno %d)\", (const void *)o, (unsigned long long)len, errno); return NULL; }",
+    "#if TARGET_OS_IPHONE\n    if (len == (1ull << 30)) {\n        // Serialize spare ownership; retain a real, full-size range rather than inventing\n        // a shorter logical address or silently falling through to an unrelated physical base.\n        pthread_mutex_lock(&g_vp_mu);\n        if (a != MAP_FAILED && !rq_vpool_spare_attempted) {\n            rq_vpool_spare_attempted = 1;\n            void *raw = mmap(NULL, len + VRUN_SEG, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);\n            if (raw != MAP_FAILED) {\n                uintptr_t r = (uintptr_t)raw, al = (r + VRUN_SEG - 1) & ~((uintptr_t)VRUN_SEG - 1);\n                if (al > r) munmap((void *)r, (size_t)(al-r));\n                uintptr_t tail = (r+len+VRUN_SEG)-(al+len);\n                if (tail) munmap((void *)(al+len), (size_t)tail);\n                rq_vpool_spare = (void *)al;\n                LOG(\"[nvn] Pragmata VA: reserved one emergency 1 GiB streaming range at %p\", rq_vpool_spare);\n            }\n        }\n        if (a == MAP_FAILED && rq_vpool_spare) {\n            a = rq_vpool_spare; rq_vpool_spare = NULL;\n            LOG(\"[nvn] Pragmata VA: adopted emergency 1 GiB range for virtual pool %p\", (const void *)o);\n        }\n        pthread_mutex_unlock(&g_vp_mu);\n    }\n#endif\n    if (a == MAP_FAILED) { LOG(\"[RED] virtual pool %p: cannot reserve %#llx bytes of address space (errno %d)\", (const void *)o, (unsigned long long)len, errno); return NULL; }"
+  ],
+  [
+    "    if (!o->mem && (o->flags & 0x200)) { uint8_t *vr = vpool_reserve(o); if (vr) o->mem = vr; }   // a virtual pool's own address range until its first mapping decides (see MapVirtual)",
+    "    if (!o->mem && (o->flags & 0x200)) {\n        uint8_t *vr = vpool_reserve(o);\n        if (!vr) { o->magic = 0; LOG(\"[RED] Pragmata VA: virtual pool initialization refused; no invalid physical alias will be installed\"); return 0; }\n        o->mem = vr;\n    }"
+  ],
+  [
+    "    pool_t *o = (pool_t *)p; const map_req *r = (const map_req *)rq;\n    pthread_mutex_lock(&g_vp_mu);",
+    "    pool_t *o = (pool_t *)p; const map_req *r = (const map_req *)rq;\n    if (!o->magic || (!o->vp && !o->mem && o->vmode == 0)) {\n        LOG(\"[RED] Pragmata VA: MapVirtual refused for an uninitialized pool %p\", (void *)o);\n        return 0;\n    }\n    pthread_mutex_lock(&g_vp_mu);"
+  ]
+]

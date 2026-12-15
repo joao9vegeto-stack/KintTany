@@ -2,7 +2,7 @@ name: Prag2iOS - verified distributed Metal build
 on:
   push:
     branches: [Prag2iOS]
-    paths: ['prag/handoff.json']
+    paths: ['prag/handoff.json', 'prag/repack-request.json']
 permissions:
   contents: read
   actions: read
@@ -17,7 +17,7 @@ jobs:
       max-parallel: 4
       matrix:
         index: [0, 1, 2, 3]
-    if: github.ref == 'refs/heads/Prag2iOS'
+    if: github.ref == 'refs/heads/Prag2iOS' && !contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -106,7 +106,7 @@ jobs:
           if-no-files-found: warn
   build:
     needs: shader
-    if: github.ref == 'refs/heads/Prag2iOS'
+    if: github.ref == 'refs/heads/Prag2iOS' && !contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -198,3 +198,57 @@ jobs:
           path: ${{ runner.temp }}/prag-work/logs/
           if-no-files-found: warn
 
+
+  repack:
+    name: Pragmata VA and icon - native relink only
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      DM_SHOW_FPS: '1'
+      DM_RENDER_SCALE: '1.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare native host build
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Prag2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile prag/runtime_relink.py prag/launcher_patch.py prag/hooklink_settings.py
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          brew install xcodegen zstd glslang
+          python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow
+      - name: Restore verified Run 1 IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-1
+          run-id: '49495491902'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-original
+      - name: Relink native host and validate original guest and shaders
+        run: python -u prag/runtime_relink.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/prag-output/*.ipa
+            ${{ runner.temp }}/prag-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve native diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-repack-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-relink/native-xcodebuild.log
+          if-no-files-found: warn
