@@ -1,0 +1,19 @@
+{
+  "project": "Prag2iOS",
+  "branch": "Prag2iOS",
+  "title_id": "0400C76024710000",
+  "package_version": "v196608",
+  "drive_folder_id": "1BlLmwzfM-7tlVwWbxiS2UZbbqYzTwJ0W",
+  "engine_repo": "https://github.com/seedds/nxnative.git",
+  "engine_pin": "924c55ab992f435b337d79b06f4272b6b472cb35",
+  "patch_id": "pragmata-v196608-distributed-metal-v1",
+  "language": "pt-BR",
+  "platform": "ios",
+  "gpu": "none",
+  "romfs": "separate",
+  "deployment_target": "26.0",
+  "build_ids": {
+    "main": "b83eeb94da35ff07d0cfa955875e8258",
+    "sdk": "820cd7d096aac448693f504400cc2375"
+  }
+}
