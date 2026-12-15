@@ -12,20 +12,60 @@ def load_builder(engine):
         sys.path.insert(0,str(p))
     import build_ipa_from_nsp as b
     return b
+def verified_family(b, tid, fam):
+    """Accept a merged base only when both NSO build IDs match the registered update."""
+    import tempfile
+    target=int(C["package_version"][1:])
+    updates=dict(fam["updates"])
+    print("NUP metadata:", f"{tid:016X}", "base:", fam["base"] is not None,
+          "updates:", sorted(updates), flush=True)
+    if tid!=int(C["title_id"],16):
+        raise RuntimeError("Unexpected program ID")
+    pkg=updates.get(target)
+    merged=False
+    if pkg is None:
+        if updates or fam["base"] is None:
+            raise RuntimeError("Registered version absent; actual updates: "+str(sorted(updates)))
+        pkg=fam["base"]
+        merged=True
+    with tempfile.TemporaryDirectory(prefix="prag-build-id-") as temp:
+        dest=Path(temp)/"ExeFS"
+        b.code_modules(fam,pkg,dest)
+        actual={m:b.build_id(dest/m) for m in C["build_ids"]}
+    print("NSO build IDs:",actual,flush=True)
+    if actual!=C["build_ids"]:
+        raise RuntimeError("NUP module build IDs differ from registered v196608; source preserved")
+    if merged:
+        # Upstream nsp_versions already supports a base's nonzero version.
+        # Do not change any NUP bytes or pretend it contains an update record.
+        fam["base_version"]=target
+        print("Verified merged base: use registered build v196608 (original NUP unchanged)",flush=True)
+    return tid,fam
+
 def validate_source(engine, source):
     b=load_builder(engine)
     tid,fam=b.scan_nup(Path(source),int(C["title_id"],16))
-    if tid!=int(C["title_id"],16) or 196608 not in dict(fam["updates"]):
-        raise RuntimeError("Unexpected NUP identity or version; expected registered v196608")
-    print("NUP verified:", f"{tid:016X}", "v196608", "DLC IDs:", [f"{x[0]:016X}" for x in fam["dlc"]],flush=True)
-    fam["nup"].close()
-    return tid
+    try:
+        verified_family(b,tid,fam)
+        print("NUP verified:", f"{tid:016X}", C["package_version"], "DLC IDs:", [f"{x[0]:016X}" for x in fam["dlc"]],flush=True)
+        return tid
+    finally:
+        fam["nup"].close()
+
 def run(engine,source,work):
     if platform.system()!="Linux" or sys.version_info<(3,12):
         raise RuntimeError("Linux Python 3.12+ required")
     engine,source,work=map(lambda p:Path(p).resolve(),(engine,source,work))
     b=load_builder(engine)
-    validate_source(engine,source)
+    original_scan=b.scan_nup
+    def scan_verified(*args,**kwargs):
+        tid,fam=original_scan(*args,**kwargs)
+        try:
+            return verified_family(b,tid,fam)
+        except BaseException:
+            fam['nup'].close()
+            raise
+    b.scan_nup=scan_verified
     os.environ.update(J="1",DMSH_PROCS="2",DM_REWRITE_J="1",DM_RENDER_SCALE="1.0",DM_SHOW_FPS="1")
     # A registered RE Engine profile has an offline SDF reader; no UE/Oodle
     # backports or arbitrary shader-table modifications.
