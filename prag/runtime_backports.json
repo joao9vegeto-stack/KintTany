@@ -652,5 +652,42 @@
         "    // This app's session report is one execution, never a cumulative history.\n    // Initialization is guarded by g_inited, so end events cannot truncate it.\n    int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC;\n    if (!strcmp(raw, \"Prag2iOS-session.ndjson\")) flags |= O_TRUNC;\n    int fd = open(path, flags, 0644);"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "hi = MAX(hi, MAX((IND) + 4 * (W), (CNT) + 4));",
+        "hi = MAX(hi, MAX((IND) + 4 * ((W) ? (W) : 2), (CNT) + 4));"
+      ],
+      [
+        "hit = (d < e->ind + 4 * q[k].words && e->ind < d + n) || (d < e->cnt + 4 && e->cnt < d + n);",
+        "hit = (d < e->ind + 4 * (q[k].words ? q[k].words : 2) && e->ind < d + n) || (q[k].words >= 4 && d < e->cnt + 4 && e->cnt < d + n);"
+      ],
+      [
+        "static void treg_sparse_notes(void) {",
+        "static void pool_seen_retry(int id_);\nstatic void treg_sparse_notes(void) {"
+      ],
+      [
+        "        if (rp->stand_no == STAND_WAIT) rp->stand_no = 0;   // a stand-in refused for an unmapped page: looked at again (stand_make_)",
+        "        if (rp->stand_no == STAND_WAIT) rp->stand_no = 0;   // a stand-in refused for an unmapped page: looked at again (stand_make_)\n        // Keep the existing typed read marks; requeue the material when its backing pages arrive.\n        if (TARGET_OS_IPHONE && !rp->view) pool_seen_retry(id_);"
+      ],
+      [
+        "static uint32_t g_seen_todo[POOL_SEEN_WORDS];",
+        "static uint32_t g_seen_todo[POOL_SEEN_WORDS];\nstatic void pool_seen_retry(int id_) {\n    if (id_ < 0 || id_ >= (int)(POOL_SEEN_WORDS * 32) || !pool_seen(id_)) return;\n    g_seen_todo[(unsigned)id_ >> 5] |= 1u << (id_ & 31);\n}"
+      ],
+      [
+        "            void *tv = NULL; uint64_t tr = tex_fast_rid(id_, &tv); if (!tv || !tr) continue;",
+        "            void *tv = NULL; uint64_t tr = tex_fast_rid(id_, &tv);\n            if (!tv || !tr) { if (TARGET_OS_IPHONE && g_treg[id_].t.pool && nvn_sparse_pool(g_treg[id_].t.pool)) pool_seen_retry(id_); continue; }"
+      ],
+      [
+        "|| !strcmp(cs->key, \"9cbd1ee02dae9f36_b\"));",
+        "|| !strcmp(cs->key, \"9cbd1ee02dae9f36_b\") || !strcmp(cs->key, \"a39d5e8748386dea_b\"));"
+      ],
+      [
+        "[path.lastPathComponent isEqualToString:@\"8c48c7ffd257c63d_b.metallib\"]))",
+        "[path.lastPathComponent isEqualToString:@\"8c48c7ffd257c63d_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"a39d5e8748386dea_b.metallib\"]))"
+      ]
+    ]
   }
 ]

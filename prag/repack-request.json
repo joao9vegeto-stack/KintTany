@@ -1,7 +1,6 @@
 {
-  "source_run": 49677338688,
-  "revision": "prag-coherent-queue-v11",
-  "shader_recompile": false,
-  "session_truncate": true,
-  "upstream": "15674581387b2e9de9e1fed0924e5bda08c6c97c"
+  "source_run": 49683276181,
+  "revision": "prag-sdf-stream-indirect-v12",
+  "shader_recompile_count": 1,
+  "session_truncate": true
 }

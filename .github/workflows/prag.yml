@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Run 14 coherent queue and current-session report
+    name: Pragmata Run 15 SDF and sparse streaming coherency
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -222,18 +222,25 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/Prag2iOS
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile prag/runtime_relink.py prag/launcher_patch.py prag/hooklink_settings.py
+          python -m py_compile prag/runtime_relink.py prag/launcher_patch.py prag/hooklink_settings.py prag/run16_sdf.py
           sudo xcode-select --switch "$DEVELOPER_DIR"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore exact tested Run 14 IPA
+      - name: Restore exact tested Run 15 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-14
-          run-id: '49677338688'
+          name: Prag2iOS-15
+          run-id: '49683276181'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
+      - name: Restore verified SDF source and reflection from prior audit
+        uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-batch-audit-15
+          run-id: '49683276181'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-run15-audit
       - name: Relink native host and validate original guest and shaders
         run: python -u prag/runtime_relink.py
       - name: Publish IPA and report
