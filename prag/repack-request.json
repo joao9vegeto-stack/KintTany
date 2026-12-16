@@ -1,6 +1,7 @@
 {
-  "source_run": 49667359396,
-  "revision": "prag-compute-streaming-v10",
+  "source_run": 49677338688,
+  "revision": "prag-coherent-queue-v11",
   "shader_recompile": false,
-  "batch_audit": true
+  "session_truncate": true,
+  "upstream": "15674581387b2e9de9e1fed0924e5bda08c6c97c"
 }
