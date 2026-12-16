@@ -1,6 +1,7 @@
 {
-  "source_run": 49683276181,
-  "revision": "prag-sdf-stream-indirect-v12",
-  "shader_recompile_count": 1,
+  "source_run": 49689774316,
+  "revision": "prag-geometry-coherent-v13",
+  "shader_recompile_count": 0,
+  "host_shader_rebuild": true,
   "session_truncate": true
 }

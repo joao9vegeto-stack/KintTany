@@ -689,5 +689,76 @@
         "[path.lastPathComponent isEqualToString:@\"8c48c7ffd257c63d_b.metallib\"] || [path.lastPathComponent isEqualToString:@\"a39d5e8748386dea_b.metallib\"]))"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    } else {\n        // The three audited queue kernels claim jobs via atomics; neither consumes workgroup ID or dispatch dimensions.\n        // On A19 limit the exact original 128x1x1 grid to fewer concurrently competing workers. Leave other shapes/indirect grids untouched.\n        NSUInteger gx = dp->x;\n        if (TARGET_OS_IPHONE && tg[0] == 32 && tg[1] == 1 && tg[2] == 1 && dp->x == 128 && dp->y == 1 && dp->z == 1 &&\n            (!strcmp(cs->key, \"251426e9d44fd558_b\") || !strcmp(cs->key, \"12a52b683eec95c1_b\") || !strcmp(cs->key, \"8c48c7ffd257c63d_b\"))) {\n            static int workers = -1;\n            if (workers < 0) { const char *v = getenv(\"DM_PRAG_QUEUE_WORKERS\"); workers = v ? atoi(v) : 16; if (workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 16; }\n            gx = (NSUInteger)workers;\n            static unsigned printed;\n            unsigned bit = !strcmp(cs->key, \"251426e9d44fd558_b\") ? 1u : !strcmp(cs->key, \"12a52b683eec95c1_b\") ? 2u : 4u;\n            if (!(printed & bit)) { printed |= bit; MLOG(\"[prag-queue] %s 128 -> %lu workgroups; original local size 32; indirect grids unchanged (DM_PRAG_QUEUE_WORKERS=128 restores original)\", cs->key, (unsigned long)gx); }\n        }\n        enc_c_dispatch(ce, MTLSizeMake(gx, dp->y, dp->z), MTLSizeMake(tg[0], tg[1], tg[2]));\n    }\n    bufsnap_after(cs, ce);\n    if (rq_isolate",
+        "    } else {\n        // The three audited queue kernels claim jobs via atomics; neither consumes workgroup ID or dispatch dimensions.\n        // On A19 limit the exact original 128x1x1 grid to fewer concurrently competing workers. Leave other shapes/indirect grids untouched.\n        NSUInteger gx = dp->x;\n        if (TARGET_OS_IPHONE && tg[0] == 32 && tg[1] == 1 && tg[2] == 1 && dp->x == 128 && dp->y == 1 && dp->z == 1 &&\n            (!strcmp(cs->key, \"251426e9d44fd558_b\") || !strcmp(cs->key, \"12a52b683eec95c1_b\") || !strcmp(cs->key, \"8c48c7ffd257c63d_b\"))) {\n            static int workers = -1;\n            if (workers < 0) { const char *v = getenv(\"DM_PRAG_QUEUE_WORKERS\"); workers = v ? atoi(v) : 128; if (workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 128; }\n            gx = (NSUInteger)workers;\n            static unsigned printed;\n            unsigned bit = !strcmp(cs->key, \"251426e9d44fd558_b\") ? 1u : !strcmp(cs->key, \"12a52b683eec95c1_b\") ? 2u : 4u;\n            if (!(printed & bit)) { printed |= bit; MLOG(\"[prag-queue] %s 128 -> %lu workgroups; original local size 32; indirect grids unchanged (DM_PRAG_QUEUE_WORKERS=128 restores original)\", cs->key, (unsigned long)gx); }\n        }\n        enc_c_dispatch(ce, MTLSizeMake(gx, dp->y, dp->z), MTLSizeMake(tg[0], tg[1], tg[2]));\n    }\n    bufsnap_after(cs, ce);\n    if (rq_isolate"
+      ],
+      [
+        "static void sblen_put(uint32_t *t, const nvn_rbind *b, __unsafe_unretained id<MTLBuffer> buf, uint64_t off) {",
+        "// The Metal buffer can wrap a wider host span than the live guest virtual mapping.\n// Preserve the original ABI (number of words before the binding and total words).\nstatic uint64_t prag_guest_span(uint64_t addr, uint64_t len, uint64_t off, uint64_t *before) {\n    uint64_t room = off <= len ? len - off : 0, lo = 0, hi = 0;\n    uint32_t flags = 0; *before = off <= len ? off : 0;\n    if (TARGET_OS_IPHONE && mtl_pool_span_flags(addr, &lo, &hi, &flags) &&\n        (flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) && lo <= addr && addr < hi) {\n        uint64_t clipped = MIN(room, hi - addr), prev = MIN(*before, addr - lo);\n        if (clipped != room || prev != *before) {\n            static unsigned reported; if (reported++ < 16)\n                MLOG(\"[prag-span] guest %#llx..%#llx at %#llx: direct %llu -> %llu bytes\", (unsigned long long)lo, (unsigned long long)hi, (unsigned long long)addr, (unsigned long long)room, (unsigned long long)clipped);\n        }\n        room = clipped; *before = prev;\n    }\n    return room;\n}\nstatic void sblen_put_guest(uint32_t *t, const nvn_rbind *b, uint64_t addr, uint64_t len, uint64_t off) {\n    if (!t || !b->sbx) return;\n    uint64_t before = 0, room = prag_guest_span(addr, len, off, &before);\n    sblen_put_len(t, b, before + room, before);\n}\nstatic void sblen_put(uint32_t *t, const nvn_rbind *b, __unsafe_unretained id<MTLBuffer> buf, uint64_t off) {"
+      ],
+      [
+        "if (addr && mtl_gpu_addr_len_why(addr, MTL_LEN_UNKNOWN, &mb, &mo, &gpu, &blen, \"SBUFU\")) { slots[aid] = gpu; USE((__bridge id<MTLBuffer>)mb, b->rw ? MTLResourceUsageRead | MTLResourceUsageWrite : MTLResourceUsageRead); if (b->rw) sbw_note(addr, sbw_len(0, mb, mo), SBW_GPU);\n                                                                            sblen_put_len(sblen, b, blen, mo); }",
+        "if (addr && mtl_gpu_addr_len_why(addr, MTL_LEN_UNKNOWN, &mb, &mo, &gpu, &blen, \"SBUFU\")) { slots[aid] = gpu; USE((__bridge id<MTLBuffer>)mb, b->rw ? MTLResourceUsageRead | MTLResourceUsageWrite : MTLResourceUsageRead); if (b->rw) { uint64_t before; sbw_note(addr, prag_guest_span(addr, blen, mo, &before), SBW_GPU); }\n                                                                            sblen_put_guest(sblen, b, addr, blen, mo); }"
+      ],
+      [
+        "if (addr && mtl_gpu_addr_len_why(addr, MTL_LEN_UNKNOWN, &mb, &mo, &gpu, &blen, \"SBUFQ\")) { slots[aid] = gpu; USE((__bridge id<MTLBuffer>)mb, b->rw ? MTLResourceUsageRead | MTLResourceUsageWrite : MTLResourceUsageRead); if (b->rw) sbw_note(addr, sbw_len(0, mb, mo), SBW_GPU);\n                                                                            sblen_put_len(sblen, b, blen, mo); }",
+        "if (addr && mtl_gpu_addr_len_why(addr, MTL_LEN_UNKNOWN, &mb, &mo, &gpu, &blen, \"SBUFQ\")) { slots[aid] = gpu; USE((__bridge id<MTLBuffer>)mb, b->rw ? MTLResourceUsageRead | MTLResourceUsageWrite : MTLResourceUsageRead); if (b->rw) { uint64_t before; sbw_note(addr, prag_guest_span(addr, blen, mo, &before), SBW_GPU); }\n                                                                            sblen_put_guest(sblen, b, addr, blen, mo); }"
+      ],
+      [
+        "size_t ao = arena_alloc((size_t)nj * sizeof(mjob) + (size_t)nq * 32, &ab);   // the jobs (padded to whole threadgroups), then the copies 32 bytes apart",
+        "size_t ao = arena_alloc((size_t)nj * sizeof(mjob) + (size_t)nq * 48, &ab);   // 48 bytes: grids at +0/+16, original mesh count/first at +32"
+      ],
+      [
+        "e->out = og + 32 * (uint64_t)k; j[k] = (mjob){rg, cg, e->out, q[k].i, q[k].words};",
+        "e->out = og + 48 * (uint64_t)k; j[k] = (mjob){rg, cg, e->out, q[k].i, q[k].words};"
+      ],
+      [
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial) return 0;\n    const mdx_ent *e = mdx_slot(ind, cnt);",
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || (TARGET_OS_IPHONE && g_mdx_wr != ~0ull && g_mdx_wr != g_vbuf_write_epoch)) return 0;\n    const mdx_ent *e = mdx_slot(ind, cnt);"
+      ],
+      [
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || g_mdx_n > MDX_SLOTS / 4) { g_mdx_tag++;",
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || g_mdx_n > MDX_SLOTS / 4 || (TARGET_OS_IPHONE && g_mdx_wr != ~0ull && g_mdx_wr != g_vbuf_write_epoch)) { g_mdx_tag++;"
+      ],
+      [
+        "if (h.op == OP_DISPATCH || h.op == OP_RT_DISPATCH || h.op == OP_AS_BUILD || h.op == OP_AS_COPY || h.op == OP_COPY_B2B || h.op == OP_CLEAR_BUF || h.op == OP_COPY_T2B) break;\n            if (h.op == OP_UPDATE_UB) { uint64_t d, ",
+        "if (TARGET_OS_IPHONE && h.op == OP_BARRIER) break; // no pre-copy across a guest ordering boundary\n            if (h.op == OP_DISPATCH || h.op == OP_RT_DISPATCH || h.op == OP_AS_BUILD || h.op == OP_AS_COPY || h.op == OP_COPY_B2B || h.op == OP_CLEAR_BUF || h.op == OP_COPY_T2B) break;\n            if (h.op == OP_UPDATE_UB) { uint64_t d, "
+      ],
+      [
+        "v = e ? atoi(e) : 64; MLOG(\"segmented submission:",
+        "v = e ? atoi(e) : (TARGET_OS_IPHONE ? 0 : 64); MLOG(\"segmented submission:"
+      ],
+      [
+        "v = e ? atoi(e) : 256; } return v; }\nstatic int pass_split_max",
+        "v = e ? atoi(e) : (TARGET_OS_IPHONE ? 0 : 256); } return v; }\nstatic int pass_split_max"
+      ],
+      [
+        "m = sw_mode(\"DM_NVN_POOL_MARK_SKIP\", 1); return m; }",
+        "m = sw_mode(\"DM_NVN_POOL_MARK_SKIP\", TARGET_OS_IPHONE ? 0 : 1); return m; }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "    } else if (dw->ind) { void *mb; uint64_t mo;\n        if (!mdx_find(dw->ind, dw->ind, &ind)) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        if (!ind || !mtl_gpu_addr(dw->ind, 8, &mb, &mo, &ind_rec)) { RED_ONCE(154, \"DrawMeshTasksIndirect record at %#llx is in no memory pool: draw skipped\", (unsigned long long)dw->ind); return; }\n    }",
+        "    } else if (dw->ind) {\n        // Pending uniform writes may name the indirect record, not any reflected shader binding.\n        if (g_nubd && ubd_hits(dw->ind, dw->ind + 8)) { rp_end(); ubd_land(); g_mdx_epoch++; }\n        if (g_nrtmd && rtmd_hits_range(dw->ind, dw->ind + 8)) { rt_mirror_drain(); g_mdx_epoch++; }\n        if (!mdx_find(dw->ind, dw->ind, &ind)) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        if (!ind) { RED_ONCE(154, \"DrawMeshTasksIndirect record at %#llx is in no memory pool: draw skipped\", (unsigned long long)dw->ind); return; }\n        ind_rec = ind + 32; // same GPU snapshot as the indirect dispatch grid\n        static int snap_noted; if (!snap_noted++) MLOG(\"[prag-mesh] grid and count/first share one GPU snapshot\");\n    }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/msl/mdx.metal",
+    "hunks": [
+      [
+        "m.out[5] = 1u; m.out[6] = 1u; return;",
+        "m.out[5] = 1u; m.out[6] = 1u; m.out[8] = c; m.out[9] = m.rec[1]; return;"
+      ]
+    ]
   }
 ]

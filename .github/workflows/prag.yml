@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Run 15 SDF and sparse streaming coherency
+    name: Pragmata Run 16 global geometry and storage coherence
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -227,20 +227,13 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore exact tested Run 15 IPA
+      - name: Restore exact tested Run 16 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-15
-          run-id: '49683276181'
+          name: Prag2iOS-16
+          run-id: '49689774316'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
-      - name: Restore verified SDF source and reflection from prior audit
-        uses: actions/download-artifact@v4
-        with:
-          name: Prag2iOS-batch-audit-15
-          run-id: '49683276181'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/prag-run15-audit
       - name: Relink native host and validate original guest and shaders
         run: python -u prag/runtime_relink.py
       - name: Publish IPA and report
