@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Run 23 demand rebind and mesh retry relink
+    name: Pragmata Run 24 draw-order and material recovery relink
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -227,11 +227,11 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore exact tested Run 23 IPA
+      - name: Restore exact tested Run 24 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-23
-          run-id: '49731461545'
+          name: Prag2iOS-24
+          run-id: '49736190074'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
       - name: Relink native host and validate original guest and shaders

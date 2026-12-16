@@ -1325,5 +1325,38 @@
         "        int had = mdx_find(dw->ind, dw->ind, &ind);\n        // A speculative prescan may have failed before a live span was available. A cached failure is not a valid snapshot.\n        // Re-resolve at the real draw; invalidate the tag as a unit (deleting a hash slot would break collision chains).\n        if (had && !ind) { g_mdx_epoch++; had = 0; }\n        if (!had) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        if (!ind) {\n            void nvn_vpool_note(uint64_t, char *, size_t); char nb[256] = \"\";\n            nvn_vpool_note(dw->ind, nb, sizeof nb);\n            static unsigned miss; unsigned n = ++miss;\n            if (n == 1 || !(n & (n - 1))) MLOG(\"[prag-mesh] unresolved indirect record %#llx at actual draw, count %u%s\", (unsigned long long)dw->ind, n, nb);\n            RED_ONCE(154, \"DrawMeshTasksIndirect record at %#llx is in no memory pool: draw skipped\", (unsigned long long)dw->ind); return;\n        }"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "e ? !strcmp(e, \"game\") : DM_GAME_DRAW_BARRIERS_GAME;",
+        "e ? !strcmp(e, \"game\") : (TARGET_OS_IPHONE ? 1 : DM_GAME_DRAW_BARRIERS_GAME);"
+      ],
+      [
+        "        if (p->hi <= addr) break;\n    }\n    if (pos < 0) return 0;",
+        "        // Overlapping pool registrations are legal. A short later interval cannot prove\n        // that an earlier, longer mapped interval misses addr.\n        // Continue on a miss, as pool_held_impl already does for ordinary pools.\n    }\n    if (pos < 0) return 0;"
+      ],
+      [
+        "    uint32_t idle_ds = ((mp_lv && mp_cur >= 2) || bp >= 3) ? PKG_IDLE_CRIT_DS : PKG_IDLE_DS;",
+        "    uint32_t idle_ds = ((mp_lv && mp_cur >= 2) || bp >= 3) ? PKG_IDLE_CRIT_DS : PKG_IDLE_DS;\n    // Keep recently visited materials longer only while both residency and total allocation\n    // are comfortably below the working-set budget. Pressure paths retain their old limits.\n    if (TARGET_OS_IPHONE && !under_pressure && g_dev) {\n        uint64_t ws = g_dev.recommendedMaxWorkingSetSize;\n        if (ws && g_dev.currentAllocatedSize < (ws / 100) * 70)\n            idle_ds = 600;\n    }"
+      ],
+      [
+        "    static unsigned prag_seen_cursor;\n    unsigned start",
+        "    static unsigned prag_seen_cursor;\n    // A failed lookup may be transient without a mapping generation change (e.g. a view\n    // not yet available). Retain demand, but attempt it at most once per eight-frame window.\n    static uint32_t prag_seen_failed[POOL_SEEN_WORDS];\n    static uint64_t prag_seen_epoch = ~0ull;\n    if (TARGET_OS_IPHONE && prag_seen_epoch != f / 8) {\n        memset(prag_seen_failed, 0, sizeof prag_seen_failed); prag_seen_epoch = f / 8;\n    }\n    unsigned start"
+      ],
+      [
+        "        for (uint32_t bits = g_seen_todo[i]; bits; bits &= bits - 1) {",
+        "        for (uint32_t bits = g_seen_todo[i] & ~(TARGET_OS_IPHONE ? prag_seen_failed[i] : 0u); bits; bits &= bits - 1) {"
+      ],
+      [
+        "                // A sparse mapping note already requeues this ID when its storage changes.\n                // Retrying a still-unmapped texture in every submission burns the frame's upload budget.\n                // The pool walk still retries read IDs through its normal demand/registration path.\n                continue;",
+        "                // Retain demand even if a transient allocation/view failure has no sparse note.\n                // A cooldown prevents repeated failed attempts consuming the upload budget.\n                if (TARGET_OS_IPHONE) { g_seen_todo[i] |= 1u << b; prag_seen_failed[i] |= 1u << b; }\n                continue;"
+      ],
+      [
+        "                    if (TARGET_OS_IPHONE) prag_seen_cursor = (i + 1) % words;",
+        "                    if (TARGET_OS_IPHONE) prag_seen_cursor = i; // resume the unfinished word, not the next one"
+      ]
+    ]
   }
 ]

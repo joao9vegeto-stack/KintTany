@@ -1,6 +1,6 @@
 {
-  "source_run": 49731461545,
-  "revision": "prag-run24-demand-rebind-mesh-retry-pass-budget-v20",
+  "source_run": 49736190074,
+  "revision": "prag-run25-draw-order-material-recovery-v21",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -15,5 +15,10 @@
   "tested_run23_commit": "024748587f0ac97e80ff0f55e08d5076a1d37bc1",
   "cut_draws_default": 128,
   "pass_split_draws_default": 512,
-  "gpu_profile_every": 121
+  "gpu_profile_every": 121,
+  "tested_run24_commit": "2d2fbc946ed0b3215ca52b7d2c1510f29c3d999e",
+  "guest_draw_barriers_default": true,
+  "material_failed_retry_window": 8,
+  "adaptive_idle_cache": true,
+  "overlap_lookup_fix": true
 }
