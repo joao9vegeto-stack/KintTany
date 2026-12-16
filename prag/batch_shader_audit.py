@@ -8,6 +8,8 @@ KEYS.update("f3f89e18a283154f 073c9e978290edb1 4e19774dca88841c e33550dab5545458
 KEYS.update("4e5a52556b5df27c 6a4ef3d43faddd0f 79bd6685741e4b9c b1bd0e8e0f7a027a b8a145564fa76a69 65c75dd6880398e0 82fddc6ed77d838d 862a42057c027ca8 c55bffa795e53541 f7c2fd1326ecf58c 54cac4fddc35a3cf 70d46bfc9e67fa09 a42d30d6137f9867 fec46dde5873ed0a 3d40d775cb1832b1 46b12402c42da9b8 92ffbaca346c70b0 dad51dfbe2f3edb4 f1b16a8ab9ff9b99 39521bb368a58828 c902294c4c85b234 0f9d239bbb488411 a88532b3a2bbc36f 38f5d7f0939babaa 95656724c5b02299".split())
 # Run21 first genuine hang: newly observed graphics-cohort candidates.
 KEYS.update("19645a275078a474 3279a6493842b7ef 56bcea249038a23f 8e8e9cf0375c85c4 a01bfd77a5cf2e39 a50826f812ba8ad6 aeb824d795d7b555 b9a987bafe2293b1 c5936d8f894e4770 c715893470217e34".split())
+# Run22: the only observed recurring loop cap is a new 16x16 compute kernel.
+KEYS.update("965043fe128ef98f".split())
 def main():
     base=Path(sys.argv[1]);out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
     h=json.loads((ROOT/"handoff.json").read_text())

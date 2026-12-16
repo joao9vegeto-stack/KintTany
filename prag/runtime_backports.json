@@ -1246,5 +1246,50 @@
         "        NSUInteger gx = dp->x;\n        // SDF is a work-stealing shader, with no grid-position inputs and no dispatch-size driver reads\n        // (verified against the original shader/reflection by sdf_station_trace.py).\n        // The guest's 128 persistent groups can oversubscribe an iPhone GPU; do not change any other grid.\n        if (TARGET_OS_IPHONE && tg[0] == 32 && tg[1] == 1 && tg[2] == 1 && dp->x == 128 && dp->y == 1 && dp->z == 1 &&\n            !strcmp(cs->key, \"a39d5e8748386dea_b\")) {\n            static int workers = -1, adaptive = -1;\n            if (workers < 0) {\n                const char *v = getenv(\"DM_PRAG_SDF_WORKERS\");\n                workers = v ? atoi(v) : 4;\n                if (workers != 1 && workers != 2 && workers != 4 && workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 4;\n                adaptive = !v; // explicit override is an A/B control, not silently altered.\n            }\n            unsigned hits = (unsigned)atomic_load(&cs->loop_reported);\n            gx = (NSUInteger)workers;\n            if (adaptive && hits) gx = MIN(gx, hits >= 3 ? 1u : 2u);\n            static NSUInteger last; if (last != gx) {\n                MLOG(\"[prag-run22] SDF persistent grid 128 -> %lu groups, local 32; completed cap reports %u (DM_PRAG_SDF_WORKERS)\", (unsigned long)gx, hits);\n                last = gx;\n            }\n        }\n        if (TARGET_OS_IPHONE && tg[0] == 32"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "char rq_kernel[24]; } gp_lab;",
+        "char rq_kernel[24]; \n    struct { char key[24]; uint32_t count; uint8_t stage; } rq_bind[48];\n    uint16_t rq_bind_n; uint32_t rq_bind_dropped;\n} gp_lab;"
+      ],
+      [
+        "static const void *g_gp_e;   // the encoder g_gp_cur belongs to:",
+        "static const void *g_gp_e;\n// Only sampled encoders; never touch guest memory or issue extra GPU work.\n// Count shader-binding observations, not draws or individual GPU timings.\nstatic inline void rq_gp_bind(const void *enc, const char *key, unsigned stage) {\n    if (__builtin_expect(g_gp_cur < 0, 1) || !enc || enc != g_gp_e || !key || !*key) return;\n    gp_lab *l = &g_gp_lab[g_gp_cur];\n    for (unsigned i = 0; i < l->rq_bind_n; i++) {\n        if (l->rq_bind[i].stage == stage && !strcmp(l->rq_bind[i].key, key)) {\n            l->rq_bind[i].count++; return;\n        }\n    }\n    if (l->rq_bind_n >= 48) { l->rq_bind_dropped++; return; }\n    unsigned i = l->rq_bind_n++;\n    strlcpy(l->rq_bind[i].key, key, sizeof l->rq_bind[i].key);\n    l->rq_bind[i].stage = (uint8_t)stage; l->rq_bind[i].count = 1;\n}\n// the encoder g_gp_cur belongs to:"
+      ],
+      [
+        "    cbs_note(sh); za_shader((__bridge const void *)sh, sh->key[0] ? sh->key : sh->builtin ? sh->builtin : \"?\"); AP_B;",
+        "    if (__builtin_expect(g_gp_cur >= 0, 0) && en && nvn_stage != 5)\n        rq_gp_bind((__bridge const void *)en, sh->key, (unsigned)nvn_stage);\n    cbs_note(sh); za_shader((__bridge const void *)sh, sh->key[0] ? sh->key : sh->builtin ? sh->builtin : \"?\"); AP_B;"
+      ],
+      [
+        "    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);",
+        "    if (__builtin_expect(g_gp_cur >= 0, 0))\n        rq_gp_bind((__bridge const void *)ce, cs->key, 5);\n    if (rq_isolate && g_gp_cur >= 0 && g_gp_e == (__bridge const void *)ce)\n        strlcpy(g_gp_lab[g_gp_cur].rq_kernel, cs->key, sizeof g_gp_lab[g_gp_cur].rq_kernel);"
+      ],
+      [
+        "        if (l->rq_kernel[0]) MLOG(\"[prag-gpu] F%llu encoder %d kernel %s %.3f ms (encoder interval; dispatch and any indirect argument copies)\", (unsigned long long)frame, i, l->rq_kernel, us / 1000.0); }",
+        "        if (l->rq_kernel[0]) MLOG(\"[prag-gpu] F%llu encoder %d kernel %s %.3f ms (encoder interval; dispatch and any indirect argument copies)\", (unsigned long long)frame, i, l->rq_kernel, us / 1000.0);\n        if (us >= 500.0 && l->rq_bind_n) {\n            for (unsigned k = 0; k < l->rq_bind_n; k++)\n                MLOG(\"[prag-hot] F%llu encoder %d %.3f ms (whole encoder) stage %u shader %s bind observations %u\", (unsigned long long)frame, i, us / 1000.0, l->rq_bind[k].stage, l->rq_bind[k].key, l->rq_bind[k].count);\n            if (l->rq_bind_dropped) MLOG(\"[prag-hot] F%llu encoder %d %u additional bind observations not recorded\", (unsigned long long)frame, i, l->rq_bind_dropped);\n        }\n    }"
+      ],
+      [
+        "static uint64_t pool_budget(void) { return g_dev.recommendedMaxWorkingSetSize / 20; }",
+        "static uint64_t pool_budget(void) {\n    uint64_t ws = g_dev.recommendedMaxWorkingSetSize;\n    // Only speculative material prefetch, never bypass required reads, pool ownership or sparse mapping checks.\n    // The original 5% budget was exhausted before gameplay on A19 Pro; allow bounded early warming.\n    if (TARGET_OS_IPHONE) {\n        static int on = -1;\n        if (on < 0) { const char *e = getenv(\"DM_PRAG_MATERIAL_PREFETCH\"); on = !e || atoi(e) != 0; }\n        if (on) return MAX(ws / 20, MIN(ws / 3, 2ull << 30));\n    }\n    return ws / 20;\n}"
+      ],
+      [
+        "uint32_t fresh = got & ~g_seen_done[i];\n        if (fresh) { g_seen_done[i] |= fresh;",
+        "uint32_t fresh = got & ~g_seen_done[i];\n        // Renew marking only for newly observed demand, never for a retry on an unmapped or unavailable material.\n        if (TARGET_OS_IPHONE && (fresh || typed_new)) pool_mark_warm(5);\n        if (fresh) { g_seen_done[i] |= fresh;"
+      ],
+      [
+        "    for (unsigned i = 0; i < words; i++) {\n        uint32_t got = 0, typed_new = 0;",
+        "    // Resume after the word that exhausted the byte budget. Unavailable low IDs must not starve later materials.\n    static unsigned prag_seen_cursor;\n    unsigned start = TARGET_OS_IPHONE && words ? prag_seen_cursor % words : 0;\n    for (unsigned step = 0; step < words; step++) {\n        unsigned i = (start + step) % words;\n        uint32_t got = 0, typed_new = 0;"
+      ],
+      [
+        "            if (!made) { pool_mark_warm(TARGET_OS_IPHONE ? 5 : 1); if (g_walk_req >= POOL_REQ_BYTES) return; g_walk_req += pool_tex_size(&g_treg[id_].t); }",
+        "            if (!made) {\n                if (!TARGET_OS_IPHONE) pool_mark_warm(1);\n                if (g_walk_req >= POOL_REQ_BYTES) {\n                    if (TARGET_OS_IPHONE) prag_seen_cursor = (i + 1) % words;\n                    return;\n                }\n                g_walk_req += pool_tex_size(&g_treg[id_].t);\n            }"
+      ],
+      [
+        "    // iOS: discover streamed textures at a shorter interval, preserving the existing depth-safe probe split.\n    if ((f % (TARGET_OS_IPHONE ? 5 : 30)) == 0)",
+        "    // Keep the depth-safe mark split. A fresh read opens a five-frame discovery burst; avoid repeated\n    // late-depth duplicate draws on quiet frames, with an explicit interval override for comparison.\n    static int interval = -1;\n    if (interval < 0) { const char *e = getenv(\"DM_PRAG_MARK_INTERVAL\"); interval = TARGET_OS_IPHONE ? (e ? atoi(e) : 10) : 30; if (interval < 1 || interval > 30) interval = 10; }\n    if ((f % (uint64_t)interval) == 0)"
+      ]
+    ]
   }
 ]

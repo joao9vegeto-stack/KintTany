@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata audited host correction and SDF trace repack
+    name: Pragmata stable Run 22 material and performance relink
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -227,20 +227,13 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore exact tested Run 17 IPA
+      - name: Restore exact tested Run 22 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-17
-          run-id: '49696176758'
+          name: Prag2iOS-22
+          run-id: '49721396161'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
-      - name: Restore verified station shader evidence
-        uses: actions/download-artifact@v4
-        with:
-          name: station-shader-evidence
-          run-id: '49711437509'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/station-evidence
       - name: Relink native host and validate original guest and shaders
         run: python -u prag/runtime_relink.py
       - name: Publish IPA and report

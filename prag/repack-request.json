@@ -1,14 +1,15 @@
 {
-  "source_run": 49696176758,
-  "revision": "prag-run22-sdf-forward-progress-v18",
-  "shader_recompile": true,
+  "source_run": 49721396161,
+  "revision": "prag-run23-material-fairness-hot-attribution-v19",
+  "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
   "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9",
-  "targeted_shader_recompile": [
-    "a39d5e8748386dea"
-  ],
+  "targeted_shader_recompile": [],
   "audit_run": 49711437509,
   "tested_run21_commit": "aaffefc8749eeaa4ad5a9be09b2f80b7a6c3e7b8",
-  "sdf_workers_default": 4
+  "sdf_workers_default": 4,
+  "tested_run22_commit": "a608350d04190227dec76d07a467942deb2742d6",
+  "material_prefetch_cap_mib": 2048,
+  "texture_probe_interval_frames": 10
 }
