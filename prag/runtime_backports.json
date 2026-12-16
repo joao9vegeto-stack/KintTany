@@ -760,5 +760,365 @@
         "m.out[5] = 1u; m.out[6] = 1u; m.out[8] = c; m.out[9] = m.rec[1]; return;"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || (TARGET_OS_IPHONE && g_mdx_wr != ~0ull && g_mdx_wr != g_vbuf_write_epoch)) return 0;",
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial) return 0;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || g_mdx_n > MDX_SLOTS / 4 || (TARGET_OS_IPHONE && g_mdx_wr != ~0ull && g_mdx_wr != g_vbuf_write_epoch)) { g_mdx_tag++;",
+        "if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || g_mdx_n > MDX_SLOTS / 4) { g_mdx_tag++;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "            if (TARGET_OS_IPHONE && h.op == OP_BARRIER) break; // no pre-copy across a guest ordering boundary",
+        "            if (TARGET_OS_IPHONE && h.op == OP_BARRIER) { int32_t bits; memcpy(&bits, a, 4); if (bits & GAME_BARRIER_FULL) break; } // only guest primitive/indirect ordering boundaries"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "workers = v ? atoi(v) : 128; if (workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 128;",
+        "workers = v ? atoi(v) : 16; if (workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 16;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "m = sw_mode(\"DM_NVN_POOL_MARK_SKIP\", TARGET_OS_IPHONE ? 0 : 1); return m; }",
+        "m = sw_mode(\"DM_NVN_POOL_MARK_SKIP\", 1); return m; }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "v = e ? atoi(e) : (TARGET_OS_IPHONE ? 0 : 64);",
+        "v = e ? atoi(e) : 64;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "v = e ? atoi(e) : (TARGET_OS_IPHONE ? 0 : 256);",
+        "v = e ? atoi(e) : 256;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    }\n    return 1;\n}\n// Storage address → the registrations there that can be a side (bcp_kind): each one's ID and a copy of its texture, kept by mtl_reg_tex as an ID changes texture, and by treg_gone\n// and a registration made again as its pool's storage goes and comes back. It replaced a walk of every registration for each copy into a candidate, which image stores would have\n// taken after every dispatch writing an 8- or 16-byte image. Under its own leaf lock, so that a lookup needs no g_rmu: tex_mtl_ (a side made, bcp_up_fill) runs under g_rmu as often as not\ntypedef struct { int id; tex_t t; } bcp_ent;\ntypedef struct { uint32_t n, cap; bcp_ent e[]; } bcp_cell;\nstatic nvn_hmap g_bcp_idx = {.klen = sizeof(void *)};\nstatic os_unfair_lock g_bcp_lk = OS_UNFAIR_LOCK_INIT;\nstatic void bcp_idx(int id_, const tex_t *t, int add) {   // caller holds g_rmu (the registration's lock), and takes g_bcp_lk here\n    if (!bcp_kind(t)) return;\n    const void *k = t->mem;\n    os_unfair_lock_lock(&g_bcp_lk);\n    bcp_cell *c = nvn_hm_get(&g_bcp_idx, &k);\n    uint32_t i = 0; if (c) while (i < c->n && c->e[i].id != id_) i++;\n    if (add) {\n        if (!c || i == c->n) {\n            if (!c || c->n == c->cap) {",
+        "    }\n    return 1;\n}\n// Where each texture ID sits in a registration index by storage address (g_bcp_idx, g_ua_reg): the address and the ID's index in that address's cell, so a registration finds\n// its ID, or that it is absent, without walking the cell. An ID is in one cell at a time (the callers of bcp_idx / ua_reg_idx take it out of the old one first), and only those\n// two functions change the cells, keeping their table up to date. KTGL (Age of Calamity) registers a texture into the next ID of a ring before every bind, up to 28,000 times a\n// frame in battle, so a few textures gather thousands of IDs: walking the cell for each registration took about 78% of the game's main thread in a battle (ua_reg_idx) and\n// another 15% (bcp_idx), at 17-23 fps with frames of 100-400 ms on an M3 Pro.\ntypedef struct { const void *mem; uint32_t idx; } id_pos;\ntypedef struct { id_pos *p; uint32_t n; } id_pos_tab;\nstatic uint32_t id_pos_get(const id_pos_tab *tab, int id_, const void *mem) {   // caller holds the index's lock: the index the table gives for id_ at mem, or ~0u (check it against the cell)\n    if (id_ < 0 || (uint32_t)id_ >= tab->n || tab->p[id_].mem != mem) return ~0u;\n    return tab->p[id_].idx;\n}\nstatic void id_pos_set(id_pos_tab *tab, int id_, const void *mem, uint32_t idx) {   // caller holds the index's lock\n    if (id_ < 0) return;\n    if ((uint32_t)id_ >= tab->n) {\n        uint32_t n = MAX(tab->n * 2, MAX((uint32_t)id_ + 1, 1024u));\n        tab->p = realloc_or_die(tab->p, n * sizeof *tab->p, \"registration positions by ID\");\n        memset(tab->p + tab->n, 0, (n - tab->n) * sizeof *tab->p);\n        tab->n = n;\n    }\n    tab->p[id_] = (id_pos){mem, idx};\n}\n// Storage address → the registrations there that can be a side (bcp_kind): each one's ID and a copy of its texture, kept by mtl_reg_tex as an ID changes texture, and by treg_gone\n// and a registration made again as its pool's storage goes and comes back. It replaced a walk of every registration for each copy into a candidate, which image stores would have\n// taken after every dispatch writing an 8- or 16-byte image. Under its own leaf lock, so that a lookup needs no g_rmu: tex_mtl_ (a side made, bcp_up_fill) runs under g_rmu as often as not\ntypedef struct { int id; tex_t t; } bcp_ent;\ntypedef struct { uint32_t n, cap; bcp_ent e[]; } bcp_cell;\nstatic nvn_hmap g_bcp_idx = {.klen = sizeof(void *)};\nstatic id_pos_tab g_bcp_pos;   // under g_bcp_lk\nstatic os_unfair_lock g_bcp_lk = OS_UNFAIR_LOCK_INIT;\nstatic void bcp_idx(int id_, const tex_t *t, int add) {   // caller holds g_rmu (the registration's lock), and takes g_bcp_lk here\n    if (!bcp_kind(t)) return;\n    const void *k = t->mem;\n    os_unfair_lock_lock(&g_bcp_lk);\n    bcp_cell *c = nvn_hm_get(&g_bcp_idx, &k);\n    uint32_t i = 0; if (c) { i = id_pos_get(&g_bcp_pos, id_, k); if (i >= c->n || c->e[i].id != id_) i = c->n; }\n    if (add) {\n        if (!c || i == c->n) {\n            if (!c || c->n == c->cap) {"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "            i = c->n++;\n        }\n        c->e[i] = (bcp_ent){id_, *t};\n    } else if (c && i < c->n) { c->e[i] = c->e[--c->n]; if (!c->n) { nvn_hm_del(&g_bcp_idx, &k); free(c); } }\n    os_unfair_lock_unlock(&g_bcp_lk);\n}\n// The other side of t's pair as registered (*o): 1 when t has one. Takes g_bcp_lk only, so any thread may ask, holding g_rmu or not",
+        "            i = c->n++;\n        }\n        c->e[i] = (bcp_ent){id_, *t};\n        id_pos_set(&g_bcp_pos, id_, k, i);\n    } else if (c && i < c->n) {\n        id_pos_set(&g_bcp_pos, id_, NULL, 0);\n        c->e[i] = c->e[--c->n];\n        if (i < c->n) id_pos_set(&g_bcp_pos, c->e[i].id, k, i);   // the last entry moved into the hole\n        if (!c->n) { nvn_hm_del(&g_bcp_idx, &k); free(c); }\n    }\n    os_unfair_lock_unlock(&g_bcp_lk);\n}\n// The other side of t's pair as registered (*o): 1 when t has one. Takes g_bcp_lk only, so any thread may ask, holding g_rmu or not"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "static nvn_hmap g_ua_reg = {.klen = sizeof(const void *)};   // under leaf lock g_ua_reg_lk (never taken before g_rmu): t->mem → live registered uncompressed 2D textures\nstatic os_unfair_lock g_ua_reg_lk = OS_UNFAIR_LOCK_INIT;\nstatic _Atomic uint64_t g_ua_reg_gen;                        // bumped when g_ua_reg changes\n// Registration changes since the replay thread last looked (under g_ua_reg_lk): ua_hot_refresh brings g_ua_hot up to date from these alone. A game that registers textures\n// over written storage all the time (Mario Kart World: about 46 changes a frame, 1,800 writer entries) otherwise pays a walk of every writer entry for each draw that follows a change.\nenum { UA_REG_EV = 128 };",
+        "static nvn_hmap g_ua_reg = {.klen = sizeof(const void *)};   // under leaf lock g_ua_reg_lk (never taken before g_rmu): t->mem → live registered uncompressed 2D textures\nstatic os_unfair_lock g_ua_reg_lk = OS_UNFAIR_LOCK_INIT;\nstatic _Atomic uint64_t g_ua_reg_gen;                        // bumped when g_ua_reg changes\nstatic id_pos_tab g_ua_pos;                                  // under g_ua_reg_lk: each ID's place in g_ua_reg (id_pos)\n// Registration changes since the replay thread last looked (under g_ua_reg_lk): ua_hot_refresh brings g_ua_hot up to date from these alone. A game that registers textures\n// over written storage all the time (Mario Kart World: about 46 changes a frame, 1,800 writer entries) otherwise pays a walk of every writer entry for each draw that follows a change.\nenum { UA_REG_EV = 128 };"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    else g_ua_reg_ev[g_nua_reg_ev++] = (ua_reg_ev){mem, id_};\n    atomic_fetch_add_explicit(&g_ua_reg_gen, 1, memory_order_release);\n}\nstatic void ua_reg_idx(int id_, const tex_t *t, int add) {   // caller holds g_rmu; takes leaf lock g_ua_reg_lk\n    int bpp = ua_kind(t); if (!bpp) return;\n    const void *k = t->mem;\n    os_unfair_lock_lock(&g_ua_reg_lk);\n    ua_reg_cell *c = nvn_hm_get(&g_ua_reg, &k);\n    uint32_t i = 0; if (c) while (i < c->n && c->e[i].id != id_) i++;\n    if (add) {\n        if (!c || i == c->n) {\n            if (!c || c->n == c->cap) {",
+        "    else g_ua_reg_ev[g_nua_reg_ev++] = (ua_reg_ev){mem, id_};\n    atomic_fetch_add_explicit(&g_ua_reg_gen, 1, memory_order_release);\n}\nstatic uint32_t ua_reg_find(const ua_reg_cell *c, const void *mem, int id_) {   // caller holds g_ua_reg_lk: id_'s index in c (the cell at mem), or c->n when it is not there\n    if (!c) return 0;\n    uint32_t i = id_pos_get(&g_ua_pos, id_, mem);\n    return i < c->n && c->e[i].id == id_ ? i : c->n;\n}\nstatic void ua_reg_idx(int id_, const tex_t *t, int add) {   // caller holds g_rmu; takes leaf lock g_ua_reg_lk\n    int bpp = ua_kind(t); if (!bpp) return;\n    const void *k = t->mem;\n    os_unfair_lock_lock(&g_ua_reg_lk);\n    ua_reg_cell *c = nvn_hm_get(&g_ua_reg, &k);\n    uint32_t i = ua_reg_find(c, k, id_);\n    if (add) {\n        if (!c || i == c->n) {\n            if (!c || c->n == c->cap) {"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "            i = c->n++;\n        }\n        c->e[i] = (ua_reg_ent){.id = id_, .bpp = bpp, .d = t->d};\n        if (ua_bit_test(k)) ua_reg_changed_locked(k, id_);\n    } else if (c && i < c->n) {\n        c->e[i] = c->e[--c->n];\n        if (!c->n) { nvn_hm_del(&g_ua_reg, &k); free(c); }\n        if (ua_bit_test(k)) ua_reg_changed_locked(k, id_);\n    }",
+        "            i = c->n++;\n        }\n        c->e[i] = (ua_reg_ent){.id = id_, .bpp = bpp, .d = t->d};\n        id_pos_set(&g_ua_pos, id_, k, i);\n        if (ua_bit_test(k)) ua_reg_changed_locked(k, id_);\n    } else if (c && i < c->n) {\n        id_pos_set(&g_ua_pos, id_, NULL, 0);\n        c->e[i] = c->e[--c->n];\n        if (i < c->n) id_pos_set(&g_ua_pos, c->e[i].id, k, i);   // the last entry moved into the hole\n        if (!c->n) { nvn_hm_del(&g_ua_reg, &k); free(c); }\n        if (ua_bit_test(k)) ua_reg_changed_locked(k, id_);\n    }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "            const ua_reg_ev *v = &g_ua_reg_ev[i];\n            ua_hot_clear(v->id);\n            const ua_reg_cell *c = nvn_hm_get(&g_ua_reg, &v->mem);\n            uint32_t k = 0; if (c) while (k < c->n && c->e[k].id != v->id) k++;\n            if (!c || k == c->n) continue;\n            ua_entry *w = nvn_hm_get(&g_ua_wr, &v->mem);\n            if (!w || !ua_compat_desc(&w->t.d, w->bpp, &c->e[k].d, c->e[k].bpp)) continue;",
+        "            const ua_reg_ev *v = &g_ua_reg_ev[i];\n            ua_hot_clear(v->id);\n            const ua_reg_cell *c = nvn_hm_get(&g_ua_reg, &v->mem);\n            uint32_t k = ua_reg_find(c, v->mem, v->id);\n            if (!c || k == c->n) continue;\n            ua_entry *w = nvn_hm_get(&g_ua_wr, &v->mem);\n            if (!w || !ua_compat_desc(&w->t.d, w->bpp, &c->e[k].d, c->e[k].bpp)) continue;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    if (g_enc) { g_mdx_splits++; PD(\"M %llu indirect-count multi-draw masking: render pass split here\", g_stat_pass); rp_end(); }\n    if (g_blit) { enc_b_end(g_blit); g_blit = nil; }\n    typedef struct { uint64_t rec, cnt, out; uint32_t i, words; } mjob;",
+        "    if (g_enc) { g_mdx_splits++; PD(\"M %llu indirect-count multi-draw masking: render pass split here\", g_stat_pass); rp_end(); }\n    // Reuse a live compute/copy encoder only when no deferred uniforms or TF need landing.\n    // Do not weaken guest ordering: an explicit full dispatch/blit barrier with alias visibility\n    // replaces the old end+begin pair. End this encoder immediately after masking as before.\n    static int rq_mdx_merge = -1;\n    if (rq_mdx_merge < 0) { const char *v = getenv(\"DM_PRAG_MDX_MERGE\"); rq_mdx_merge = !v || strcmp(v, \"0\"); }\n    id<MTL4ComputeCommandEncoder> prior = rq_mdx_merge && !g_nubd && !g_tf_enc ? g_blit : nil;\n    if (g_blit && !prior) { enc_b_end(g_blit); g_blit = nil; }\n    typedef struct { uint64_t rec, cnt, out; uint32_t i, words; } mjob;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    id<MTL4ComputeCommandEncoder> ce = enc_c_begin(); [ce setArgumentTable:at]; at_addr(at, ab.gpuAddress + ao, 0, \"multi-draw indirect table slot\", 0); [ce setComputePipelineState:ps];\n    [ce dispatchThreadgroups:MTLSizeMake((NSUInteger)nj / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];\n    enc_c_end(ce);\n    args_dirty_all();",
+        "    // Address resolution may change the open encoder: recheck the candidate after mapping.\n    int merged = prior && prior == g_blit && !g_nubd && !g_tf_enc && !g_enc;\n    id<MTL4ComputeCommandEncoder> ce;\n    if (merged) {\n        ce = g_blit;\n        blit_barrier(); // orders all preceding dispatch/copy work, including resource aliases\n    } else {\n        if (g_blit) { enc_b_end(g_blit); g_blit = nil; }\n        ce = enc_c_begin();\n    }\n    [ce setArgumentTable:at]; at_addr(at, ab.gpuAddress + ao, 0, \"multi-draw indirect table slot\", 0); [ce setComputePipelineState:ps];\n    [ce dispatchThreadgroups:MTLSizeMake((NSUInteger)nj / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];\n    enc_c_end(ce);\n    if (merged) { g_blit = nil; g_blit_ct = 0; g_bw_n = g_br_n = g_dw_n = g_dr_n = g_blit_ops = 0; }\n    static uint64_t rq_merged, rq_separate;\n    if (merged) rq_merged++; else rq_separate++;\n    if ((rq_merged + rq_separate) % 3600 == 1)\n        MLOG(\"Pragmata MDX encoder reuse: %llu merged, %llu separate (full dispatch/blit + alias ordering retained)\", (unsigned long long)rq_merged, (unsigned long long)rq_separate);\n    args_dirty_all();"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "enum { REACH_WHOLE, REACH_END, REACH_SHORT, REACH_SPAN };\ntypedef struct { uintptr_t lo, hi; uintptr_t base; __unsafe_unretained id<MTLBuffer> buf; uint64_t gpu; const void *key; int res; uint64_t born; uintptr_t end; int reach; uint32_t n_tex_reads, n_other; uint64_t blen; uint32_t flags; int gmem_skip; } pool_ent;   // res: already in the residency set (on demand, see pool_res); born: when it was added (ns); end: where the buffer ends, reach: how far that is (a large pool's chunk or sparse segment); n_tex_reads / n_other: lookups by texture uploads / by anything else (mem_census); blen: buf.length cached when the buffer is created; flags: NVN memory pool flags (diagnostic); gmem_skip: 1 when gmem_map excluded this texture-only sparse segment\nstatic pool_ent *g_pools; static int g_npool, g_cap;\nstatic int g_pidx_ok, g_plast = -1;   // whether the address→pool index is valid, the last hit (pool_find)\nstatic NSMutableArray *g_keep;                  // Holds the buffer references (pool_ent has non-owning pointers)\nstatic void as_drop_pool(const void *pool);   // caller holds g_mu, shared with AS registration\n",
+        "enum { REACH_WHOLE, REACH_END, REACH_SHORT, REACH_SPAN };\ntypedef struct { uintptr_t lo, hi; uintptr_t base; __unsafe_unretained id<MTLBuffer> buf; uint64_t gpu; const void *key; int res; uint64_t born; uintptr_t end; int reach; uint32_t n_tex_reads, n_other; uint64_t blen; uint32_t flags; int gmem_skip; } pool_ent;   // res: already in the residency set (on demand, see pool_res); born: when it was added (ns); end: where the buffer ends, reach: how far that is (a large pool's chunk or sparse segment); n_tex_reads / n_other: lookups by texture uploads / by anything else (mem_census); blen: buf.length cached when the buffer is created; flags: NVN memory pool flags (diagnostic); gmem_skip: 1 when gmem_map excluded this texture-only sparse segment\nstatic pool_ent *g_pools; static int g_npool, g_cap;\nstatic int *g_pidx; static int g_pidx_cap;\nstatic int g_pidx_ok, g_plast = -1;   // whether the address→pool index is valid, the last hit (pool_find)\nstatic NSMutableArray *g_keep;                  // Holds the buffer references (pool_ent has non-owning pointers)\nstatic void as_drop_pool(const void *pool);   // caller holds g_mu, shared with AS registration\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "// took the lock), and its uniform rings move to a new page every few draws (the table alone missed as often)\nenum { PC_BITS = 10, PC_RECENT = 8 };\nstatic _Atomic uint64_t g_pool_gen = 1;\ntypedef struct { uintptr_t lo, hi, base; __unsafe_unretained id<MTLBuffer> buf; uint64_t gpu, blen; uintptr_t end; int reach; } pc_ent;\n// A second table direct-mapped by 64 KB region (w), looked at after the last hit: a pool of megabytes is found from any page of a region already seen, where the page table needs each of its\n// pages seen once and, with 1,024 slots, kept, so a game binding from thousands of pools kept falling through to g_mu and the pool index (pool_held;\n// docs/reference/frame-rate.md, \"Pool lookups by page missed with thousands of pools\"). Pools that share a region take turns in its slot and are found in the page table as before.\n",
+        "// took the lock), and its uniform rings move to a new page every few draws (the table alone missed as often)\nenum { PC_BITS = 10, PC_RECENT = 8 };\nstatic _Atomic uint64_t g_pool_gen = 1;\nstatic _Atomic uint64_t g_vbuf_gen = 1;   // bumped on g_vbuf mutations; invalidates only virtual-pool MTL_LEN_UNKNOWN lookups in pc_holds without forcing gmem_map rebuilds\ntypedef struct { uintptr_t lo, hi, base; __unsafe_unretained id<MTLBuffer> buf; uint64_t gpu, blen, vbuf_gen; uintptr_t end; int reach; } pc_ent;\n// A second table direct-mapped by 64 KB region (w), looked at after the last hit: a pool of megabytes is found from any page of a region already seen, where the page table needs each of its\n// pages seen once and, with 1,024 slots, kept, so a game binding from thousands of pools kept falling through to g_mu and the pool index (pool_held;\n// docs/reference/frame-rate.md, \"Pool lookups by page missed with thousands of pools\"). Pools that share a region take turns in its slot and are found in the page table as before.\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "#define t_pc (*(pc_tp() == g_pc_rep_tp ? &g_pc_rep : pc_tab_tl()))\nstatic inline unsigned pc_slot(uint64_t addr) { return (unsigned)(((addr >> 12) * 0x9E3779B97F4A7C15ull) >> (64 - PC_BITS)); }\nstatic inline unsigned pc_slot_w(uint64_t addr) { return (unsigned)(((addr >> 16) * 0x9E3779B97F4A7C15ull) >> (64 - PC_BITS)); }\n// A lookup of unknown length (MTL_LEN_UNKNOWN) may read on to its pool's end, so a chunk short of it does not answer one: big_lookup promotes the pool to a whole-pool buffer\nstatic inline int pc_holds(const pc_ent *c, uint64_t addr, uint64_t len) {\n    return len == MTL_LEN_UNKNOWN ? c->reach != REACH_SHORT : (len <= UINT64_MAX - addr && addr + len <= c->end);\n}\nstatic inline const pc_ent *pc_get(uint64_t addr, uint64_t len) {\n    pc_tab *T = &t_pc;\n",
+        "#define t_pc (*(pc_tp() == g_pc_rep_tp ? &g_pc_rep : pc_tab_tl()))\nstatic inline unsigned pc_slot(uint64_t addr) { return (unsigned)(((addr >> 12) * 0x9E3779B97F4A7C15ull) >> (64 - PC_BITS)); }\nstatic inline unsigned pc_slot_w(uint64_t addr) { return (unsigned)(((addr >> 16) * 0x9E3779B97F4A7C15ull) >> (64 - PC_BITS)); }\n// A lookup of unknown length (MTL_LEN_UNKNOWN) may read on to its pool's end, so a chunk short of it does not answer one: big_lookup promotes the pool to a whole-pool buffer.\n// For virtual pools, MTL_LEN_UNKNOWN also depends on live NVNbuffer bounds (g_vbuf_gen); explicit-size lookups depend only on g_pool_gen.\nstatic inline int pc_holds(const pc_ent *c, uint64_t addr, uint64_t len) {\n    if (len == MTL_LEN_UNKNOWN) {\n        if (c->reach == REACH_SHORT) return 0;\n        return !c->vbuf_gen || c->vbuf_gen == atomic_load_explicit(&g_vbuf_gen, memory_order_acquire);\n    }\n    return len <= UINT64_MAX - addr && addr + len <= c->end;\n}\nstatic inline const pc_ent *pc_get(uint64_t addr, uint64_t len) {\n    pc_tab *T = &t_pc;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "static void pc_put_ex(int i, uint64_t addr, uintptr_t lo, uintptr_t hi, uintptr_t end, int reach) {   // caller holds g_mu, pool i is resident and holds addr\n    uint64_t gen = atomic_load_explicit(&g_pool_gen, memory_order_relaxed); pc_tab *T = &t_pc;\n    if (T->gen != gen) { T->last = (pc_ent){0}; memset(T->r, 0, sizeof T->r); memset(T->e, 0, sizeof T->e); memset(T->w, 0, sizeof T->w); T->gen = gen; }\n    pc_ent c = {lo, hi, g_pools[i].base, g_pools[i].buf, g_pools[i].gpu, g_pools[i].blen, end, reach};\n    T->last = c; T->e[pc_slot(addr)] = c; T->w[pc_slot_w(addr)] = c; T->r[T->next++ % PC_RECENT] = c;\n}\nstatic void pc_put(int i, uint64_t addr) {\n",
+        "static void pc_put_ex(int i, uint64_t addr, uintptr_t lo, uintptr_t hi, uintptr_t end, int reach) {   // caller holds g_mu, pool i is resident and holds addr\n    uint64_t gen = atomic_load_explicit(&g_pool_gen, memory_order_relaxed); pc_tab *T = &t_pc;\n    if (T->gen != gen) { T->last = (pc_ent){0}; memset(T->r, 0, sizeof T->r); memset(T->e, 0, sizeof T->e); memset(T->w, 0, sizeof T->w); T->gen = gen; }\n    uint64_t vgen = (g_pools[i].flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) ? atomic_load_explicit(&g_vbuf_gen, memory_order_relaxed) : 0;\n    pc_ent c = {lo, hi, g_pools[i].base, g_pools[i].buf, g_pools[i].gpu, g_pools[i].blen, vgen, end, reach};\n    T->last = c; T->e[pc_slot(addr)] = c; T->w[pc_slot_w(addr)] = c; T->r[T->next++ % PC_RECENT] = c;\n}\nstatic void pc_put(int i, uint64_t addr) {\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    if (ch) atomic_fetch_add(&g_pool_gen, 1);\n    pthread_mutex_unlock(&g_mu);\n}\n// Live virtual-pool ranges under g_mu:\n//   g_vbuf  - live NVNbuffer ranges (nvnBufferInitialize..Finalize), used to bound MTL_LEN_UNKNOWN lookups and keep buffer segments in gmem_map.\n//   g_vtex  - live block-linear texture ranges in virtual pools (mtl_tex_init..mtl_tex_release), used to keep pure block-linear texture sparse segments out of gmem_map.\n//   g_vtouch - non-NVNbuffer GPU-buffer touches on virtual pools (gmem_discover, linear/buffer textures, TextureGetTextureAddress on non-tex_bytes_elsewhere), dropped on unmap.\ntypedef struct { uint64_t key; const void *pool; uintptr_t lo, hi; } vrange_ent;\ntypedef struct { uintptr_t lo, hi, max_hi; } vrange_idx;\ntypedef struct {\n    vrange_ent *ent; size_t n, cap;\n    nvn_hmap map;\n    vrange_idx *idx; size_t idx_n, idx_cap;\n    int dirty;\n} vrange_tab;\nstatic vrange_tab g_vbuf = {.map = {.klen = 8}}, g_vtex = {.map = {.klen = 8}};\nstatic _Atomic size_t g_vbuf_n, g_vtex_n;   // relaxed mirrors of g_vbuf.n / g_vtex.n so Finalize skips g_mu when no virtual buffers/textures are tracked\nstatic struct { uintptr_t lo, hi; } *g_vtouch; static size_t g_nvtouch, g_vtouch_cap;\nstatic int vrange_idx_cmp(const void *a, const void *b) {\n    const vrange_idx *x = a, *y = b;\n    return x->lo < y->lo ? -1 : x->lo > y->lo ? 1 : (x->hi < y->hi ? -1 : x->hi > y->hi);\n}\nstatic void vrange_rebuild(vrange_tab *t) {\n    if (!t->dirty) return;\n    t->dirty = 0;\n    t->idx_n = t->n;\n    if (!t->n) return;\n    if (t->n > t->idx_cap) {\n        size_t cap = t->idx_cap ? t->idx_cap : 64;\n        while (cap < t->n) cap *= 2;\n        t->idx = realloc_or_die(t->idx, cap * sizeof *t->idx, \"the virtual pool range index\");\n        t->idx_cap = cap;\n    }\n    for (size_t i = 0; i < t->n; i++) t->idx[i] = (vrange_idx){t->ent[i].lo, t->ent[i].hi, t->ent[i].hi};\n    qsort(t->idx, t->idx_n, sizeof *t->idx, vrange_idx_cmp);\n    uintptr_t mx = 0;\n    for (size_t i = 0; i < t->idx_n; i++) { if (t->idx[i].hi > mx) mx = t->idx[i].hi; t->idx[i].max_hi = mx; }\n}\nstatic int vrange_put(vrange_tab *t, uint64_t key, const void *pool, uintptr_t lo, uintptr_t hi) {\n    if (hi <= lo) return 0;\n",
+        "    if (ch) atomic_fetch_add(&g_pool_gen, 1);\n    pthread_mutex_unlock(&g_mu);\n}\n// Live virtual-pool ranges under g_mu, indexed by 4 MiB cell (matching VSEG_SIZE) so inserts, deletes, overlaps and point lookups stay O(cells) with no full-table qsort:\n//   g_vbuf  - live NVNbuffer ranges (nvnBufferInitialize..Finalize), used to bound MTL_LEN_UNKNOWN lookups and keep buffer segments in gmem_map.\n//   g_vtex  - live block-linear texture ranges in virtual pools (mtl_tex_init..mtl_tex_release), used to keep pure block-linear texture sparse segments out of gmem_map.\n//   g_vtouch - non-NVNbuffer GPU-buffer touches on virtual pools (gmem_discover, linear/buffer textures, TextureGetTextureAddress on non-tex_bytes_elsewhere), dropped on unmap.\nenum { VRANGE_SHIFT = 22, VRANGE_LARGE_CELLS = 64 };   // 4 MiB cells; spans > 256 MiB stay in large\ntypedef struct { uint64_t key; uintptr_t lo, hi; } vrange_item;\ntypedef struct { vrange_item *e; uint32_t n, cap; } vrange_cell;\ntypedef struct { uint64_t key; const void *pool; uintptr_t lo, hi; } vrange_ent;\ntypedef struct {\n    vrange_ent *ent; size_t n, cap;\n    nvn_hmap map;     // key (uint64_t) -> index + 1 in ent\n    nvn_hmap cells;   // cell (uint64_t = addr >> VRANGE_SHIFT) -> vrange_cell *\n    vrange_item *large; size_t large_n, large_cap;\n} vrange_tab;\nstatic vrange_tab g_vbuf = {.map = {.klen = 8}, .cells = {.klen = 8}}, g_vtex = {.map = {.klen = 8}, .cells = {.klen = 8}};\nstatic _Atomic size_t g_vbuf_n, g_vtex_n;   // relaxed mirrors of g_vbuf.n / g_vtex.n so Finalize skips g_mu when no virtual buffers/textures are tracked\nstatic struct { uintptr_t lo, hi; } *g_vtouch; static size_t g_nvtouch, g_vtouch_cap;\nstatic void vrange_index_add(vrange_tab *t, uint64_t key, uintptr_t lo, uintptr_t hi) {\n    uint64_t c0 = (uint64_t)lo >> VRANGE_SHIFT, c1 = (uint64_t)(hi - 1) >> VRANGE_SHIFT;\n    if (c1 - c0 + 1 > VRANGE_LARGE_CELLS) {\n        if (t->large_n >= t->large_cap) {\n            size_t cap = t->large_cap ? t->large_cap * 2 : 16;\n            t->large = realloc_or_die(t->large, cap * sizeof *t->large, \"the virtual pool large range list\");\n            t->large_cap = cap;\n        }\n        t->large[t->large_n++] = (vrange_item){key, lo, hi};\n        return;\n    }\n    for (uint64_t c = c0; c <= c1; c++) {\n        vrange_cell *cell = nvn_hm_get(&t->cells, &c);\n        if (!cell) {\n            cell = calloc(1, sizeof *cell);\n            if (!cell) MDIE(\"the virtual pool range cell\");\n            nvn_hm_put(&t->cells, &c, cell);\n        }\n        if (cell->n >= cell->cap) {\n            uint32_t cap = cell->cap ? cell->cap * 2 : 4;\n            cell->e = realloc_or_die(cell->e, (size_t)cap * sizeof *cell->e, \"the virtual pool range cell entries\");\n            cell->cap = cap;\n        }\n        cell->e[cell->n++] = (vrange_item){key, lo, hi};\n    }\n}\nstatic void vrange_index_del(vrange_tab *t, uint64_t key, uintptr_t lo, uintptr_t hi) {\n    uint64_t c0 = (uint64_t)lo >> VRANGE_SHIFT, c1 = (uint64_t)(hi - 1) >> VRANGE_SHIFT;\n    if (c1 - c0 + 1 > VRANGE_LARGE_CELLS) {\n        for (size_t i = 0; i < t->large_n; i++) {\n            if (t->large[i].key == key) { t->large[i] = t->large[--t->large_n]; return; }\n        }\n        return;\n    }\n    for (uint64_t c = c0; c <= c1; c++) {\n        vrange_cell *cell = nvn_hm_get(&t->cells, &c);\n        if (!cell) continue;\n        for (uint32_t i = 0; i < cell->n; i++) {\n            if (cell->e[i].key == key) { cell->e[i] = cell->e[--cell->n]; break; }\n        }\n        if (!cell->n) { nvn_hm_del(&t->cells, &c); free(cell->e); free(cell); }\n    }\n}\nstatic int vrange_put(vrange_tab *t, uint64_t key, const void *pool, uintptr_t lo, uintptr_t hi) {\n    if (hi <= lo) return 0;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "        size_t i = (size_t)(uintptr_t)cur - 1;\n        if (i < t->n) {\n            if (t->ent[i].pool == pool && t->ent[i].lo == lo && t->ent[i].hi == hi) return 0;\n            t->ent[i] = (vrange_ent){key, pool, lo, hi};\n            t->dirty = 1;\n            return 1;\n        }\n    }\n",
+        "        size_t i = (size_t)(uintptr_t)cur - 1;\n        if (i < t->n) {\n            if (t->ent[i].pool == pool && t->ent[i].lo == lo && t->ent[i].hi == hi) return 0;\n            vrange_index_del(t, key, t->ent[i].lo, t->ent[i].hi);\n            t->ent[i] = (vrange_ent){key, pool, lo, hi};\n            vrange_index_add(t, key, lo, hi);\n            return 1;\n        }\n    }\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    size_t i = t->n++;\n    t->ent[i] = (vrange_ent){key, pool, lo, hi};\n    nvn_hm_put(&t->map, &key, (void *)(uintptr_t)(i + 1));\n    t->dirty = 1;\n    return 1;\n}\nstatic int vrange_del_at(vrange_tab *t, size_t i, uintptr_t *out_lo, uintptr_t *out_hi) {\n    if (out_lo) *out_lo = t->ent[i].lo;\n    if (out_hi) *out_hi = t->ent[i].hi;\n    uint64_t k = t->ent[i].key;\n    nvn_hm_del(&t->map, &k);\n    size_t last = --t->n;\n    if (i < last) {\n        t->ent[i] = t->ent[last];\n        nvn_hm_put(&t->map, &t->ent[i].key, (void *)(uintptr_t)(i + 1));\n    }\n    t->dirty = 1;\n    return 1;\n}\nstatic int vrange_del(vrange_tab *t, uint64_t key, uintptr_t *out_lo, uintptr_t *out_hi) {\n",
+        "    size_t i = t->n++;\n    t->ent[i] = (vrange_ent){key, pool, lo, hi};\n    nvn_hm_put(&t->map, &key, (void *)(uintptr_t)(i + 1));\n    vrange_index_add(t, key, lo, hi);\n    return 1;\n}\nstatic int vrange_del_at(vrange_tab *t, size_t i, uintptr_t *out_lo, uintptr_t *out_hi) {\n    uintptr_t lo = t->ent[i].lo, hi = t->ent[i].hi;\n    if (out_lo) *out_lo = lo;\n    if (out_hi) *out_hi = hi;\n    uint64_t k = t->ent[i].key;\n    vrange_index_del(t, k, lo, hi);\n    nvn_hm_del(&t->map, &k);\n    size_t last = --t->n;\n    if (i < last) {\n        t->ent[i] = t->ent[last];\n        nvn_hm_put(&t->map, &t->ent[i].key, (void *)(uintptr_t)(i + 1));\n    }\n    return 1;\n}\nstatic int vrange_del(vrange_tab *t, uint64_t key, uintptr_t *out_lo, uintptr_t *out_hi) {\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    return dropped;\n}\nstatic int vrange_drop_range(vrange_tab *t, uintptr_t lo, uintptr_t hi) {\n    int dropped = 0;\n    for (size_t i = 0; i < t->n; ) {\n        if (t->ent[i].lo < hi && t->ent[i].hi > lo) { vrange_del_at(t, i, NULL, NULL); dropped = 1; }\n        else i++;\n    }\n    return dropped;\n}\nstatic int vrange_overlaps(vrange_tab *t, uintptr_t lo, uintptr_t hi) {\n    if (hi <= lo || !t->n) return 0;\n    vrange_rebuild(t);\n    size_t a = 0, b = t->idx_n;\n    while (a < b) { size_t m = a + (b - a) / 2; if (t->idx[m].lo < hi) a = m + 1; else b = m; }\n    return a > 0 && t->idx[a - 1].max_hi > lo;\n}\nstatic int vrange_find_max(vrange_tab *t, uintptr_t addr, uintptr_t *out_lo, uintptr_t *out_hi) {\n    if (!t->n) return 0;\n    vrange_rebuild(t);\n    size_t a = 0, b = t->idx_n;\n    while (a < b) { size_t m = a + (b - a) / 2; if (t->idx[m].lo <= addr) a = m + 1; else b = m; }\n    if (!a || t->idx[a - 1].max_hi <= addr) return 0;\n    uintptr_t best_lo = addr, best_hi = 0;\n    for (size_t i = a; i > 0; i--) {\n        if (t->idx[i - 1].max_hi <= addr) break;\n        if (t->idx[i - 1].hi > addr && t->idx[i - 1].hi > best_hi) {\n            best_hi = t->idx[i - 1].hi;\n            best_lo = t->idx[i - 1].lo;\n        }\n    }\n    if (best_hi <= addr) return 0;\n",
+        "    return dropped;\n}\nstatic int vrange_drop_range(vrange_tab *t, uintptr_t lo, uintptr_t hi) {\n    if (hi <= lo || !t->n) return 0;\n    int dropped = 0;\n    uint64_t c0 = (uint64_t)lo >> VRANGE_SHIFT, c1 = (uint64_t)(hi - 1) >> VRANGE_SHIFT;\n    if (c1 - c0 + 1 > VRANGE_LARGE_CELLS) {\n        for (size_t i = 0; i < t->n; ) {\n            if (t->ent[i].lo < hi && t->ent[i].hi > lo) { vrange_del_at(t, i, NULL, NULL); dropped = 1; }\n            else i++;\n        }\n        return dropped;\n    }\n    for (uint64_t c = c0; c <= c1; c++) {\n        vrange_cell *cell = nvn_hm_get(&t->cells, &c);\n        uint32_t j = 0;\n        while (cell && j < cell->n) {\n            if (cell->e[j].lo < hi && cell->e[j].hi > lo) {\n                uint64_t key = cell->e[j].key;\n                vrange_del(t, key, NULL, NULL);\n                dropped = 1;\n                cell = nvn_hm_get(&t->cells, &c);\n            } else j++;\n        }\n    }\n    for (size_t j = 0; j < t->large_n; ) {\n        if (t->large[j].lo < hi && t->large[j].hi > lo) {\n            uint64_t key = t->large[j].key;\n            vrange_del(t, key, NULL, NULL);\n            dropped = 1;\n        } else j++;\n    }\n    return dropped;\n}\nstatic int vrange_overlaps(vrange_tab *t, uintptr_t lo, uintptr_t hi) {\n    if (hi <= lo || !t->n) return 0;\n    uint64_t c0 = (uint64_t)lo >> VRANGE_SHIFT, c1 = (uint64_t)(hi - 1) >> VRANGE_SHIFT;\n    if (c1 - c0 + 1 > VRANGE_LARGE_CELLS) {\n        for (size_t i = 0; i < t->n; i++) if (t->ent[i].lo < hi && t->ent[i].hi > lo) return 1;\n        return 0;\n    }\n    for (size_t i = 0; i < t->large_n; i++) if (t->large[i].lo < hi && t->large[i].hi > lo) return 1;\n    for (uint64_t c = c0; c <= c1; c++) {\n        const vrange_cell *cell = nvn_hm_get(&t->cells, &c);\n        if (!cell) continue;\n        for (uint32_t i = 0; i < cell->n; i++) if (cell->e[i].lo < hi && cell->e[i].hi > lo) return 1;\n    }\n    return 0;\n}\nstatic int vrange_find_max(vrange_tab *t, uintptr_t addr, uintptr_t *out_lo, uintptr_t *out_hi) {\n    if (!t->n) return 0;\n    uintptr_t best_lo = addr, best_hi = 0;\n    uint64_t c = (uint64_t)addr >> VRANGE_SHIFT;\n    const vrange_cell *cell = nvn_hm_get(&t->cells, &c);\n    if (cell) {\n        for (uint32_t i = 0; i < cell->n; i++) {\n            if (cell->e[i].lo <= addr && cell->e[i].hi > addr && cell->e[i].hi > best_hi) {\n                best_hi = cell->e[i].hi; best_lo = cell->e[i].lo;\n            }\n        }\n    }\n    for (size_t i = 0; i < t->large_n; i++) {\n        if (t->large[i].lo <= addr && t->large[i].hi > addr && t->large[i].hi > best_hi) {\n            best_hi = t->large[i].hi; best_lo = t->large[i].lo;\n        }\n    }\n    if (best_hi <= addr) return 0;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "        else { memmove(g_vtouch + i, g_vtouch + i + 1, (g_nvtouch - i - 1) * sizeof *g_vtouch); g_nvtouch--; }\n    }\n}\nstatic int vseg_clear_skip_locked(uintptr_t lo, uintptr_t hi) {   // caller holds g_mu\n    int woke = 0;\n    for (int i = 0; i < g_npool; i++) {\n        pool_ent *p = &g_pools[i];\n        if (p->gmem_skip && p->lo < hi && p->hi > lo) { p->gmem_skip = 0; woke = 1; }\n    }\n    return woke;\n}\n",
+        "        else { memmove(g_vtouch + i, g_vtouch + i + 1, (g_nvtouch - i - 1) * sizeof *g_vtouch); g_nvtouch--; }\n    }\n}\n// Address → pool index sorted by start address (wider entry first at the same start). Caller holds g_mu.\nstatic int pidx_cmp(const void *a, const void *b) {\n    const pool_ent *pa = &g_pools[*(const int *)a], *pb = &g_pools[*(const int *)b];\n    if (pa->lo != pb->lo) return pa->lo < pb->lo ? -1 : 1;\n    return pa->hi > pb->hi ? -1 : pa->hi < pb->hi ? 1 : 0;   // wider entry (e.g. resident REACH_SPAN) first at the same start\n}\nstatic void pidx_sort(void) {\n    if (g_pidx_ok) return;\n    if (g_pidx_cap < g_npool) { g_pidx_cap = g_npool * 2; g_pidx = realloc_or_die(g_pidx, (size_t)g_pidx_cap * sizeof *g_pidx, \"the memory pool index\"); }\n    for (int i = 0; i < g_npool; i++) g_pidx[i] = i;\n    if (g_npool > 1) qsort(g_pidx, (size_t)g_npool, sizeof *g_pidx, pidx_cmp);\n    g_pidx_ok = 1;\n}\n// First index in sorted g_pidx whose non-REACH_SPAN pool could overlap [lo, hi). Caller holds g_mu with pidx_sort() current.\nstatic int pidx_first_base_overlap(uintptr_t lo) {\n    int a = 0, b = g_npool - 1, hit = -1;\n    while (a <= b) { int m = (a + b) / 2; if (g_pools[g_pidx[m]].lo <= lo) { hit = m; a = m + 1; } else b = m - 1; }\n    for (int k = hit; k >= 0; k--) {\n        const pool_ent *p = &g_pools[g_pidx[k]];\n        if (p->reach == REACH_SPAN) continue;\n        if (p->hi > lo) return k;\n        return k + 1;\n    }\n    return 0;\n}\nstatic int vseg_clear_skip_locked(uintptr_t lo, uintptr_t hi, int only_if_no_vtex) {   // caller holds g_mu\n    if (!g_npool || hi <= lo) return 0;\n    pidx_sort();\n    int woke = 0;\n    for (int k = pidx_first_base_overlap(lo); k < g_npool; k++) {\n        pool_ent *p = &g_pools[g_pidx[k]];\n        if (p->lo >= hi) break;\n        if (p->reach == REACH_SPAN || !p->gmem_skip || p->hi <= lo) continue;\n        if (only_if_no_vtex && vrange_overlaps(&g_vtex, p->lo, p->hi)) continue;\n        p->gmem_skip = 0; woke = 1;\n    }\n    return woke;\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    pthread_mutex_lock(&g_mu);\n    if (vrange_put(&g_vbuf, (uint64_t)(uintptr_t)buf_obj, pool, lo, hi)) {\n        atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n        vseg_clear_skip_locked(lo, hi);\n        atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n",
+        "    pthread_mutex_lock(&g_mu);\n    if (vrange_put(&g_vbuf, (uint64_t)(uintptr_t)buf_obj, pool, lo, hi)) {\n        atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n        atomic_fetch_add(&g_vbuf_gen, 1);\n        if (vseg_clear_skip_locked(lo, hi, 0)) atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    pthread_mutex_lock(&g_mu);\n    if (vrange_del(&g_vbuf, (uint64_t)(uintptr_t)buf_obj, NULL, NULL)) {\n        atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n        atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n",
+        "    pthread_mutex_lock(&g_mu);\n    if (vrange_del(&g_vbuf, (uint64_t)(uintptr_t)buf_obj, NULL, NULL)) {\n        atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n        atomic_fetch_add(&g_vbuf_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    pthread_mutex_lock(&g_mu);\n    if (vrange_drop_pool(&g_vbuf, pool)) {\n        atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n        atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n",
+        "    pthread_mutex_lock(&g_mu);\n    if (vrange_drop_pool(&g_vbuf, pool)) {\n        atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n        atomic_fetch_add(&g_vbuf_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    int ch = vrange_drop_range(&g_vbuf, lo, hi);\n    atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n    vtouch_drop_range_locked(lo, hi);\n    if (ch) atomic_fetch_add(&g_pool_gen, 1);\n    pthread_mutex_unlock(&g_mu);\n}\nvoid mtl_vtex_drop_pool(const void *pool) {\n    if (!pool || !atomic_load_explicit(&g_vtex_n, memory_order_relaxed)) return;\n    pthread_mutex_lock(&g_mu);\n    if (vrange_drop_pool(&g_vtex, pool)) {\n        atomic_store_explicit(&g_vtex_n, g_vtex.n, memory_order_relaxed);\n        for (int i = 0; i < g_npool; i++) if (g_pools[i].gmem_skip) g_pools[i].gmem_skip = 0;\n        atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n",
+        "    int ch = vrange_drop_range(&g_vbuf, lo, hi);\n    atomic_store_explicit(&g_vbuf_n, g_vbuf.n, memory_order_relaxed);\n    vtouch_drop_range_locked(lo, hi);\n    if (ch) atomic_fetch_add(&g_vbuf_gen, 1);\n    pthread_mutex_unlock(&g_mu);\n}\nvoid mtl_vtex_drop_pool(const void *pool) {\n    if (!pool || !atomic_load_explicit(&g_vtex_n, memory_order_relaxed)) return;\n    pthread_mutex_lock(&g_mu);\n    if (vrange_drop_pool(&g_vtex, pool)) {\n        atomic_store_explicit(&g_vtex_n, g_vtex.n, memory_order_relaxed);\n        int woke = 0;\n        for (int i = 0; i < g_npool; i++)\n            if (g_pools[i].gmem_skip && !vrange_overlaps(&g_vtex, g_pools[i].lo, g_pools[i].hi)) { g_pools[i].gmem_skip = 0; woke = 1; }\n        if (woke) atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    uintptr_t lo = (uintptr_t)mem, hi = lo + size;\n    if (hi <= lo) return;\n    pthread_mutex_lock(&g_mu);\n    if (vtouch_add_locked(lo, hi) && vseg_clear_skip_locked(lo, hi))\n        atomic_fetch_add(&g_pool_gen, 1);\n    pthread_mutex_unlock(&g_mu);\n}\n",
+        "    uintptr_t lo = (uintptr_t)mem, hi = lo + size;\n    if (hi <= lo) return;\n    pthread_mutex_lock(&g_mu);\n    if (vtouch_add_locked(lo, hi) && vseg_clear_skip_locked(lo, hi, 0))\n        atomic_fetch_add(&g_pool_gen, 1);\n    pthread_mutex_unlock(&g_mu);\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "        atomic_store_explicit(&g_vtex_n, g_vtex.n, memory_order_relaxed);\n        // Reclaim any base sparse segment that gmem_map already wired before this texture was initialized,\n        // provided no direct lookup, live NVNbuffer, or buffer touch ever used it.\n        for (int i = 0; i < g_npool; i++) {\n            pool_ent *p = &g_pools[i];\n            if (!(p->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) || p->reach == REACH_SPAN) continue;\n            if (p->hi <= lo || p->lo >= hi) continue;\n            if (!p->res || p->n_other || p->n_tex_reads) continue;\n            if (vrange_overlaps(&g_vbuf, p->lo, p->hi) || vtouch_overlaps(p->lo, p->hi)) continue;\n            id<MTLBuffer> b = p->buf;\n            p->buf = nil; p->gpu = 0; p->blen = 0; p->res = 0; p->gmem_skip = 1; g_pool_res_n--;\n            if (b) {\n                [g_keep removeObject:b];\n                if (!gone) gone = [NSMutableArray array];\n                [gone addObject:b];\n                if (!g_dead_pools) g_dead_pools = [NSHashTable weakObjectsHashTable];\n                [g_dead_pools addObject:b];\n            }\n            atomic_fetch_add(&g_pool_gen, 1);\n        }\n        if (gone) pool_gone_release(gone);\n    }\n",
+        "        atomic_store_explicit(&g_vtex_n, g_vtex.n, memory_order_relaxed);\n        // Reclaim any base sparse segment that gmem_map already wired before this texture was initialized,\n        // provided no direct lookup, live NVNbuffer, or buffer touch ever used it.\n        if (g_npool) {\n            pidx_sort();\n            int reclaimed = 0;\n            for (int k = pidx_first_base_overlap(lo); k < g_npool; k++) {\n                pool_ent *p = &g_pools[g_pidx[k]];\n                if (p->lo >= hi) break;\n                if (!(p->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) || p->reach == REACH_SPAN) continue;\n                if (p->hi <= lo) continue;\n                if (!p->res || p->n_other || p->n_tex_reads) continue;\n                if (vrange_overlaps(&g_vbuf, p->lo, p->hi) || vtouch_overlaps(p->lo, p->hi)) continue;\n                id<MTLBuffer> b = p->buf;\n                p->buf = nil; p->gpu = 0; p->blen = 0; p->res = 0; p->gmem_skip = 1; g_pool_res_n--;\n                if (b) {\n                    [g_keep removeObject:b];\n                    if (!gone) gone = [NSMutableArray array];\n                    [gone addObject:b];\n                    if (!g_dead_pools) g_dead_pools = [NSHashTable weakObjectsHashTable];\n                    [g_dead_pools addObject:b];\n                }\n                reclaimed = 1;\n            }\n            if (reclaimed) atomic_fetch_add(&g_pool_gen, 1);\n        }\n        if (gone) pool_gone_release(gone);\n    }\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    uintptr_t lo = 0, hi = 0;\n    if (vrange_del(&g_vtex, serial, &lo, &hi)) {\n        atomic_store_explicit(&g_vtex_n, g_vtex.n, memory_order_relaxed);\n        if (vseg_clear_skip_locked(lo, hi)) atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n",
+        "    uintptr_t lo = 0, hi = 0;\n    if (vrange_del(&g_vtex, serial, &lo, &hi)) {\n        atomic_store_explicit(&g_vtex_n, g_vtex.n, memory_order_relaxed);\n        if (vseg_clear_skip_locked(lo, hi, 1)) atomic_fetch_add(&g_pool_gen, 1);\n    }\n    pthread_mutex_unlock(&g_mu);\n}\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    reg_bump(-1, REG_POOL);\n}\n\n// Address → pool: the last hit first, then a binary search over indices sorted by start address, and a full linear scan only when that fails (pools overlapping).\n// The Legend of Zelda: Breath of the Wild keeps about 1760 memory pools alive and every buffer binding of every draw looks one up; the old full scan took about 4% of the submit thread's samples (mtl_gpu_addr 222 / 6 s). Adding / removing pools invalidates the index, which is re-sorted when next used. Caller holds g_mu\nstatic int *g_pidx; static int g_pidx_cap;\nstatic int pidx_cmp(const void *a, const void *b) {\n    const pool_ent *pa = &g_pools[*(const int *)a], *pb = &g_pools[*(const int *)b];\n    if (pa->lo != pb->lo) return pa->lo < pb->lo ? -1 : 1;\n    return pa->hi > pb->hi ? -1 : pa->hi < pb->hi ? 1 : 0;   // wider entry (e.g. resident REACH_SPAN) first at the same start\n}\nstatic void pidx_sort(void) {\n    if (g_pidx_ok) return;\n    if (g_pidx_cap < g_npool) { g_pidx_cap = g_npool * 2; g_pidx = realloc_or_die(g_pidx, (size_t)g_pidx_cap * sizeof *g_pidx, \"the memory pool index\"); }\n    for (int i = 0; i < g_npool; i++) g_pidx[i] = i;\n    qsort(g_pidx, (size_t)g_npool, sizeof *g_pidx, pidx_cmp); g_pidx_ok = 1;\n}\nstatic int big_new(big_pool *b, uintptr_t lo, uintptr_t hi, uintptr_t end, int reach) {   // caller holds g_mu: a new entry for [lo, end) of the pool, looked up for addresses in [lo, hi)\n    id<MTLBuffer> buf = pool_buf(lo, end);\n    if (!buf) { MLOG(\"[RED] memory pool %p: the zero-copy buffer over %#lx..%#lx was refused\", b->mem, (unsigned long)lo, (unsigned long)end); return -1; }\n",
+        "    reg_bump(-1, REG_POOL);\n}\n\n// Address → pool: the last hit first, then a binary search over indices sorted by start address (pidx_sort above), and a full linear scan only when that fails (pools overlapping).\n// The Legend of Zelda: Breath of the Wild keeps about 1760 memory pools alive and every buffer binding of every draw looks one up; the old full scan took about 4% of the submit thread's samples (mtl_gpu_addr 222 / 6 s). Adding / removing pools invalidates the index, which is re-sorted when next used. Caller holds g_mu\nstatic int big_new(big_pool *b, uintptr_t lo, uintptr_t hi, uintptr_t end, int reach) {   // caller holds g_mu: a new entry for [lo, end) of the pool, looked up for addresses in [lo, hi)\n    id<MTLBuffer> buf = pool_buf(lo, end);\n    if (!buf) { MLOG(\"[RED] memory pool %p: the zero-copy buffer over %#lx..%#lx was refused\", b->mem, (unsigned long)lo, (unsigned long)end); return -1; }\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "                if (g_pools[i].gmem_skip) { g_pools[i].gmem_skip = 0; atomic_fetch_add(&g_pool_gen, 1); }\n                if (g_pools[i].reach == REACH_SPAN) {\n                    vtouch_add_locked(g_pools[i].lo, g_pools[i].hi);\n                    if (vseg_clear_skip_locked(g_pools[i].lo, g_pools[i].hi)) atomic_fetch_add(&g_pool_gen, 1);\n                }\n            }\n            int was_res = g_pools[i].res;\n",
+        "                if (g_pools[i].gmem_skip) { g_pools[i].gmem_skip = 0; atomic_fetch_add(&g_pool_gen, 1); }\n                if (g_pools[i].reach == REACH_SPAN) {\n                    vtouch_add_locked(g_pools[i].lo, g_pools[i].hi);\n                    if (vseg_clear_skip_locked(g_pools[i].lo, g_pools[i].hi, 0)) atomic_fetch_add(&g_pool_gen, 1);\n                }\n            }\n            int was_res = g_pools[i].res;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "\"            gc_info[0] = 0u; gc_info[1] = 0u; gc_info[2] = p.binst; gc_info[3] = 0u;\\n\"\n\"            draw_args[0] = 0u; draw_args[1] = 0u; draw_args[2] = 0u; draw_args[3] = p.binst;\\n\"\n\"            atomic_fetch_add_explicit(&st[37], 1u, memory_order_relaxed);\\n\"\n\"        }\\n\"\n\"    }\\n\"\n\"    if (!ok) return;\\n\"\n",
+        "\"            gc_info[0] = 0u; gc_info[1] = 0u; gc_info[2] = p.binst; gc_info[3] = 0u;\\n\"\n\"            draw_args[0] = 0u; draw_args[1] = 0u; draw_args[2] = 0u; draw_args[3] = p.binst;\\n\"\n\"            atomic_fetch_add_explicit(&st[37], 1u, memory_order_relaxed);\\n\"\n\"            atomic_fetch_max_explicit(&st[38], span, memory_order_relaxed);\\n\"\n\"        }\\n\"\n\"    }\\n\"\n\"    if (!ok) return;\\n\"\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "    }\n    uint32_t binst = (uint32_t)(dw ? dw->base_instance : di->base_instance);\n    lc_land(); rp_flush(); rp_end(); ubd_land();\n    if (ggs) geo_big_reset();   // enc_r_begin opens behind MTLStageAll -> MTLStageAll: earlier geometry draws are done\n    // GPU-side indexed control-point setup: when reading the index buffer on the CPU would force a synchronous GPU drain (mdi_wait),\n    // compute [lo, hi] and build the control-point index list on the GPU instead whenever the index buffer and vertex streams bind directly.\n    int gpu_idx = 0; uint64_t igpu = 0, span = 0; uint32_t lo = UINT32_MAX, hi = 0;\n    if (di && !drained && geo_index_wait(di->ibuf, (uint64_t)ncp * (1u << di->itype))) {\n        int size = 1 << di->itype; uint64_t bytes = (uint64_t)ncp * size;\n",
+        "    }\n    uint32_t binst = (uint32_t)(dw ? dw->base_instance : di->base_instance);\n    lc_land(); rp_flush(); rp_end(); ubd_land();\n    // GPU-side indexed control-point setup: when reading the index buffer on the CPU would force a synchronous GPU drain (mdi_wait),\n    // compute [lo, hi] and build the control-point index list on the GPU instead whenever the index buffer and vertex streams bind directly.\n    // Unbounded vertex streams (e.g. 32-bit indices with SSBO vertex pulling) clamp to TESS_GPU_BUDGET inside geo_big_take's reusable 64 MiB\n    // private scratch block; dm_tess_idx validates the real GPU span and trips st[37] to fall back to CPU reads if a draw ever exceeds it.\n    int gpu_idx = 0; uint64_t igpu = 0, span = 0; uint32_t lo = UINT32_MAX, hi = 0;\n    if (di && !drained && geo_index_wait(di->ibuf, (uint64_t)ncp * (1u << di->itype))) {\n        int size = 1 << di->itype; uint64_t bytes = (uint64_t)ncp * size;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "                if (vcnt < cap_slots) cap_slots = vcnt;\n            }\n        }\n        uint64_t per_slot = (uint64_t)ni * GEO_CAPTURE_WORDS * 4;\n        uint64_t budget_slots = per_slot ? (64ull << 20) / per_slot : 0;\n        if (ok && cap_slots > 0 && cap_slots <= budget_slots && cap_slots <= UINT32_MAX && !((const volatile uint32_t *)g_tess_stats.contents)[37]) {\n            gpu_idx = 1; span = cap_slots;\n            static int logged; if (!logged++) MLOG(\"tessellation GPU-indexed setup: ncp=%u ni=%u itype=%d cap_slots=%llu (%.1f MB)\", ncp, ni, di->itype, (unsigned long long)cap_slots, (cap_slots * per_slot) / 1048576.0);\n        } else if (ok) {\n            static int logged_skip; if (!logged_skip++) MLOG(\"tessellation GPU-indexed setup skipped: ncp=%u ni=%u itype=%d cap_slots=%llu budget=%llu over=%u\", ncp, ni, di->itype, (unsigned long long)cap_slots, (unsigned long long)budget_slots, ((const volatile uint32_t *)g_tess_stats.contents)[37]);\n        }\n    }\n    uint32_t *cpi = NULL;\n",
+        "                if (vcnt < cap_slots) cap_slots = vcnt;\n            }\n        }\n        static const uint64_t TESS_GPU_BUDGET = 60ull << 20;   // fits inside geo_big_take's single 64 MiB private block\n        uint64_t per_slot = (uint64_t)ni * GEO_CAPTURE_WORDS * 4;\n        uint64_t budget_slots = per_slot ? TESS_GPU_BUDGET / per_slot : 0;\n        const volatile uint32_t *tst = (const volatile uint32_t *)g_tess_stats.contents;\n        if (ok && cap_slots > 0 && budget_slots > 0 && !tst[37]) {\n            uint64_t clamped = MIN(cap_slots, budget_slots);\n            if (clamped > UINT32_MAX) clamped = UINT32_MAX;\n            gpu_idx = 1; span = clamped;\n            static int logged; if (!logged++) MLOG(\"tessellation GPU-indexed setup: ncp=%u ni=%u itype=%d cap_slots=%llu%s (%.1f MB)\", ncp, ni, di->itype, (unsigned long long)span, cap_slots > span ? \" (clamped)\" : \"\", (span * per_slot) / 1048576.0);\n        } else if (ok) {\n            static int logged_skip; if (!logged_skip++) MLOG(\"tessellation GPU-indexed setup skipped: ncp=%u ni=%u itype=%d cap_slots=%llu budget=%llu over=%u max_span=%u\", ncp, ni, di->itype, (unsigned long long)cap_slots, (unsigned long long)budget_slots, tst[37], tst[38]);\n        }\n    }\n    uint32_t *cpi = NULL;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "    uint64_t cp_bytes = (uint64_t)np * K * TESS_CP_SLOTS * 16, patch_off = cp_bytes, lev_off = patch_off + (uint64_t)np * TESS_PATCH_SLOTS * 16;\n    uint64_t list_off = (lev_off + (uint64_t)np * 12 + 15) & ~15ull, out_bytes = list_off + (uint64_t)lcap * 4;\n    if (!span || cap_bytes > (256u << 20) || out_bytes > (256u << 20) || (uint64_t)ncp * ni > (64u << 20) || !K || K > 32) { free(cpi); tess_refuse(pr, dw, di, \"too large\"); return; }\n    id<MTLBuffer> b_cap, b_idx, b_out, b_par, b_ka;\n    size_t o_cap = arena_alloc(512 + cap_bytes, &b_cap), o_idx = arena_alloc((size_t)ncp * ni * 4, &b_idx), o_out = arena_alloc(out_bytes, &b_out), o_par = arena_alloc(64, &b_par), o_ka = arena_alloc(48, &b_ka);\n    uint64_t g_cap = b_cap.gpuAddress + o_cap, g_idx = b_idx.gpuAddress + o_idx, g_out = b_out.gpuAddress + o_out, g_par = b_par.gpuAddress + o_par, g_ka = b_ka.gpuAddress + o_ka;\n    if (!gpu_idx) {\n        uint32_t *dst = (uint32_t *)((uint8_t *)b_idx.contents + o_idx);   // instance i's control point = its own record block (the capture writes (instance - base) * span + vertex - first)\n        for (uint32_t i = 0; i < ni; i++) for (uint32_t c = 0; c < ncp; c++) dst[(size_t)i * ncp + c] = i * (uint32_t)span + cpi[c];\n",
+        "    uint64_t cp_bytes = (uint64_t)np * K * TESS_CP_SLOTS * 16, patch_off = cp_bytes, lev_off = patch_off + (uint64_t)np * TESS_PATCH_SLOTS * 16;\n    uint64_t list_off = (lev_off + (uint64_t)np * 12 + 15) & ~15ull, out_bytes = list_off + (uint64_t)lcap * 4;\n    if (!span || cap_bytes > (256u << 20) || out_bytes > (256u << 20) || (uint64_t)ncp * ni > (64u << 20) || !K || K > 32) { free(cpi); tess_refuse(pr, dw, di, \"too large\"); return; }\n    if (ggs || gpu_idx) geo_big_reset();   // enc_r_begin opens behind MTLStageAll -> MTLStageAll: earlier geometry / GPU-indexed tess draws are done\n    id<MTLBuffer> b_cap, b_idx, b_out, b_par, b_ka;\n    size_t o_cap = arena_alloc(gpu_idx ? 512 : 512 + cap_bytes, &b_cap), o_idx = arena_alloc((size_t)ncp * ni * 4, &b_idx), o_out = arena_alloc(out_bytes, &b_out), o_par = arena_alloc(64, &b_par), o_ka = arena_alloc(48, &b_ka);\n    uint64_t g_cap = b_cap.gpuAddress + o_cap, g_cap_buf = gpu_idx ? geo_big_take(cap_bytes) : (g_cap + 512), g_idx = b_idx.gpuAddress + o_idx, g_out = b_out.gpuAddress + o_out, g_par = b_par.gpuAddress + o_par, g_ka = b_ka.gpuAddress + o_ka;\n    if (!gpu_idx) {\n        uint32_t *dst = (uint32_t *)((uint8_t *)b_idx.contents + o_idx);   // instance i's control point = its own record block (the capture writes (instance - base) * span + vertex - first)\n        for (uint32_t i = 0; i < ni; i++) for (uint32_t c = 0; c < ncp; c++) dst[(size_t)i * ncp + c] = i * (uint32_t)span + cpi[c];\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "    uint32_t ka[12] = {0, 1, 0, binst, 0, lcap, np, (uint32_t)tess_max(), md, (uint32_t)tess_level(), ggs ? MAX(ggs->geo_invocations, 1u) : 0};   // dm_targs: the draw's indirect arguments (vertex count 0, 1 instance), then the expansion's\n    memcpy((uint8_t *)b_ka.contents + o_ka, ka, sizeof ka);\n    geo_job gj; if (ggs && !geo_prep_gpu(pr, ds, ggs, greader, lcap * 2, binst, &gj)) { tess_refuse(pr, dw, di, \"geometry shader after the domain: its job\"); return; }\n    nvn_geo_capture gc = {g_cap + 512, 0, {gpu_idx ? 0u : lo, gpu_idx ? 0u : (uint32_t)span, binst, ni}, GEO_CAPTURE_WORDS, {0}};\n    for (int k = 0; k < GEO_CAPTURE_WORDS; k++) gc.slot[k] = (int16_t)k;\n    memcpy((uint8_t *)b_cap.contents + o_cap, &gc, sizeof gc);\n    uint64_t g_cap_args = 0;\n",
+        "    uint32_t ka[12] = {0, 1, 0, binst, 0, lcap, np, (uint32_t)tess_max(), md, (uint32_t)tess_level(), ggs ? MAX(ggs->geo_invocations, 1u) : 0};   // dm_targs: the draw's indirect arguments (vertex count 0, 1 instance), then the expansion's\n    memcpy((uint8_t *)b_ka.contents + o_ka, ka, sizeof ka);\n    geo_job gj; if (ggs && !geo_prep_gpu(pr, ds, ggs, greader, lcap * 2, binst, &gj)) { tess_refuse(pr, dw, di, \"geometry shader after the domain: its job\"); return; }\n    nvn_geo_capture gc = {g_cap_buf, 0, {gpu_idx ? 0u : lo, gpu_idx ? 0u : (uint32_t)span, binst, ni}, GEO_CAPTURE_WORDS, {0}};\n    for (int k = 0; k < GEO_CAPTURE_WORDS; k++) gc.slot[k] = (int16_t)k;\n    memcpy((uint8_t *)b_cap.contents + o_cap, &gc, sizeof gc);\n    uint64_t g_cap_args = 0;\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "        enc_c_pso(ie, g_tess_ipso);\n        enc_c_args(ie, igpu, 0); enc_c_args(ie, g_idx, 1); enc_c_args(ie, g_cap + 16, 2);\n        enc_c_args(ie, g_cap_args, 3); enc_c_args(ie, b_ip.gpuAddress + o_ip, 4); enc_c_args(ie, g_tess_stats.gpuAddress, 5);\n        NSUInteger tn = MIN((NSUInteger)256, g_tess_ipso.maxTotalThreadsPerThreadgroup);\n        enc_c_dispatch(ie, MTLSizeMake(1, 1, 1), MTLSizeMake(tn, 1, 1));\n    }\n    // 1. control points through the vertex shader's capture entry\n",
+        "        enc_c_pso(ie, g_tess_ipso);\n        enc_c_args(ie, igpu, 0); enc_c_args(ie, g_idx, 1); enc_c_args(ie, g_cap + 16, 2);\n        enc_c_args(ie, g_cap_args, 3); enc_c_args(ie, b_ip.gpuAddress + o_ip, 4); enc_c_args(ie, g_tess_stats.gpuAddress, 5);\n        NSUInteger tn = 256; while (tn > g_tess_ipso.maxTotalThreadsPerThreadgroup) tn >>= 1;\n        enc_c_dispatch(ie, MTLSizeMake(1, 1, 1), MTLSizeMake(tn, 1, 1));\n    }\n    // 1. control points through the vertex shader's capture entry\n"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_tess.inc",
+    "hunks": [
+      [
+        "    // the shared compute / copy encoder, as dispatch(): a texture upload or upgrade encode_args needs lands in this same open encoder\n    id<MTL4ComputeCommandEncoder> ce = (id<MTL4ComputeCommandEncoder>)dispatch_enc();\n    enc_c_pso(ce, hs->geo_pso); args_dirty_all(); g_args_hull = 1; encode_args(ce, hs, 3, 0); g_args_hull = 0;\n    enc_c_args(ce, g_idx, 24); enc_c_args(ce, g_cap + 512, 25); enc_c_args(ce, g_out + lev_off, 26); enc_c_args(ce, g_out + patch_off, 27); enc_c_args(ce, g_out, 28); enc_c_args(ce, g_par, 29);\n    [ce setThreadgroupMemoryLength:((NSUInteger)ps * hs->tess_in_bytes + 15) & ~(NSUInteger)15 atIndex:0];\n    enc_c_dispatch(ce, MTLSizeMake(np, 1, 1), MTLSizeMake(threads, 1, 1));\n    // 3. the expansion kernel: per patch its factors -> entries in the list, the count into the draw's indirect arguments\n",
+        "    // the shared compute / copy encoder, as dispatch(): a texture upload or upgrade encode_args needs lands in this same open encoder\n    id<MTL4ComputeCommandEncoder> ce = (id<MTL4ComputeCommandEncoder>)dispatch_enc();\n    enc_c_pso(ce, hs->geo_pso); args_dirty_all(); g_args_hull = 1; encode_args(ce, hs, 3, 0); g_args_hull = 0;\n    enc_c_args(ce, g_idx, 24); enc_c_args(ce, g_cap_buf, 25); enc_c_args(ce, g_out + lev_off, 26); enc_c_args(ce, g_out + patch_off, 27); enc_c_args(ce, g_out, 28); enc_c_args(ce, g_par, 29);\n    [ce setThreadgroupMemoryLength:((NSUInteger)ps * hs->tess_in_bytes + 15) & ~(NSUInteger)15 atIndex:0];\n    enc_c_dispatch(ce, MTLSizeMake(np, 1, 1), MTLSizeMake(threads, 1, 1));\n    // 3. the expansion kernel: per patch its factors -> entries in the list, the count into the draw's indirect arguments\n"
+      ]
+    ]
   }
 ]

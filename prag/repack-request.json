@@ -1,7 +1,6 @@
 {
-  "source_run": 49689774316,
-  "revision": "prag-geometry-coherent-v13",
-  "shader_recompile_count": 0,
-  "host_shader_rebuild": true,
-  "session_truncate": true
+  "source_run": 49696176758,
+  "revision": "prag-requiem-common-host-v14",
+  "shader_recompile": false,
+  "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51"
 }
