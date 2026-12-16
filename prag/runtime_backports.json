@@ -1358,5 +1358,34 @@
         "                    if (TARGET_OS_IPHONE) prag_seen_cursor = i; // resume the unfinished word, not the next one"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    unsigned start = TARGET_OS_IPHONE && words ? prag_seen_cursor % words : 0;\n    for (unsigned step = 0; step < words; step++) {\n        unsigned i = (start + step) % words;\n        uint32_t got = 0, typed_new = 0;",
+        "    // Collect ALL feedback before spending the bounded upload budget. Otherwise an early return\n    // starves the usage stamps for higher IDs and makes still-visible materials look idle.\n    for (unsigned i = 0; i < words; i++) {\n        uint32_t got = 0, typed_new = 0;"
+      ],
+      [
+        "        for (uint32_t bits = g_seen_todo[i] & ~(TARGET_OS_IPHONE ? prag_seen_failed[i] : 0u); bits; bits &= bits - 1) {",
+        "    }\n    unsigned start = TARGET_OS_IPHONE && words ? prag_seen_cursor % words : 0;\n    static uint64_t prag_unavailable, prag_family_retry, prag_last_report;\n    if (TARGET_OS_IPHONE && f >= prag_last_report + 300) {\n        prag_last_report = f;\n        MLOG(\"[prag-material] frame %llu retained storage retries %llu family retries %llu\", (unsigned long long)f, (unsigned long long)prag_unavailable, (unsigned long long)prag_family_retry);\n    }\n    for (unsigned step = 0; step < words; step++) {\n        unsigned i = (start + step) % words;\n        for (uint32_t bits = g_seen_todo[i] & ~(TARGET_OS_IPHONE ? prag_seen_failed[i] : 0u); bits; bits &= bits - 1) {"
+      ],
+      [
+        "            if (id_ < 0 || id_ >= g_ntreg || !g_treg[id_].ok || g_treg[id_].gone || (!g_treg[id_].view && !tex_storage_live(&g_treg[id_].t))) { g_seen_todo[i] &= ~(1u << b); continue; } // NOLINT(clang-analyzer-core.BitwiseShift): bits is nonzero, so ctz returns 0..31",
+        "            if (id_ < 0 || id_ >= g_ntreg || !g_treg[id_].ok || g_treg[id_].gone) { g_seen_todo[i] &= ~(1u << b); continue; }\n            // The registration is still live; absence of backing at this instant is not a successful upload.\n            // No upload budget is charged while the storage is unavailable. Never resurrect a finalized ID.\n            if (!g_treg[id_].view && !tex_storage_live(&g_treg[id_].t)) {\n                if (TARGET_OS_IPHONE) { prag_seen_failed[i] |= 1u << b; prag_unavailable++; }\n                else g_seen_todo[i] &= ~(1u << b);\n                continue;\n            }"
+      ],
+      [
+        "            g_treg[id_].evicted = 0;\n            if (!treg_fam_pool_ok(id_, (__bridge id<MTLTexture>)tv, g_treg[id_].t.serial)) continue;",
+        "            if (!treg_fam_pool_ok(id_, (__bridge id<MTLTexture>)tv, g_treg[id_].t.serial)) {\n                if (TARGET_OS_IPHONE) { g_seen_todo[i] |= 1u << b; prag_seen_failed[i] |= 1u << b; prag_family_retry++; }\n                continue;\n            }\n            g_treg[id_].evicted = 0;"
+      ],
+      [
+        "        pool_seen_retry(id_);\n        rr->used = g_tu_now;",
+        "        pool_seen_retry(id_);\n        rr->used = g_tu_now;\n        // Observe new dynamic handles as the replacement is streamed, not only on the next quiet probe.\n        pool_mark_warm(5);"
+      ],
+      [
+        "    g_sweep_last = g_tu_now;\n    uint32_t idle_ds = ((mp_lv && mp_cur >= 2) || bp >= 3) ? PKG_IDLE_CRIT_DS : PKG_IDLE_DS;",
+        "    g_sweep_last = g_tu_now;\n#if TARGET_OS_IPHONE\n    // A periodic sweep is useful on memory-constrained devices but is not a correctness requirement.\n    // Do not discard a usable material merely because 30 seconds have elapsed while the game is healthy.\n    // Both the physical allocation and process headroom must permit retention. OS pressure and the\n    // original residency budget still take priority; explicit idle-sweep overrides retain old semantics.\n    const char *prag_sweep_override = getenv(\"DM_NVN_TEX_EVICT_IDLE\");\n    if (!under_pressure && !prag_sweep_override && g_dev) {\n        uint64_t ws = g_dev.recommendedMaxWorkingSetSize, allocated = g_dev.currentAllocatedSize;\n        uint64_t room = os_proc_available_memory();\n        if (ws && allocated < (ws / 100ull) * 78ull && room >= (1ull << 30)) {\n            MLOG(\"[prag-material] idle sweep deferred: allocated %llu MiB / working set %llu MiB, process headroom %llu MiB\",\n                 (unsigned long long)(allocated >> 20), (unsigned long long)(ws >> 20), (unsigned long long)(room >> 20));\n            return;\n        }\n    }\n#endif\n    uint32_t idle_ds = ((mp_lv && mp_cur >= 2) || bp >= 3) ? PKG_IDLE_CRIT_DS : PKG_IDLE_DS;"
+      ]
+    ]
   }
 ]

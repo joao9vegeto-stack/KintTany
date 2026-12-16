@@ -1,6 +1,6 @@
 {
-  "source_run": 49736190074,
-  "revision": "prag-run25-draw-order-material-recovery-v21",
+  "source_run": 49741954261,
+  "revision": "prag-run26-material-feedback-residency-v22",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -20,5 +20,11 @@
   "guest_draw_barriers_default": true,
   "material_failed_retry_window": 8,
   "adaptive_idle_cache": true,
-  "overlap_lookup_fix": true
+  "overlap_lookup_fix": true,
+  "tested_run25_commit": "0030566ef36559a46fa02eb011333dfa16d44261",
+  "material_feedback_before_budget": true,
+  "material_unavailable_retry": true,
+  "material_family_retry": true,
+  "idle_sweep_headroom_mib": 1024,
+  "idle_sweep_allocation_percent": 78
 }
