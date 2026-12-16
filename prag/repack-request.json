@@ -1,6 +1,6 @@
 {
-  "source_run": 49741954261,
-  "revision": "prag-run26-material-feedback-residency-v22",
+  "source_run": 49751170062,
+  "revision": "prag-run27-mdx-uniform-order-v23",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -26,5 +26,9 @@
   "material_unavailable_retry": true,
   "material_family_retry": true,
   "idle_sweep_headroom_mib": 1024,
-  "idle_sweep_allocation_percent": 78
+  "idle_sweep_allocation_percent": 78,
+  "tested_run26_commit": "2a4ec053d60e917d4bbfd90451e7deca4f91b781",
+  "mdx_intervening_uniform_guard": true,
+  "mdx_mesh_single_lookup": true,
+  "mdx_sparse_generation_retry": true
 }

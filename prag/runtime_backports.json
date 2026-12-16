@@ -1387,5 +1387,31 @@
         "    g_sweep_last = g_tu_now;\n#if TARGET_OS_IPHONE\n    // A periodic sweep is useful on memory-constrained devices but is not a correctness requirement.\n    // Do not discard a usable material merely because 30 seconds have elapsed while the game is healthy.\n    // Both the physical allocation and process headroom must permit retention. OS pressure and the\n    // original residency budget still take priority; explicit idle-sweep overrides retain old semantics.\n    const char *prag_sweep_override = getenv(\"DM_NVN_TEX_EVICT_IDLE\");\n    if (!under_pressure && !prag_sweep_override && g_dev) {\n        uint64_t ws = g_dev.recommendedMaxWorkingSetSize, allocated = g_dev.currentAllocatedSize;\n        uint64_t room = os_proc_available_memory();\n        if (ws && allocated < (ws / 100ull) * 78ull && room >= (1ull << 30)) {\n            MLOG(\"[prag-material] idle sweep deferred: allocated %llu MiB / working set %llu MiB, process headroom %llu MiB\",\n                 (unsigned long long)(allocated >> 20), (unsigned long long)(ws >> 20), (unsigned long long)(room >> 20));\n            return;\n        }\n    }\n#endif\n    uint32_t idle_ds = ((mp_lv && mp_cur >= 2) || bp >= 3) ? PKG_IDLE_CRIT_DS : PKG_IDLE_DS;"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    uint64_t lo = ~0ull, hi = 0;   // the hull of the records and counts taken, for the uniform update check\n    #define MDX_TAKE",
+        "    uint64_t lo = ~0ull, hi = 0;   // the hull of the records and counts taken, for the uniform update check\n    // Remember updates crossed by the lookahead: a later draw can name a record not yet in the hull.\n    // Stop before collecting that draw rather than snapshotting its pre-update contents.\n    struct { uint64_t lo, hi; } prag_mdx_ub[64]; unsigned prag_mdx_nub = 0;\n    #define MDX_TAKE"
+      ],
+      [
+        "                if (hit) { g_mdx_stop = p; break; } continue; }\n            p_draw dt; p_draw_idx it; const p_draw *d = h.op == OP_DRAW ? draw_rec(a, h.size, &dt) : NULL; const p_draw_idx *x = h.op == OP_DRAW_IDX ? draw_idx_rec(a, h.size, &it) : NULL;\n            if (d && d->prim == DM_PRIM_MESH_TASKS && d->ind) MDX_TAKE(d->ind, d->ind, DMSH_MESH_GRID, 0);",
+        "                if (hit) { g_mdx_stop = p; break; }\n                if (TARGET_OS_IPHONE && n) {\n                    if (prag_mdx_nub == 64 || n > UINT64_MAX - d) { g_mdx_stop = p; break; }\n                    prag_mdx_ub[prag_mdx_nub].lo = d; prag_mdx_ub[prag_mdx_nub++].hi = d + n;\n                }\n                continue; }\n            p_draw dt; p_draw_idx it; const p_draw *d = h.op == OP_DRAW ? draw_rec(a, h.size, &dt) : NULL; const p_draw_idx *x = h.op == OP_DRAW_IDX ? draw_idx_rec(a, h.size, &it) : NULL;\n            if (TARGET_OS_IPHONE && prag_mdx_nub) {\n                int mesh = d && d->prim == DM_PRIM_MESH_TASKS && d->ind;\n                int mdi = d && mdx_wanted(d, NULL), mdii = x && mdx_wanted(NULL, x);\n                if (mesh || mdi || mdii) {\n                    uint64_t rec = (mesh || mdi) ? d->ind : x->ind, cnt = mesh ? 0 : mdi ? d->mdi_cnt : x->mdi_cnt;\n                    unsigned bytes = mesh ? 8 : mdi ? 16 : 20; int hit = rec > UINT64_MAX - bytes || (cnt && cnt > UINT64_MAX - 4);\n                    for (unsigned k = 0; k < prag_mdx_nub && !hit; k++) {\n                        uint64_t u = prag_mdx_ub[k].lo, v = prag_mdx_ub[k].hi;\n                        hit = (rec < v && u < rec + bytes) || (cnt && cnt < v && u < cnt + 4);\n                    }\n                    if (hit) break; // this record must be captured on demand, after the earlier update\n                }\n            }\n            if (d && d->prim == DM_PRIM_MESH_TASKS && d->ind) MDX_TAKE(d->ind, d->ind, DMSH_MESH_GRID, 0);"
+      ],
+      [
+        "    for (int k = 0; k < nq; k++) { mdx_ent *e = q[k].e; void *mb; uint64_t mo, rg, cg;\n        if (!mtl_gpu_addr(e->ind, 4 * (q[k].words ? q[k].words : 2), &mb, &mo, &rg) || !mtl_gpu_addr(e->cnt, 4, &mb, &mo, &cg)) continue;",
+        "    for (int k = 0; k < nq; k++) { mdx_ent *e = q[k].e; void *mb; uint64_t mo, rg, cg = 0;\n        // Upstream MDX: a 1D mesh job consumes {count, first} from rec, never cnt.\n        // A second lookup of the same sparse address is redundant and can reject an otherwise valid job.\n        if (!mtl_gpu_addr(e->ind, 4 * (q[k].words ? q[k].words : 2), &mb, &mo, &rg) || (q[k].words && !mtl_gpu_addr(e->cnt, 4, &mb, &mo, &cg))) continue;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "        if (!had) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        if (!ind) {",
+        "        if (!had) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        // Mapping generation can change during snapshot encoding. Retry once only on that transition;\n        // do not reuse a stale address or stall the GPU waiting for an absent page.\n        if (TARGET_OS_IPHONE && !ind && prag_mdx_sparse_gen != nvn_sparse_gen()) {\n            g_mdx_epoch++; mdx_run(dw, NULL);\n            if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0;\n            static uint64_t recovered, failed; if (ind) recovered++; else failed++;\n            uint64_t total = recovered + failed;\n            if (total == 1 || !(total & (total - 1))) MLOG(\"[prag-mesh] generation-change retry recovered %llu failed %llu\", (unsigned long long)recovered, (unsigned long long)failed);\n        }\n        if (!ind) {"
+      ]
+    ]
   }
 ]
