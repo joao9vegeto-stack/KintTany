@@ -1204,5 +1204,38 @@
         "    if (ps && ps.maxTotalThreadgroupsPerMeshGrid == 0) { MLOG(\"[RED] mesh pipeline %s has zero maxTotalThreadgroupsPerMeshGrid\", ms->key); return nil; }\n    if (ps) { if (m4) { g_mtk_built++; arch_harvest(m4, 0); } else g_mtk_dev++; }\n    if (ps && TARGET_OS_IPHONE && (!strcmp(ms->key,\"5aab38bb5ba67ef7_b\") || !strcmp(ms->key,\"765e6d9d2588ce70_b\"))) MLOG(\"[prag-run20] rebuilt whole mesh PSO %s; max groups %lu\", ms->key, (unsigned long)ps.maxTotalThreadgroupsPerMeshGrid);\n    return ps;"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "static int ubd_sbuf_addr_hit(uint64_t addr) {\n    if (!addr) return 0;\n    uint64_t plo = 0, phi = 0;\n    // Unknown span cannot establish that deferred writes are independent.\n    if (!mtl_pool_span(addr, &plo, &phi) || phi <= addr) return TARGET_OS_IPHONE ? g_nubd != 0 : 0;\n    if (ubd_hits(addr, phi)) return 1;\n    if (!nvn_sparse_alias(addr, phi)) return 0;\n    // A deferred destination outside the sparse reservations and all\n    // their backing cannot overlap this virtual storage binding.\n    for (int i = 0; i < g_nubd; i++)\n        if (nvn_sparse_read_alias(g_ubd[i].lo, g_ubd[i].hi)) return 1;\n    return 0;\n}\n",
+        "// Station audit candidate: account for both directions of sparse aliases.\nstatic int prag_ubd_range_hit(uint64_t lo, uint64_t hi) {\n    if (hi <= lo) return g_nubd != 0;\n    if (ubd_hits(lo, hi)) return 1;\n    if (!nvn_sparse_read_alias(lo, hi)) return 0;\n    for (int i = 0; i < g_nubd; i++)\n        if (nvn_sparse_read_alias(g_ubd[i].lo, g_ubd[i].hi)) return 1;\n    return 0;\n}\nstatic int ubd_sbuf_addr_hit(uint64_t addr) {\n    if (!addr) return 0;\n    uint64_t plo = 0, phi = 0;\n    if (!mtl_pool_span(addr, &plo, &phi) || phi <= addr) return TARGET_OS_IPHONE ? g_nubd != 0 : 0;\n    return prag_ubd_range_hit(addr, phi);\n}\n"
+      ],
+      [
+        "        if (u->size) { if (ubd_hits(u->addr, u->addr + u->size)) return 1; }\n        else if (ubd_sbuf_addr_hit(u->addr)) return 1;\n    }\n    else if (b->kind == NVN_RB_UBOP) { if (u->size && ubd_hits(u->addr, u->addr + u->size)) return 1; }",
+        "        if (u->size) { if (prag_ubd_range_hit(u->addr, u->size > UINT64_MAX-u->addr ? 0 : u->addr + u->size)) return 1; }\n        else if (ubd_sbuf_addr_hit(u->addr)) return 1;\n    }\n    else if (b->kind == NVN_RB_UBOP) { if (u->size && prag_ubd_range_hit(u->addr, u->size > UINT64_MAX-u->addr ? 0 : u->addr + u->size)) return 1; }"
+      ],
+      [
+        "    if (TARGET_OS_IPHONE && sh->has_unk_buf) { sh->ubsc_ver = 0; return ubd_conflict_sh_(sh, st); }",
+        "    if (TARGET_OS_IPHONE && (sh->has_unk_buf || (g_nubd && nvn_sparse_gen()))) { sh->ubsc_ver = 0; return ubd_conflict_sh_(sh, st); }"
+      ],
+      [
+        "if ((vs && vs->has_unk_buf) || (fs && fs->has_unk_buf)) return ubd_conflict_slow(pr, dw, di);",
+        "if ((vs && vs->has_unk_buf) || (fs && fs->has_unk_buf) || (g_nubd && nvn_sparse_gen())) return ubd_conflict_slow(pr, dw, di);"
+      ],
+      [
+        "        __unsafe_unretained id<MTLBuffer> b = nil; arena_at at = arena_take_u(DMSH_LOOP_BYTES, &b);\n        uint32_t hit = UINT32_MAX;",
+        "        int station_sdf = TARGET_OS_IPHONE && !strcmp(cs->key, \"a39d5e8748386dea_b\");\n        size_t loop_bytes = station_sdf ? 64 : DMSH_LOOP_BYTES;\n        __unsafe_unretained id<MTLBuffer> b = nil; arena_at at = arena_take_u(loop_bytes, &b);\n        if (station_sdf) memset(at.cpu, 0, loop_bytes);\n        uint32_t hit = UINT32_MAX;"
+      ],
+      [
+        "    uint32_t site = *slot;\n    if (site != UINT32_MAX) {",
+        "    uint32_t site = *slot;\n    // Extra diagnostic words are allocated only for the matching SDF ABI; read only after fence completion.\n    if (TARGET_OS_IPHONE && !strcmp(cs->key, \"a39d5e8748386dea_b\") && site != UINT32_MAX && slot[1] == 3u) {\n        MLOG(\"[prag-station] SDF cap fence %llu site %u queue512=%u queue513=%u limit=%u cursor=%u bound_offset=%u bound_end=%u guard=%u group=%u,%u,%u lane=%u valid_mask=%u\", (unsigned long long)fence, site, slot[2], slot[3], slot[4], slot[5], slot[6], slot[7], slot[8], slot[9], slot[10], slot[11], slot[12], slot[13]);\n    }\n    if (site != UINT32_MAX) {"
+      ],
+      [
+        "    if (TARGET_OS_IPHONE && (cs->rf.loop_sites >= 8 || atomic_load(&cs->loop_reported))) rq_isolate = 1;",
+        "    if (TARGET_OS_IPHONE && !strcmp(cs->key, \"a39d5e8748386dea_b\")) {\n        static unsigned station_sdf_dispatches; unsigned k = ++station_sdf_dispatches;\n        if (k == 1 || k % 512 == 0) MLOG(\"[prag-station] SDF dispatch %u fence %llu grid %ux%ux%u indirect %#llx\", k, (unsigned long long)atomic_load(&g_fence), dp->x, dp->y, dp->z, (unsigned long long)dp->ind);\n    }\n    if (TARGET_OS_IPHONE && (cs->rf.loop_sites >= 8 || atomic_load(&cs->loop_reported))) rq_isolate = 1;"
+      ]
+    ]
   }
 ]
