@@ -1413,5 +1413,23 @@
         "        if (!had) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        // Mapping generation can change during snapshot encoding. Retry once only on that transition;\n        // do not reuse a stale address or stall the GPU waiting for an absent page.\n        if (TARGET_OS_IPHONE && !ind && prag_mdx_sparse_gen != nvn_sparse_gen()) {\n            g_mdx_epoch++; mdx_run(dw, NULL);\n            if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0;\n            static uint64_t recovered, failed; if (ind) recovered++; else failed++;\n            uint64_t total = recovered + failed;\n            if (total == 1 || !(total & (total - 1))) MLOG(\"[prag-mesh] generation-change retry recovered %llu failed %llu\", (unsigned long long)recovered, (unsigned long long)failed);\n        }\n        if (!ind) {"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "#include \"nvn_geometry.inc\"",
+        "// The mesh pipeline is defined before the plain draw's depth-safety helper.\nstatic int pm_depth_late(NvProg *pr, int early_read_only);\nstatic int prag_depth_safe_marks(void) {\n    static int v = -1;\n    if (v < 0) { const char *e = getenv(\"DM_PRAG_DEPTH_SAFE_MARKS\"); v = TARGET_OS_IPHONE && (!e || atoi(e) != 0); }\n    return v;\n}\n#include \"nvn_geometry.inc\""
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "    if (ts && ts->rf.pool && pool_mark_off()) k.pool_mark_off = 1;\n    k.sparse |= sbuf_sparse_need_sh(ts, 3);",
+        "    if (ts && ts->rf.pool && pool_mark_off()) k.pool_mark_off = 1;\n    // Read-mark atomics change Apple's depth interpolation when early tests are unavailable.\n    // Plain draws can issue a second non-writing marking draw; mesh draws cannot safely be\n    // repeated (task/mesh may write storage or use the indirect grid). Keep their depth path\n    // identical to steady frames, instead of toggling between the two numerical paths.\n    // The existing key/archives already encode the mark-off specialization.\n    if (prag_depth_safe_marks() && !k.pool_mark_off && pm_depth_late(raster, pso_early_read_only(fs))) {\n        k.pool_mark_off = 1;\n        static uint64_t n; uint64_t hit = ++n;\n        if (hit == 1 || !(hit & (hit - 1))) MLOG(\"[prag-depth] native mesh late-depth marks suppressed %llu times frame %llu fragment %s depth func %u write %u\", (unsigned long long)hit, (unsigned long long)atomic_load(&g_cur_frame), fs ? fs->key : \"-\", (unsigned)S.ds.df, (unsigned)S.ds.dw);\n    }\n    k.sparse |= sbuf_sparse_need_sh(ts, 3);"
+      ]
+    ]
   }
 ]
