@@ -1,0 +1,18 @@
+[
+  [
+    "static int ubd_sbuf_addr_hit(uint64_t addr) {\n    if (!addr) return 0;\n    uint64_t plo = 0, phi = 0;\n    // Unknown span cannot establish that deferred writes are independent.\n    if (!mtl_pool_span(addr, &plo, &phi) || phi <= addr) return TARGET_OS_IPHONE ? g_nubd != 0 : 0;\n    if (ubd_hits(addr, phi)) return 1;\n    if (!nvn_sparse_alias(addr, phi)) return 0;\n    // A deferred destination outside the sparse reservations and all\n    // their backing cannot overlap this virtual storage binding.\n    for (int i = 0; i < g_nubd; i++)\n        if (nvn_sparse_read_alias(g_ubd[i].lo, g_ubd[i].hi)) return 1;\n    return 0;\n}\n",
+    "// Station audit candidate: account for both directions of sparse aliases.\nstatic int prag_ubd_range_hit(uint64_t lo, uint64_t hi) {\n    if (hi <= lo) return g_nubd != 0;\n    if (ubd_hits(lo, hi)) return 1;\n    if (!nvn_sparse_read_alias(lo, hi)) return 0;\n    for (int i = 0; i < g_nubd; i++)\n        if (nvn_sparse_read_alias(g_ubd[i].lo, g_ubd[i].hi)) return 1;\n    return 0;\n}\nstatic int ubd_sbuf_addr_hit(uint64_t addr) {\n    if (!addr) return 0;\n    uint64_t plo = 0, phi = 0;\n    if (!mtl_pool_span(addr, &plo, &phi) || phi <= addr) return TARGET_OS_IPHONE ? g_nubd != 0 : 0;\n    return prag_ubd_range_hit(addr, phi);\n}\n"
+  ],
+  [
+    "        if (u->size) { if (ubd_hits(u->addr, u->addr + u->size)) return 1; }\n        else if (ubd_sbuf_addr_hit(u->addr)) return 1;\n    }\n    else if (b->kind == NVN_RB_UBOP) { if (u->size && ubd_hits(u->addr, u->addr + u->size)) return 1; }",
+    "        if (u->size) { if (prag_ubd_range_hit(u->addr, u->size > UINT64_MAX-u->addr ? 0 : u->addr + u->size)) return 1; }\n        else if (ubd_sbuf_addr_hit(u->addr)) return 1;\n    }\n    else if (b->kind == NVN_RB_UBOP) { if (u->size && prag_ubd_range_hit(u->addr, u->size > UINT64_MAX-u->addr ? 0 : u->addr + u->size)) return 1; }"
+  ],
+  [
+    "    if (TARGET_OS_IPHONE && sh->has_unk_buf) { sh->ubsc_ver = 0; return ubd_conflict_sh_(sh, st); }",
+    "    if (TARGET_OS_IPHONE && (sh->has_unk_buf || (g_nubd && nvn_sparse_gen()))) { sh->ubsc_ver = 0; return ubd_conflict_sh_(sh, st); }"
+  ],
+  [
+    "if ((vs && vs->has_unk_buf) || (fs && fs->has_unk_buf)) return ubd_conflict_slow(pr, dw, di);",
+    "if ((vs && vs->has_unk_buf) || (fs && fs->has_unk_buf) || (g_nubd && nvn_sparse_gen())) return ubd_conflict_slow(pr, dw, di);"
+  ]
+]

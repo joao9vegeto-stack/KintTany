@@ -1,0 +1,103 @@
+name: Prag2iOS - Station GPU root-cause audit
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['.github/workflows/prag-station-audit.yml', 'prag/station_audit/**']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-station-audit-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  shader-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install zstandard
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-shard-[0-3]
+          run-id: '49495491902'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/station-shards
+      - name: Match shader cohorts to verified original CAS and reconstruct atomic and binding evidence
+        run: python -u prag/station_audit/audit.py shaders "$RUNNER_TEMP/station-shards" "$RUNNER_TEMP/station-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: station-shader-evidence
+          path: ${{ runner.temp }}/station-evidence
+          if-no-files-found: warn
+          retention-days: 14
+  host-regression:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      GAME: 010015100B514000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check out exact Run20 engine and verify candidate against failing baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/station-host"
+          git init -q "$RUNNER_TEMP/engine"
+          git -C "$RUNNER_TEMP/engine" fetch --depth=1 https://github.com/seedds/nxnative.git 924c55ab992f435b337d79b06f4272b6b472cb35
+          git -C "$RUNNER_TEMP/engine" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/engine" rev-parse HEAD)" = 924c55ab992f435b337d79b06f4272b6b472cb35
+          python -m py_compile prag/station_audit/audit.py
+          python -u prag/station_audit/audit.py host "$RUNNER_TEMP/engine" "$RUNNER_TEMP/station-host"
+      - name: Compile affected host test targets and execute CPU-only regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/engine/dm/gfx/tests"
+          make GAME="$GAME" -j3 t_binding_lists t_scan_cache t_loop_state t_dispatch_barrier t_serial_owner t_sparse_pool_cache t_pool_retire t_tbuf_live t_sparse_layout t_refl t_pso_pending t_rec_draws 2>&1 | tee "$RUNNER_TEMP/station-host/compile.log"
+          for t in t_sparse_layout t_refl t_pso_pending t_rec_draws; do
+            "./$t" 2>&1 | tee "$RUNNER_TEMP/station-host/$t.log"
+          done
+          echo "GPU-dependent tests compiled only: hosted Macs do not guarantee Metal 4. Physical iOS verification remains mandatory." | tee "$RUNNER_TEMP/station-host/device-limit.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: station-host-regression
+          path: ${{ runner.temp }}/station-host
+          if-no-files-found: warn
+          retention-days: 14
+  sdf-offline:
+    needs: shader-evidence
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: station-shader-evidence
+          path: ${{ runner.temp }}/station-evidence
+      - run: python -u prag/station_audit/audit.py sdf "$RUNNER_TEMP/station-evidence" "$RUNNER_TEMP/station-sdf"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: station-sdf-offline
+          path: ${{ runner.temp }}/station-sdf
+          if-no-files-found: warn
