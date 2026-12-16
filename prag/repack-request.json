@@ -1,7 +1,8 @@
 {
   "source_run": 49696176758,
-  "revision": "prag-run19-sparse-alias-indirect-grid-v15",
+  "revision": "prag-run20-station-resource-epochs-fresh-pso-v16",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
-  "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a"
+  "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
+  "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9"
 }

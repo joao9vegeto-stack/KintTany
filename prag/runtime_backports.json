@@ -1154,5 +1154,55 @@
         "    if (site != UINT32_MAX) {\n        unsigned hits = (unsigned)atomic_fetch_add(&cs->loop_reported, 1) + 1;\n        if (hits == 1 || hits % 120 == 0)\n            MLOG(\"[RED] loop cap hit: submission %llu, kernel %s, loop site %u (hit %u; cause open)\",\n                 (unsigned long long)fence, cs->key, site, hits);\n    }"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "static id<MTLComputePipelineState> cps_new(id<MTLFunction> f, NSError **e) { return cps_new_b(f, 0, e); }",
+        "static id<MTLComputePipelineState> cps_new(id<MTLFunction> f, NSError **e) { return cps_new_b(f, 0, e); }\n// Loose queue overrides must execute their current Metal functions, not a prior device PSO.\n// Both prewarm and first-use dispatch take this path; g_cps still caches by shader and specialization.\nstatic id<MTLComputePipelineState> prag_cps_new(NvShader *cs, int off, NSError **e) {\n    if (TARGET_OS_IPHONE && (!strcmp(cs->key,\"251426e9d44fd558_b\") || !strcmp(cs->key,\"12a52b683eec95c1_b\") || !strcmp(cs->key,\"8c48c7ffd257c63d_b\") || !strcmp(cs->key,\"a39d5e8748386dea_b\") || !strcmp(cs->key,\"9cbd1ee02dae9f36_b\"))) {\n        uint64_t t = bp_now(); id<MTLComputePipelineState> ps = dev_cps(fn_dev_b(cs->fn, off), e);\n        if (ps) { atomic_fetch_add(&g_cps_built, 1); atomic_fetch_add(&g_cps_build_ns, bp_now()-t); MLOG(\"[prag-run20] fresh compute PSO %s constants %#x (archive bypass)\", cs->key, off); }\n        return ps;\n    }\n    return cps_new_b(cs->fn, off, e);\n}"
+      ],
+      [
+        "id ps = cs ? cps_new_b(cs->fn, FN_OFF_BORDER | FN_OFF_SPARSE, &e) : nil;",
+        "id ps = cs ? prag_cps_new(cs, FN_OFF_BORDER | FN_OFF_SPARSE, &e) : nil;"
+      ],
+      [
+        "ps = cps_new_b(cs->fn, off, &e);",
+        "ps = prag_cps_new(cs, off, &e);"
+      ],
+      [
+        "        if (!u->addr || !u->size || (u->addr & 3) || u->size / 4 > INT32_MAX) continue;\n        void *mb; uint64_t mo = 0, gpu = 0, blen = 0;",
+        "        if (!u->addr || !u->size || (u->addr & 3) || u->size / 4 > INT32_MAX) continue;\n        // A contiguous buffer at pipeline selection does not establish that it will still be contiguous at argument encoding.\n        // Keep the page-table specialization live across streaming remaps (including the physical side).\n        if (TARGET_OS_IPHONE && u->size <= UINT64_MAX-u->addr && nvn_sparse_read_alias(u->addr, u->addr+u->size)) return 1;\n        void *mb; uint64_t mo = 0, gpu = 0, blen = 0;"
+      ],
+      [
+        "    rec_commit(g_cb, o, end); g_cbgen++;",
+        "    rec_commit(g_cb, o, end); g_cbgen++;\n    // The next segment must never reuse a GPU-visible argument block whose raw table was sealed above.\n    if (TARGET_OS_IPHONE) args_dirty_all();"
+      ],
+      [
+        "static int mdx_find(uint64_t ind, uint64_t cnt, uint64_t *out) {   // → 1 when mdx_run has taken this draw (*out: its copy, or 0)\n    if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial) return 0;",
+        "static uint64_t prag_mdx_sparse_gen;\nstatic int mdx_find(uint64_t ind, uint64_t cnt, uint64_t *out) {   // → 1 when mdx_run has taken this draw (*out: its copy, or 0)\n    if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || (TARGET_OS_IPHONE && prag_mdx_sparse_gen != nvn_sparse_gen())) return 0;"
+      ],
+      [
+        "    if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || g_mdx_n > MDX_SLOTS / 4) { g_mdx_tag++; g_mdx_n = 0; g_mdx_ep = g_mdx_epoch; g_mdx_sub = g_sub_serial; g_mdx_wr = ~0ull; }",
+        "    uint64_t sparse_gen = nvn_sparse_gen();\n    if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || g_mdx_n > MDX_SLOTS / 4 || (TARGET_OS_IPHONE && prag_mdx_sparse_gen != sparse_gen)) { g_mdx_tag++; g_mdx_n = 0; g_mdx_ep = g_mdx_epoch; g_mdx_sub = g_sub_serial; g_mdx_wr = ~0ull; prag_mdx_sparse_gen = sparse_gen; }"
+      ],
+      [
+        "    if (!n || lo > UINT64_MAX - n || nvn_sparse_alias(lo, lo + n)) { g_drw_over = 1; return; }",
+        "    if (!n || lo > UINT64_MAX - n || nvn_sparse_read_alias(lo, lo + n)) { g_drw_over = 1; return; }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "        ps = arch_lookup(m4, 0, &from_run);   // a period of mesh pipelines alone is a p file (no vertex layout)\n        if (ps) {",
+        "        // These two mesh shaders were repeatedly present at failed station submissions; rebuild their whole pipelines once per launch.\n        int fresh = TARGET_OS_IPHONE && !g_pre_tool && (!strcmp(ms->key,\"5aab38bb5ba67ef7_b\") || !strcmp(ms->key,\"765e6d9d2588ce70_b\"));\n        if (!fresh) ps = arch_lookup(m4, 0, &from_run);   // a period of mesh pipelines alone is a p file (no vertex layout)\n        if (ps && ps.maxTotalThreadgroupsPerMeshGrid == 0) { MLOG(\"[prag-run20] rejected incomplete archived mesh pipeline %s\", ms->key); ps = nil; }\n        if (ps) {"
+      ],
+      [
+        "    if (ps) { if (m4) { g_mtk_built++; arch_harvest(m4, 0); } else g_mtk_dev++; }\n    return ps;",
+        "    if (ps && ps.maxTotalThreadgroupsPerMeshGrid == 0) { MLOG(\"[RED] mesh pipeline %s has zero maxTotalThreadgroupsPerMeshGrid\", ms->key); return nil; }\n    if (ps) { if (m4) { g_mtk_built++; arch_harvest(m4, 0); } else g_mtk_dev++; }\n    if (ps && TARGET_OS_IPHONE && (!strcmp(ms->key,\"5aab38bb5ba67ef7_b\") || !strcmp(ms->key,\"765e6d9d2588ce70_b\"))) MLOG(\"[prag-run20] rebuilt whole mesh PSO %s; max groups %lu\", ms->key, (unsigned long)ps.maxTotalThreadgroupsPerMeshGrid);\n    return ps;"
+      ]
+    ]
   }
 ]
