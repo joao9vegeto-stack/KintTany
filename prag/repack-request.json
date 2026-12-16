@@ -1,6 +1,6 @@
 {
-  "source_run": 49721396161,
-  "revision": "prag-run23-material-fairness-hot-attribution-v19",
+  "source_run": 49731461545,
+  "revision": "prag-run24-demand-rebind-mesh-retry-pass-budget-v20",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -11,5 +11,9 @@
   "sdf_workers_default": 4,
   "tested_run22_commit": "a608350d04190227dec76d07a467942deb2742d6",
   "material_prefetch_cap_mib": 2048,
-  "texture_probe_interval_frames": 10
+  "texture_probe_interval_frames": 10,
+  "tested_run23_commit": "024748587f0ac97e80ff0f55e08d5076a1d37bc1",
+  "cut_draws_default": 128,
+  "pass_split_draws_default": 512,
+  "gpu_profile_every": 121
 }

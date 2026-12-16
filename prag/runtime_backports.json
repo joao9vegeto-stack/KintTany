@@ -1291,5 +1291,39 @@
         "    // Keep the depth-safe mark split. A fresh read opens a five-frame discovery burst; avoid repeated\n    // late-depth duplicate draws on quiet frames, with an explicit interval override for comparison.\n    static int interval = -1;\n    if (interval < 0) { const char *e = getenv(\"DM_PRAG_MARK_INTERVAL\"); interval = TARGET_OS_IPHONE ? (e ? atoi(e) : 10) : 30; if (interval < 1 || interval > 30) interval = 10; }\n    if ((f % (uint64_t)interval) == 0)"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    if (!same || was_gone) fbc_gen_bump();\n    os_unfair_lock_unlock(&g_rmu);",
+        "    // A known material ID may now point to different storage or a newly live sparse pool.\n    // Keep its demand, but enqueue the *new* registration for full resolution, independent of probe cadence.\n    if (TARGET_OS_IPHONE && t && (!same || was_gone) && pool_seen(id_)) {\n        pool_seen_retry(id_);\n        rr->used = g_tu_now;\n    }\n    if (!same || was_gone) fbc_gen_bump();\n    os_unfair_lock_unlock(&g_rmu);"
+      ],
+      [
+        "            if (!tv || !tr) { if (TARGET_OS_IPHONE && g_treg[id_].t.pool && nvn_sparse_pool(g_treg[id_].t.pool)) pool_seen_retry(id_); continue; }",
+        "            if (!tv || !tr) {\n                // A sparse mapping note already requeues this ID when its storage changes.\n                // Retrying a still-unmapped texture in every submission burns the frame's upload budget.\n                // The pool walk still retries read IDs through its normal demand/registration path.\n                continue;\n            }"
+      ],
+      [
+        "    if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:120\";",
+        "    if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:121\";"
+      ],
+      [
+        "getenv(\"DM_NVN_CUT\"); v = e ? atoi(e) : 64;",
+        "getenv(\"DM_NVN_CUT\"); v = e ? atoi(e) : 128;"
+      ],
+      [
+        "getenv(\"DM_NVN_PASS_SPLIT\"); v = e ? atoi(e) : 256;",
+        "getenv(\"DM_NVN_PASS_SPLIT\"); v = e ? atoi(e) : 512;"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "        if (!mdx_find(dw->ind, dw->ind, &ind)) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        if (!ind) { RED_ONCE(154, \"DrawMeshTasksIndirect record at %#llx is in no memory pool: draw skipped\", (unsigned long long)dw->ind); return; }",
+        "        int had = mdx_find(dw->ind, dw->ind, &ind);\n        // A speculative prescan may have failed before a live span was available. A cached failure is not a valid snapshot.\n        // Re-resolve at the real draw; invalidate the tag as a unit (deleting a hash slot would break collision chains).\n        if (had && !ind) { g_mdx_epoch++; had = 0; }\n        if (!had) { mdx_run(dw, NULL); if (!mdx_find(dw->ind, dw->ind, &ind)) ind = 0; }\n        if (!ind) {\n            void nvn_vpool_note(uint64_t, char *, size_t); char nb[256] = \"\";\n            nvn_vpool_note(dw->ind, nb, sizeof nb);\n            static unsigned miss; unsigned n = ++miss;\n            if (n == 1 || !(n & (n - 1))) MLOG(\"[prag-mesh] unresolved indirect record %#llx at actual draw, count %u%s\", (unsigned long long)dw->ind, n, nb);\n            RED_ONCE(154, \"DrawMeshTasksIndirect record at %#llx is in no memory pool: draw skipped\", (unsigned long long)dw->ind); return;\n        }"
+      ]
+    ]
   }
 ]
