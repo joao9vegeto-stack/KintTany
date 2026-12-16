@@ -1237,5 +1237,14 @@
         "    if (TARGET_OS_IPHONE && !strcmp(cs->key, \"a39d5e8748386dea_b\")) {\n        static unsigned station_sdf_dispatches; unsigned k = ++station_sdf_dispatches;\n        if (k == 1 || k % 512 == 0) MLOG(\"[prag-station] SDF dispatch %u fence %llu grid %ux%ux%u indirect %#llx\", k, (unsigned long long)atomic_load(&g_fence), dp->x, dp->y, dp->z, (unsigned long long)dp->ind);\n    }\n    if (TARGET_OS_IPHONE && (cs->rf.loop_sites >= 8 || atomic_load(&cs->loop_reported))) rq_isolate = 1;"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "        NSUInteger gx = dp->x;\n        if (TARGET_OS_IPHONE && tg[0] == 32",
+        "        NSUInteger gx = dp->x;\n        // SDF is a work-stealing shader, with no grid-position inputs and no dispatch-size driver reads\n        // (verified against the original shader/reflection by sdf_station_trace.py).\n        // The guest's 128 persistent groups can oversubscribe an iPhone GPU; do not change any other grid.\n        if (TARGET_OS_IPHONE && tg[0] == 32 && tg[1] == 1 && tg[2] == 1 && dp->x == 128 && dp->y == 1 && dp->z == 1 &&\n            !strcmp(cs->key, \"a39d5e8748386dea_b\")) {\n            static int workers = -1, adaptive = -1;\n            if (workers < 0) {\n                const char *v = getenv(\"DM_PRAG_SDF_WORKERS\");\n                workers = v ? atoi(v) : 4;\n                if (workers != 1 && workers != 2 && workers != 4 && workers != 8 && workers != 16 && workers != 32 && workers != 64 && workers != 128) workers = 4;\n                adaptive = !v; // explicit override is an A/B control, not silently altered.\n            }\n            unsigned hits = (unsigned)atomic_load(&cs->loop_reported);\n            gx = (NSUInteger)workers;\n            if (adaptive && hits) gx = MIN(gx, hits >= 3 ? 1u : 2u);\n            static NSUInteger last; if (last != gx) {\n                MLOG(\"[prag-run22] SDF persistent grid 128 -> %lu groups, local 32; completed cap reports %u (DM_PRAG_SDF_WORKERS)\", (unsigned long)gx, hits);\n                last = gx;\n            }\n        }\n        if (TARGET_OS_IPHONE && tg[0] == 32"
+      ]
+    ]
   }
 ]

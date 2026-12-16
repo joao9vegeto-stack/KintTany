@@ -1,6 +1,6 @@
 {
   "source_run": 49696176758,
-  "revision": "prag-run21-audited-alias-sdf-cap-trace-v17",
+  "revision": "prag-run22-sdf-forward-progress-v18",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -8,5 +8,7 @@
   "targeted_shader_recompile": [
     "a39d5e8748386dea"
   ],
-  "audit_run": 49711437509
+  "audit_run": 49711437509,
+  "tested_run21_commit": "aaffefc8749eeaa4ad5a9be09b2f80b7a6c3e7b8",
+  "sdf_workers_default": 4
 }
