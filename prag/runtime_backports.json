@@ -1120,5 +1120,39 @@
         "    // the shared compute / copy encoder, as dispatch(): a texture upload or upgrade encode_args needs lands in this same open encoder\n    id<MTL4ComputeCommandEncoder> ce = (id<MTL4ComputeCommandEncoder>)dispatch_enc();\n    enc_c_pso(ce, hs->geo_pso); args_dirty_all(); g_args_hull = 1; encode_args(ce, hs, 3, 0); g_args_hull = 0;\n    enc_c_args(ce, g_idx, 24); enc_c_args(ce, g_cap_buf, 25); enc_c_args(ce, g_out + lev_off, 26); enc_c_args(ce, g_out + patch_off, 27); enc_c_args(ce, g_out, 28); enc_c_args(ce, g_par, 29);\n    [ce setThreadgroupMemoryLength:((NSUInteger)ps * hs->tess_in_bytes + 15) & ~(NSUInteger)15 atIndex:0];\n    enc_c_dispatch(ce, MTLSizeMake(np, 1, 1), MTLSizeMake(threads, 1, 1));\n    // 3. the expansion kernel: per patch its factors -> entries in the list, the count into the draw's indirect arguments\n"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "if (!size || lo > UINT64_MAX-size || nvn_sparse_alias(lo, lo + size)) { a->unknown=1; return; }",
+        "// Both the virtual range and its physical backing can alias another GPU buffer.\n    if (!size || lo > UINT64_MAX-size || nvn_sparse_read_alias(lo, lo + size)) { a->unknown=1; return; }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "if (nvn_sparse_alias(rlo, rhi) || nvn_sparse_alias(wlo, whi)) { wlo = 0; whi = ~0ull; }",
+        "if (nvn_sparse_read_alias(rlo, rhi) || nvn_sparse_read_alias(wlo, whi)) { wlo = 0; whi = ~0ull; }"
+      ],
+      [
+        "static int end_alias = -1; if (end_alias < 0) end_alias = sw_mode(\"DM_NVN_END_ALIAS\", 0);",
+        "static int end_alias = -1; if (end_alias < 0) end_alias = sw_mode(\"DM_NVN_END_ALIAS\", TARGET_OS_IPHONE ? 1 : 0);"
+      ],
+      [
+        "if (g_nubd && ubd_conflict_cs(cs, dp->ind)) { g_ubd_conflicts++; ubd_land(); }",
+        "if (g_nubd && (dp->ind || ubd_conflict_cs(cs, dp->ind))) { g_ubd_conflicts++; ubd_land(); }"
+      ],
+      [
+        "    if (dp->ind) {   // The shader reads the group counts from c0 + 0x200: copy the GPU-written ones there first (Metal 4 orders nothing inside an encoder without a barrier)\n        if (g_c0_dim_buf) { [ce copyFromBuffer:(__bridge id<MTLBuffer>)ib sourceOffset:io toBuffer:g_c0_dim_buf destinationOffset:g_c0_dim_off size:12];\n            if (dm_sdk_ounce()) [ce copyFromBuffer:(__bridge id<MTLBuffer>)ib sourceOffset:io toBuffer:g_c0_dim_buf destinationOffset:g_c0_dim_off - DMSH_C0_DISPATCH + DMSH_C0_DISPATCH_NVN2 size:12];\n            [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch visibilityOptions:resource_vis()]; }\n        enc_c_dispatch_indirect(ce, ig, MTLSizeMake(tg[0], tg[1], tg[2]));",
+        "    if (dp->ind) {\n        // Run 19: freeze one GPU-written indirect grid for both Metal and the guest driver constants.\n        // Do not read the GPU data on the CPU, clamp the grid, or skip the dispatch.\n        __strong id<MTLBuffer> snap = nil; size_t so = arena_alloc(16, &snap);\n        MTL4VisibilityOptions av = resource_vis() | MTL4VisibilityOptionResourceAlias;\n        g_blit_alias = 1;\n        [ce barrierAfterEncoderStages:MTLStageDispatch | MTLStageBlit beforeEncoderStages:MTLStageBlit visibilityOptions:av];\n        [ce copyFromBuffer:(__bridge id<MTLBuffer>)ib sourceOffset:io toBuffer:snap destinationOffset:so size:12];\n        if (g_c0_dim_buf) {\n            [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageBlit visibilityOptions:av];\n            [ce copyFromBuffer:snap sourceOffset:so toBuffer:g_c0_dim_buf destinationOffset:g_c0_dim_off size:12];\n            if (dm_sdk_ounce()) [ce copyFromBuffer:snap sourceOffset:so toBuffer:g_c0_dim_buf destinationOffset:g_c0_dim_off - DMSH_C0_DISPATCH + DMSH_C0_DISPATCH_NVN2 size:12];\n        }\n        [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch visibilityOptions:av];\n        enc_c_dispatch_indirect(ce, snap.gpuAddress + so, MTLSizeMake(tg[0], tg[1], tg[2]));\n        // The private snapshot is not a guest range: keep a conservative dependency for the next op.\n        g_bw_lo[0] = 0; g_bw_hi[0] = ~0ull; g_bw_n = 1; g_blit_ops = MAX(g_blit_ops, 1);\n        static int said; if (!said++) MLOG(\"[prag-run19] coherent GPU indirect grid snapshot and bidirectional sparse alias ordering\");"
+      ],
+      [
+        "    if (site != UINT32_MAX && !atomic_exchange(&cs->loop_reported, 1))\n        MLOG(\"[RED] loop cap hit: submission %llu, kernel %s, loop site %u (loop_sites in its reflection; cause open)\",\n             (unsigned long long)fence, cs->key, site);",
+        "    if (site != UINT32_MAX) {\n        unsigned hits = (unsigned)atomic_fetch_add(&cs->loop_reported, 1) + 1;\n        if (hits == 1 || hits % 120 == 0)\n            MLOG(\"[RED] loop cap hit: submission %llu, kernel %s, loop site %u (hit %u; cause open)\",\n                 (unsigned long long)fence, cs->key, site, hits);\n    }"
+      ]
+    ]
   }
 ]
