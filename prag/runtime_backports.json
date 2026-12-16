@@ -1444,5 +1444,55 @@
         "    if (v < 0) { const char *e = getenv(\"DM_NVN_DISPATCH_BARRIER\"); v = e && !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_DISPATCH_BARRIER\", 0) : (e ? strcmp(e, \"full\") != 0 : !TARGET_OS_IPHONE);"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "NvShader *ts, *ms; uint32_t first, count; uint64_t ind, ind_rec; } g_mtk;",
+        "NvShader *ts, *ms; NvProg *program; uint32_t first, count; uint64_t ind, ind_rec; } g_mtk;"
+      ],
+      [
+        "g_mtk.on = 1; g_mtk.miss = 0; g_mtk.ts = ts; g_mtk.ms = ms; g_mtk.first = first; g_mtk.count = count;",
+        "g_mtk.on = 1; g_mtk.miss = 0; g_mtk.ts = ts; g_mtk.ms = ms; g_mtk.program = pr; g_mtk.first = first; g_mtk.count = count;"
+      ],
+      [
+        "g_geo_program = nil; g_mtk.on = 0;\n    if (g_mtk.miss) { g_mtk_wait++; return; }\n    swrite_note(pr);",
+        "g_geo_program = nil; g_mtk.on = 0; g_mtk.program = nil;\n    if (g_mtk.miss) { g_mtk_wait++; return; }"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    if (!(g_pass_vdraws && (w & 1))) return;",
+        "    // Task/mesh writes may race earlier mesh reads even without a separate guest barrier.\n    // Vertex-stage barriers cannot order object/mesh execution. End only the affected pass.\n    if (TARGET_OS_IPHONE && merged && (w & 4) && g_pass_vdraws) {\n        static uint64_t n; n++; if (n == 1 || !(n & (n - 1))) MLOG(\"[prag-mesh-hazard] pre-raster writer after earlier draws: pass split %llu times\", (unsigned long long)n);\n        rp_end(); return;\n    }\n    if (!(g_pass_vdraws && (w & 1))) return;"
+      ],
+      [
+        "__unsafe_unretained NvProg *pr = g_geo_program ? g_geo_program : (bound_pr ?: PROG_GET(S.prog));",
+        "__unsafe_unretained NvProg *pr = g_geo_program ? g_geo_program : (bound_pr ?: PROG_GET(S.prog));\n    // Raster state/PSO uses the pixel-only stand-in, but resource dependencies must include the original object and mesh stages.\n    __unsafe_unretained NvProg *hazard_pr = g_mtk.on && g_mtk.program ? g_mtk.program : pr;"
+      ],
+      [
+        "if (!g_enc) lc_take(pr);   // waiting clears: this pass's load actions, or landed before it when conflicting (see lc_take)\n        else lc_resolve_prog(pr);",
+        "if (!g_enc) lc_take(hazard_pr);   // waiting clears: this pass's load actions, or landed before it when conflicting (see lc_take)\n        else lc_resolve_prog(hazard_pr);"
+      ],
+      [
+        "int rt_sampled = g_rt_merged && draw_samples_rt(pr); g_samples_fb_left = 0;\n    if (!rt_sampled) rt_sub_check(pr);",
+        "int rt_sampled = g_rt_merged && draw_samples_rt(hazard_pr); g_samples_fb_left = 0;\n    if (!rt_sampled) rt_sub_check(hazard_pr);"
+      ],
+      [
+        "if (__builtin_expect(g_enc && pr && pr->c_sw != 1 && (g_pass_order || g_pass_vdraws), 0)) order_draw(pr, g_sm_pass || g_geo_mesh.on || g_mtk.on);",
+        "if (__builtin_expect(g_enc && hazard_pr && hazard_pr->c_sw != 1 && (g_pass_order || g_pass_vdraws), 0)) order_draw(hazard_pr, g_sm_pass || g_geo_mesh.on || g_mtk.on);"
+      ],
+      [
+        "if (g_enc && g_sm_pass && draw_samples_rt(pr))",
+        "if (g_enc && g_sm_pass && draw_samples_rt(hazard_pr))"
+      ],
+      [
+        "if (__builtin_expect(pr && pr->c_sw != 1, 0)) swrite_note(pr);\n    if (__builtin_expect(!g_pass_late_res, 0)) order_note(pr);",
+        "if (__builtin_expect(hazard_pr && hazard_pr->c_sw != 1, 0)) swrite_note(hazard_pr);\n    if (__builtin_expect(!g_pass_late_res, 0)) order_note(hazard_pr);"
+      ]
+    ]
   }
 ]

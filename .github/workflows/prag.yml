@@ -200,7 +200,7 @@ jobs:
 
 
   repack:
-    name: Pragmata Run 28 full render and compute order relink
+    name: Pragmata native mesh original-program dependency relink
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
