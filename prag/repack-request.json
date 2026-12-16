@@ -1,6 +1,6 @@
 {
-  "source_run": 49769277371,
-  "revision": "prag-run28-mesh-depth-mark-guard-v24",
+  "source_run": 49879854079,
+  "revision": "prag-run29-full-order-v25",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -17,7 +17,7 @@
   "pass_split_draws_default": 512,
   "gpu_profile_every": 121,
   "tested_run24_commit": "2d2fbc946ed0b3215ca52b7d2c1510f29c3d999e",
-  "guest_draw_barriers_default": true,
+  "guest_draw_barriers_default": false,
   "material_failed_retry_window": 8,
   "adaptive_idle_cache": true,
   "overlap_lookup_fix": true,
@@ -32,5 +32,8 @@
   "mdx_mesh_single_lookup": true,
   "mdx_sparse_generation_retry": true,
   "tested_run27_commit": "a6cc058c0362d8ca86039c334eccd4cd16b7f2cd",
-  "mesh_late_depth_mark_guard": true
+  "mesh_late_depth_mark_guard": true,
+  "tested_run28_commit": "b8c99e2607f2414a60508a6adf3c815451dddfd7",
+  "full_render_order_default": true,
+  "full_dispatch_order_default": true
 }

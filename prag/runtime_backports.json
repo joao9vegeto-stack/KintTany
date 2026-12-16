@@ -1431,5 +1431,18 @@
         "    if (ts && ts->rf.pool && pool_mark_off()) k.pool_mark_off = 1;\n    // Read-mark atomics change Apple's depth interpolation when early tests are unavailable.\n    // Plain draws can issue a second non-writing marking draw; mesh draws cannot safely be\n    // repeated (task/mesh may write storage or use the indirect grid). Keep their depth path\n    // identical to steady frames, instead of toggling between the two numerical paths.\n    // The existing key/archives already encode the mark-off specialization.\n    if (prag_depth_safe_marks() && !k.pool_mark_off && pm_depth_late(raster, pso_early_read_only(fs))) {\n        k.pool_mark_off = 1;\n        static uint64_t n; uint64_t hit = ++n;\n        if (hit == 1 || !(hit & (hit - 1))) MLOG(\"[prag-depth] native mesh late-depth marks suppressed %llu times frame %llu fragment %s depth func %u write %u\", (unsigned long long)hit, (unsigned long long)atomic_load(&g_cur_frame), fs ? fs->key : \"-\", (unsigned)S.ds.df, (unsigned)S.ds.dw);\n    }\n    k.sparse |= sbuf_sparse_need_sh(ts, 3);"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "static int barrier_game(void) { static int v = -1; if (v < 0) { const char *e = getenv(\"DM_NVN_BARRIER\"); v = e && !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_BARRIER\", 0) : e ? !strcmp(e, \"game\") : (TARGET_OS_IPHONE ? 1 : DM_GAME_DRAW_BARRIERS_GAME); if (v == 1) MLOG(\"DM_NVN_BARRIER=game: draw passes are ordered by the game's own barriers (fragment work still has barriers between passes; vertex work may overlap the previous pass's fragments)\"); } return sw_on(v); }",
+        "static int barrier_game(void) { static int v = -1; if (v < 0) { const char *e = getenv(\"DM_NVN_BARRIER\"); v = e && !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_BARRIER\", 0) : e ? !strcmp(e, \"game\") : (TARGET_OS_IPHONE ? 0 : DM_GAME_DRAW_BARRIERS_GAME); if (TARGET_OS_IPHONE && !v) MLOG(\"[prag-order] full render-pass ordering: vertex, object, mesh, fragment and alias visibility; DM_NVN_BARRIER=game restores relaxed mode\"); if (v == 1) MLOG(\"DM_NVN_BARRIER=game: draw passes are ordered by the game's own barriers (fragment work still has barriers between passes; vertex work may overlap the previous pass's fragments)\"); } return sw_on(v); }"
+      ],
+      [
+        "    if (v < 0) { const char *e = getenv(\"DM_NVN_DISPATCH_BARRIER\"); v = e && !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_DISPATCH_BARRIER\", 0) : !(e && !strcmp(e, \"full\"));",
+        "    if (v < 0) { const char *e = getenv(\"DM_NVN_DISPATCH_BARRIER\"); v = e && !strncmp(e, \"ab\", 2) ? sw_mode(\"DM_NVN_DISPATCH_BARRIER\", 0) : (e ? strcmp(e, \"full\") != 0 : !TARGET_OS_IPHONE);"
+      ]
+    ]
   }
 ]
