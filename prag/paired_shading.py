@@ -67,13 +67,63 @@ def uv_endpoints(s,k):
     anchor='    float _'+str(u)+' = (prag_w'
     return s.replace(anchor,'    float prag_w = (*spvDescriptorSet0.fp_c8)._m0[17].w;\n'+anchor)
 
+AUDIT_VS='4b3a90969d075ca2'
+def capture_vertex(s):
+    # Distinct buckets for 256 vertex IDs. An atomic ticket selects just
+    # one writer per bucket even when an index is referenced multiple times.
+    for name in ('main0','main0_z'):
+        a='vertex main0_out '+name+'('
+        require(s.count(a)==1,name)
+        s=s.replace(a,a+'device uint* pv_raw [[buffer(12)]], uint pv_vid [[vertex_id]], ')
+    a='    out.m_39.w = _178;'
+    require(s.count(a)==3 and '[[buffer(12)]]' in s,AUDIT_VS)
+    return s.replace(a,"""    if (pv_raw[0]) {
+        uint pv_at = 64u + (pv_vid & 255u)*8u;
+        if (atomic_exchange_explicit((device atomic_uint*)(pv_raw+pv_at),1u,memory_order_relaxed)==0u) {
+            pv_raw[pv_at+1]=pv_vid;
+            pv_raw[pv_at+2]=in.m_30.x;
+            pv_raw[pv_at+3]=in.m_32.x;
+            pv_raw[pv_at+4]=in.m_28.x;
+            pv_raw[pv_at+5]=as_type<uint>(in.m_22.x);
+            pv_raw[pv_at+6]=as_type<uint>(in.m_22.y);
+            pv_raw[pv_at+7]=as_type<uint>(in.m_22.z);
+        }
+    }
+"""+a,2)
+
+def capture_material(s,k):
+    # Preserve the sampled values and raw MRT bit patterns before conversion.
+    sites=list(SAMPLE.finditer(s))[:5]
+    require([x[1] for x in sites]==['float3','float','float4','float4','float4'],k)
+    anchor='    if (prag_probe[0] && ((uint(gl_FragCoord.x) & 7u)==3u) && ((uint(gl_FragCoord.y) & 7u)==3u)) {\n        uint ticket'
+    require(s.count(anchor)==1,k)
+    s=s.replace(anchor,'    bool pv_first=false;\n'+anchor)
+    s=s.replace('        if (ticket==0u) {','''        if (all(abs(prag_uv)<float2(0.00001f)))
+            atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+26),1u,memory_order_relaxed);
+        if (ticket==0u) {
+            pv_first=true;''')
+    start=141 if k.startswith('1407') else 143
+    lines=['    if (pv_first) {']
+    for i,m in enumerate(sites):
+        lines.append(f'        prag_probe[{64+i}]={m[3]};')
+        for j in range(int(m[1][-1]) if m[1]!='float' else 1):
+            val=m[2]+('.'+'xyzw'[j] if m[1]!='float' else '')
+            lines.append(f'        prag_probe[{72+4*i+j}]=as_type<uint>({val});')
+    for i in range(4):
+        for j,c in enumerate('xyzw'):
+            lines.append(f'        prag_probe[{92+4*i+j}]=as_type<uint>(out.m_{start+i*2}.{c});')
+    lines+=['        prag_probe[27]=1u;', '    }','    return out;']
+    require(s.index('    return out;')>s.index('    out.m_'+str(start+6)+'.w ='),k)
+    return s.replace('    return out;', '\n'.join(lines),1)
+
 def transform(k,raw,refl):
     j=json.loads(refl)
     require(hashlib.sha256(raw).hexdigest()==data['sources'][k] and j['key']==k+'_b' and j['chain']=='7752ec7001b4',k)
     s=raw.decode()
     if k in VERTEX:
         require(j['stage']=='vs' and '[[position, invariant]]' in s and 'main0_z(' in s,k)
-        return s,dict(stage='vs',math='safe',preserve_invariance=True)
+        if k==AUDIT_VS: s=capture_vertex(s)
+        return s,dict(stage='vs',vertex_capture=k==AUDIT_VS,math='safe',preserve_invariance=True)
     require(k in FRAGMENT and j['stage']=='ps' and s.count('early_fragment_tests')==2 and '[[buffer(12)]]' not in s,k)
     if k in UV_MIX: s=uv_endpoints(s,k)
     s,n=gradients(s,k,True)
@@ -111,7 +161,8 @@ def transform(k,raw,refl):
             prag_probe[23]=as_type<uint>(in.m_118.y);
             prag_probe[24]=as_type<uint>(in.m_118.z);
             prag_probe[25]=1u;""")
-    return s,dict(stage='ps',native_gradients=n,first_site=sample[2],safe_uv=k in UV_MIX)
+        s=capture_material(s,k)
+    return s,dict(stage='ps',material_capture=k in UV_MIX,native_gradients=n,first_site=sample[2],safe_uv=k in UV_MIX)
 
 def compile_vertex(ios_metal,p,lib):
     # Bypass the relaxed-math PCH for both sides of every pair.
@@ -133,7 +184,7 @@ def validate(source):
         refl=(source/(key+'.json')).read_bytes()
         code,meta=transform(key,raw,refl)
         if key in VERTEX:
-            require(code.encode()==raw,key)
+            require(code.count('pv_raw [[buffer(12)]]')==2 if key==AUDIT_VS else code.encode()==raw,key)
         else:
             require(code.count('prag_probe [[buffer(12)]]')==2 and code.count('= dm_body_main0(prag_probe, ')==2,key)
             require(code.count('.sample(')==raw.count(b'.sample(') and code.count('early_fragment_tests')==2,key)

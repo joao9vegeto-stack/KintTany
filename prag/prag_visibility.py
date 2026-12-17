@@ -140,12 +140,16 @@ def instrument(key, raw, refl):
         def record(m):
             line,typ,var,index=m.group(0),m[1],m[2],m[3]
             hits.append(var)
+            coords=re.search(r'select\((_[0-9]+), float2',line)
+            if key==MAT: check(coords,key)
+            uv=coords[1] if key==MAT else 'float2(0.0f)' 
             val=var+('.x' if typ=='float4' else '')
             return line+'''
         if (prag_probe[0] && ((uint(gl_FragCoord.x) & 7u) == 3u) && ((uint(gl_FragCoord.y) & 7u) == 3u)) {
             uint prag_i = '''+ADD%(1,'1u')+''';
             if (prag_i < 512u) {
-                device uint* dst = prag_probe + 64u + 8u * prag_i;
+                device uint* dst = prag_probe + 64u + 10u * prag_i;
+                dst[8]=as_type<uint>('''+uv+'''.x); dst[9]=as_type<uint>('''+uv+'''.y);
                 dst[0] = uint(gl_FragCoord.x); dst[1] = uint(gl_FragCoord.y);
                 dst[2] = '''+pid+'''; dst[3] = '''+mat+''';
                 dst[4] = '''+index+'''; dst[5] = as_type<uint>('''+val+''');
@@ -383,4 +387,16 @@ static int prag_snapshot_alias(uint64_t addr, uint64_t len, unsigned kind) {
          'int rng = !refresh && g_vbuf_cache && pc_tp() == g_pc_rep_tp;\n    if (__builtin_expect(gen != g_vbuf_clean_pgen')
     edit('if (g_vbuf_cache && m->addr == addr && m->size == size && m->gen == gen)',
          'if (!refresh && g_vbuf_cache && m->addr == addr && m->size == size && m->gen == gen)')
+    anchor='static void sub_copy(uint64_t src, uint64_t dst, uint64_t n, int replay) {'
+    edit(anchor,Path(__file__).with_name('prag_writers.inc').read_text()+'\n'+anchor+'\n    pv_record(dst,n,src,"copy");')
+    for a,name in [('void mtl_sub_fill(uint64_t dst, uint64_t n, uint32_t value) {','fill'),
+                   ('void mtl_sub_update(const void *data, uint64_t dst, uint64_t n) {','update')]:
+        edit(a,a+'\n    pv_record(dst,n,0,"'+name+'");')
+    for span in ['MIN(wlen, room)','sparse ? sparse : MIN(sbw_len(u->size, mb, mo), room)']:
+        a='sbw_note(u->addr, '+span+', SBW_GPU);'
+        edit(a,'{ pv_record(u->addr,'+span+',0,sh->key); '+a+' }')
+    a='    if (g_enc == en && pr->sh[1] && !S.rast_discard) encode_args(en, pr->sh[1], 1, 0);'
+    edit(a,a+"""
+    if (g_enc==en && pr->sh[0] && !strcmp(pr->sh[0]->key,"4b3a90969d075ca2_b"))
+        pv_vertex((id<MTL4RenderCommandEncoder>)en,pr->sh[1]?pr->sh[1]->key:NULL,di?di->ind:0);""")
     f.write_text(m)

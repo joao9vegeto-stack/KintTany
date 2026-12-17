@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-uv-1",
+  "revision": "prag-trace-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -120,5 +120,7 @@
   "mapped_material_reserve_mib": 256,
   "tested_run37_commit": "693f9b8f560438a09bc94c0b71ef42df7bf63e4e",
   "physical_alias_snapshot_guard": true,
-  "uv_endpoint_shaders": 2
+  "uv_endpoint_shaders": 2,
+  "tested_run38_commit": "6aba4b2997fcf1fd0306670c59834305b4b54043",
+  "vertex_material_capture": true
 }
