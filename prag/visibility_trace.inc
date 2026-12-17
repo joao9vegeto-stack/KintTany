@@ -47,12 +47,11 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const char *key=(const char *)(p+40);
     if (kind==5) {
         // The first active pixel owns the sample fields. Counts are per draw.
-        uint32_t hits=p[16]+p[17]+p[18]+p[19];
-        if (hits || p[1] || p[2] || (p[5]%480u==0))
-            MLOG("[prag-mrt] F%u P%u ps=%s indirect=%x%08x df=%u samples=%u comparisons=%u divergent=%u selector=%x tid=%u red=%x xy=%u,%u hits=%u quadrants=%u,%u,%u,%u rgb_n=%u rgb_sum=%u,%u,%u nonfinite=%u",
-                 p[5],p[6],key,p[8],p[7],p[9],p[1],p[2],p[3],p[10],p[11],p[12],p[13],p[14],hits,p[16],p[17],p[18],p[19],p[24],p[20],p[21],p[22],p[23]);
+        if (p[1] || p[2] || (p[5]%480u==0))
+            MLOG("[prag-mrt] F%u P%u ps=%s indirect=%x%08x df=%u samples=%u comparisons=%u divergent=%u selector=%x tid=%u red=%x xy=%u,%u",
+                 p[5],p[6],key,p[8],p[7],p[9],p[1],p[2],p[3],p[10],p[11],p[12],p[13],p[14]);
     } else if (kind==1) {
-        MLOG("[prag-vis] F%u P%u mesh=%s groups=%u triangles=%u empty=%u",p[5],p[6],key,p[1],p[2],p[3]);
+        MLOG("[prag-vis] F%u P%u mesh=%s groups=%u triangles=%u empty=%u winding_checks=%u reversed=%u flat=%u nonfinite=%u",p[5],p[6],key,p[1],p[2],p[3],p[12],p[13],p[14],p[15]);
     } else if (kind==2) {
         // Hash by pixel + sample site. Compare only repeated hits on the same
         // primitive, selector and material. A change is evidence, not a verdict.

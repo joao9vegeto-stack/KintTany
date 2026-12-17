@@ -66,6 +66,35 @@ OTHER={VIS:'761893c984e2eed63277eaddf7d1fcefb6d39c54517a137b0f0e7efb1918ca05',
 PARAM='device uint* prag_probe [[buffer(12)]]'
 ADD='atomic_fetch_add_explicit((device atomic_uint*)(prag_probe + %d), %s, memory_order_relaxed)'
 
+# The first loop scatters clip XYW into shared storage. The next phase
+# gathers three arbitrary vertices to choose the sign of the determinant.
+# A fence inside the conditional reader cannot rendezvous the writers.
+WINDING={
+    '5aab38bb5ba67ef7': ('_886','_74[int(_1476)] = as_type<uint>(_1460);','_1828','_1834','_1836'),
+    '28ef097c07ceb429': ('_876','_72[int(_1466)] = as_type<uint>(_1450);','_1818','_1824','_1826')
+}
+
+def sync_winding(s,key):
+    loop,last,det,filtered,negative=WINDING[key]
+    end='    } while ('+loop+');'
+    sign='bool '+negative+' = '+filtered+' < 0.0;'
+    check(all(s.count(x)==1 for x in (end,last,sign,'dmsh_tg_fence();')),key)
+    check(s.index(last)<s.index(end)<s.index('dmsh_tg_fence();')<s.index(sign),key)
+    prefix=s[s.index('void dm_stage_body('):s.index(end)+1+4]
+    check(prefix.count('{')-prefix.count('}')==1 and not re.search(r'\breturn\b',prefix),key)
+    s=s.replace(end,end+'\n    threadgroup_barrier(mem_flags::mem_threadgroup); // prag_winding')
+    s=s.replace('void dm_stage_body(uint prag_lid,','void dm_stage_body(device uint* prag_probe, uint prag_lid,')
+    s=s.replace('dm_stage_body(dm_lid,','dm_stage_body(prag_probe, dm_lid,')
+    check(s.count('dm_stage_body(prag_probe, dm_lid,')==2,key)
+    # Counts only on trace frames. No synchronization in a divergent branch.
+    return s.replace(sign,sign+f"""
+                if (prag_probe[0]) {{
+                    {ADD%(12,'1u')};
+                    if ({negative}) {ADD%(13,'1u')};
+                    if ({filtered} == 0.0f) {ADD%(14,'1u')};
+                    if (!isfinite({det})) {ADD%(15,'1u')};
+                }}""")
+
 def instrument(key, raw, refl):
     j=json.loads(refl)
     check(j['key']==key+'_b' and j['chain']==CHAIN and sha(raw)==(EXPECTED|OTHER)[key],key)
@@ -75,6 +104,9 @@ def instrument(key, raw, refl):
     if key in EXPECTED:
         b,meta=variant(key,raw,refl)
         info.update(meta)
+        if key in WINDING:
+            b=sync_winding(b.decode(),key).encode()
+            info.update(winding_barrier=True,math='safe')
         s=b.decode()
         s,n=re.subn(r'(\[\[mesh\]\] void main0(?:_z)?\()',r'\1'+PARAM+', ',s)
         check(n==2,key)
@@ -124,7 +156,7 @@ def instrument(key, raw, refl):
         check(len(hits)==(1 if key==ALPHA else 5),str(hits))
         info['sites']=hits
     if key==MAT:
-        s,info["native_gradients"]=pair.gradients(pair.atomic_marks(s,key),key,False)
+        s,info["native_gradients"]=pair.gradients(s,key,False)
     return s,info
 
 
@@ -143,7 +175,7 @@ def compile_selected(engine, source, work, app):
         p.write_text(code)
         lib=target/(k+'_b.metallib')
         check(not lib.exists(),k)
-        if k in pair.VERTEX:
+        if k in pair.VERTEX or k in WINDING:
             pair.compile_vertex(ios_metal,p,lib)
         else:
             ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
@@ -193,18 +225,6 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     a='else if (ops[i].kind == POST_LOOP_HIT)'
     edit(a,'else if (ops[i].kind == POST_PRAG_VIS) pv_complete(ops[i].val,ops[i].mode);\n        '+a)
     edit('g_post[i].kind == POST_LOOP_HIT) continue;', 'g_post[i].kind == POST_LOOP_HIT || g_post[i].kind == POST_PRAG_VIS) continue;')
-    # Do not put texture tracking stores into late-depth coverage draws
-    # if the ordinary separate tracking pass is unavailable.
-    alpha=' || '.join('!strcmp(pr->sh[1]->key,"'+k+'_b")' for k in sorted(pair.COVERAGE))
-    a='    if (pm_split) pm_off = 1;'
-    edit(a,"""    int prag_clean_depth = !pm_split && !pm_off && pool_rd && pr->sh[1] &&
-        S.ds.dt && S.ds.dw && ("""+alpha+""");
-    if (pm_split || prag_clean_depth) pm_off = 1;
-    if (prag_clean_depth) {
-        static unsigned guarded; ++guarded;
-        if (!(guarded & (guarded-1))) MLOG("[prag-alpha] clean depth %u fs=%s",guarded,pr->sh[1]->key);
-    }""")
-    edit("pso_get_pm(pr, pm_split ? 1 : -1, vbuf_bias)", "pso_get_pm(pr, (pm_split || prag_clean_depth) ? 1 : -1, vbuf_bias)")
     a='static inline __attribute__((always_inline)) int encode_args('
     keys=' || '.join('!strcmp(key,"'+k+'_b")' for k in sorted(pair.FRAGMENT))
     trace=Path(__file__).with_name('visibility_trace.inc').read_text()
@@ -290,4 +310,34 @@ static uint64_t prag_mdx_sparse_gen;''')
     }
 '''+a)
     g.write_text(geo)
+    # A small, fully mapped sparse resource may otherwise be represented by
+    # just its coarsest level until feedback, even on a mesh path without marks.
+    anchor='static uint64_t pool_entry(int samp,'
+    edit(anchor,"""static int prag_mapped_material(const tex_t *t, int dtt) {
+#if TARGET_OS_IPHONE
+        static uint64_t frame=~0ull, spent, total, accepted;
+        static int enabled;
+        const uint64_t n=t->L.size;
+        if (!n || n>(512ull<<10) || total+n>(256ull<<20) ||
+            dtt!=MTLTextureType2D || t->d.target!=NVN_TEXTURE_TARGET_2D ||
+            !fmt_compressed(t->d.format) || !t->mem || !t->pool) return 0;
+        uint64_t f=atomic_load(&g_cur_frame);
+        if (frame!=f) {
+            frame=f; spent=0;
+            uint64_t ws=g_dev.recommendedMaxWorkingSetSize;
+            enabled=ws && g_dev.currentAllocatedSize < (ws/100)*70 &&
+                    warm_avail_bytes() >= (1536ull<<20);
+        }
+        if (!enabled || spent+n>(8ull<<20) || !nvn_sparse_mapped(t->pool,(uint64_t)(uintptr_t)t->mem,n)) return 0;
+        spent+=n; total+=n; accepted++;
+        if (!(accepted & (accepted-1))) MLOG("[prag-mapped] frame %llu admitted %llu bytes %llu",
+            (unsigned long long)f,(unsigned long long)accepted,(unsigned long long)total);
+        return 1;
+#else
+        return 0;
+#endif
+    }
+    """+anchor)
+    anchor='&& !PE_SHARED()) { ++*left; *left_req += pool_seen(id_); return pool_stand(id_, dtt); }'
+    edit(anchor,'&& !PE_SHARED() && !(sparse && !r->retired && !r->evicted && !pool_seen(id_) && prag_mapped_material(&r->t,dtt))) { ++*left; *left_req += pool_seen(id_); return pool_stand(id_, dtt); }')
     f.write_text(m)
