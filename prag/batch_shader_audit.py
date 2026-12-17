@@ -14,7 +14,7 @@ def main():
     base=Path(sys.argv[1]);out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
     h=json.loads((ROOT/"handoff.json").read_text())
     identity={k:h[k] for k in ("title_id","engine_pin","patch_id","source_sha256","work","romfs")}
-    seen=set();counts=collections.Counter();rows=[];found=set()
+    seen=set();counts=collections.Counter();rows=[];found=set();push_rows=[]
     for i in range(4):
         manifests=list((base/f"Prag2iOS-shard-{i}").rglob("manifest.json"))
         if len(manifests)!=1:raise RuntimeError("Expected one shard manifest")
@@ -37,6 +37,20 @@ def main():
                 raw=read(db,prefix+f"ios/{key}_b.json")
                 if raw is None:counts["missing_reflection"]+=1;continue
                 refl=json.loads(raw);stage=refl.get("stage","unknown");counts[stage]+=1
+                bindings=refl.get("bindings",[])
+                raw_map=any(b.get("kind")=="gmem_map" for b in bindings)
+                bases={b.get("off") for b in bindings if b.get("kind")=="sbuf_push"}
+                recovered=set()
+                for note in refl.get("notes",[]):
+                    m=re.fullmatch(r"translator: gptr site (\d+): c24\[(\d+)\] \+(\d+)",note)
+                    if m:
+                        site,word,off=map(int,m.groups())
+                        if raw_map and site<64 and word*4 in bases and word*4<=0xfff8 and off<=0xfff8:recovered.add((word*4,off))
+                        else:counts["c24_pointer_unmatched"]+=1
+                if recovered:
+                    counts["c24_pointer_shaders"]+=1
+                    counts["c24_pointer_"+stage]+=1
+                    push_rows.append({"key":key,"stage":stage,"sources":sorted(recovered)})
                 sites=refl.get("loop_sites",[]);flags=[]
                 if sites:flags.append("guarded_loops")
                 if stage=="cs" or key in KEYS:
@@ -55,6 +69,8 @@ def main():
                 if key in KEYS:found.add(key)
         print("Shard",i,"unique indexed",len(seen),flush=True)
     report={"indexed":len(seen),"expected_shader_map_entries":36779,"counts":dict(counts),"missing_candidates":sorted(KEYS-found),"classification_only":True,"compute_and_failure_candidates":rows}
+    (out/"c24-pointer-audit.json").write_text(json.dumps(push_rows,indent=2)+"\n")
+    if not push_rows:raise RuntimeError("Expected original c24 pointer metadata")
     (out/"batch-audit.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps({k:v for k,v in report.items() if k!="compute_and_failure_candidates"},indent=2),flush=True)
 if __name__=="__main__":main()

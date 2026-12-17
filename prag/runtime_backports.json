@@ -1536,5 +1536,57 @@
         "    udc_note_draw(hazard_pr, raster_mask);\n    fbd_draw_note(pr, mp, g_ed.sc, g_mtk.on);"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_refl.h",
+    "hunks": [
+      [
+        "    uint8_t ngptr; struct { uint8_t reg; uint16_t off; } gptr[64];   // DMSH_GPTR_MAX, checked in nvn_refl.m",
+        "    uint8_t ngptr; struct { uint8_t reg; uint16_t off; } gptr[64];   // DMSH_GPTR_MAX, checked in nvn_refl.m\n    uint8_t ngptr_push; struct { uint16_t base, off; } gptr_push[64]; // host-only: fixed raw pointer sources from c24 storage handles"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_refl.m",
+    "hunks": [
+      [
+        "        // Each sampler binding's paired texture:",
+        "        // Recover the c24 pointer sites omitted by the original reflection writer (which only maps c0 SSBO sites).\n        // Require a real raw map and matching storage handle binding; notes alone are not authority to read memory.\n        int has_raw = 0;\n        for (int i = 0; i < o->nb; i++) has_raw |= o->b[i].kind == NVN_RB_GMEM;\n        if (has_raw && [j[@\"notes\"] isKindOfClass:[NSArray class]]) {\n            for (id note in j[@\"notes\"]) {\n                if (![note isKindOfClass:[NSString class]]) continue;\n                const char *s = [note UTF8String]; unsigned site, word, off; int consumed = 0;\n                if (!s || sscanf(s, \"translator: gptr site %u: c24[%u] +%u%n\", &site, &word, &off, &consumed) != 3 || !consumed || s[consumed] || site >= DMSH_GPTR_MAX || word > 0xfff8u / 4 || off > 0xfff8u) continue;\n                unsigned base = word * 4;\n                if (base + 8u > DMSH_PUSH_BLOCKS * DMSH_PUSH_SIZE) continue;\n                int matched = 0, duplicate = 0;\n                for (int i = 0; i < o->nb; i++) matched |= o->b[i].kind == NVN_RB_SBUFQ && o->b[i].off == base;\n                for (int i = 0; i < o->ngptr_push; i++) duplicate |= o->gptr_push[i].base == base && o->gptr_push[i].off == off;\n                if (matched && !duplicate && o->ngptr_push < DMSH_GPTR_MAX) {\n                    o->gptr_push[o->ngptr_push].base = (uint16_t)base; o->gptr_push[o->ngptr_push++].off = (uint16_t)off;\n                }\n            }\n        }\n        // Each sampler binding's paired texture:"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/hle_nvn.c",
+    "hunks": [
+      [
+        "uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {",
+        "// Host-only discovery hint: copy a pointer through the current sparse page table under its lock.\n // 1 = copied, 0 = busy/unmapped, -1 = not a sparse address (caller uses ordinary checked read).\nint nvn_gptr_sparse_read(uint64_t a, uint64_t *out) {\n    if (pthread_mutex_trylock(&g_vp_mu)) return 0;\n    const struct vpool *v = vpool_find_locked(a);\n    if (!v) { pthread_mutex_unlock(&g_vp_mu); return -1; }\n    uint64_t off = a - (uint64_t)(uintptr_t)v->base, value = 0;\n    int ok = off <= v->size && v->size - off >= 8;\n    for (uint64_t done = 0; ok && done < 8;) {\n        uint64_t at = off + done, n = 0x1000 - (at & 0xfff);\n        if (n > 8 - done) n = 8 - done;\n        const vpte *e = vpt_get(v, at); const uint8_t *p = vpte_mem(v, e, at);\n        if (!p) { ok = 0; break; }\n        memcpy((uint8_t *)&value + done, p + (at & 0xfff), n); done += n;\n    }\n    if (ok) *out = value;\n    pthread_mutex_unlock(&g_vp_mu);\n    return ok;\n}\nuint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "static void gmem_discover(NvShader *sh, int stage) {\n    g_gptr_bindings++;\n    for (int q = 0; q < sh->rf.ngptr; q++) {\n        const p_bind_buf *u = &S.ssbo[stage][sh->rf.gptr[q].reg]; uint64_t off = sh->rf.gptr[q].off, ptr = 0;\n        if (!u->addr || (u->size && (off > u->size || u->size - off < 8))) continue;\n        uint64_t at = u->addr + off;\n        if (at < u->addr || at > UINT64_MAX - 8) continue;\n        int kind;\n        if (!pend_read(at, 8, &ptr, &kind)) {\n            // A declared size does not prove the source is mapped: sparse holes read zero on the GPU and may be PROT_NONE on the CPU.\n            if (!nvn_host_readable(at, 8) || !mtl_addr_known(at, 8)) continue;\n            memcpy(&ptr, (const void *)(uintptr_t)at, 8);\n        }\n        g_gptr_reads++;",
+        "int nvn_gptr_sparse_read(uint64_t a, uint64_t *out);\nstatic void gmem_discover(NvShader *sh, int stage) {\n    static uint64_t push_sites, push_read, push_new, push_unavailable, push_unknown;\n    g_gptr_bindings++;\n    for (int q = 0; q < sh->rf.ngptr + sh->rf.ngptr_push; q++) {\n        int pushed = q >= sh->rf.ngptr;\n        uint64_t base = 0, off = 0, ptr = 0;\n        if (pushed) {\n            unsigned i = (unsigned)(q - sh->rf.ngptr), slot = sh->rf.gptr_push[i].base;\n            push_sites++;\n            if (slot + 8u > sizeof S.push[0]) { push_unavailable++; continue; }\n            memcpy(&base, S.push[stage == 5 ? 1 : 0] + slot, 8);\n            base = ucb_handle_addr(base); off = sh->rf.gptr_push[i].off;\n        } else {\n            const p_bind_buf *u = &S.ssbo[stage][sh->rf.gptr[q].reg];\n            base = u->addr; off = sh->rf.gptr[q].off;\n            if (u->size && (off > u->size || u->size - off < 8)) continue;\n        }\n        if (!base || off > UINT64_MAX - base || base + off > UINT64_MAX - 8) { if (pushed) push_unavailable++; continue; }\n        uint64_t at = base + off; int kind;\n        if (!pend_read(at, 8, &ptr, &kind)) {\n            int sparse = nvn_gptr_sparse_read(at, &ptr);\n            if (sparse == 0) { if (pushed) push_unavailable++; continue; }\n            if (sparse < 0) {\n                if (!nvn_host_readable(at, 8) || !mtl_addr_known(at, 8)) { if (pushed) push_unavailable++; continue; }\n                memcpy(&ptr, (const void *)(uintptr_t)at, 8);\n            }\n        }\n        if (pushed) push_read++;\n        g_gptr_reads++;"
+      ],
+      [
+        "        if (fresh) { g_gptr_added++; g_gptr_bytes += hi - lo; }\n        if (hi > lo) {\n            if (is_virt) mtl_vtouch_add((const void *)lo, hi - lo);\n            mtl_pool_addressed((const void *)lo, hi - lo);\n        }\n    }\n}",
+        "        if (fresh) { g_gptr_added++; g_gptr_bytes += hi - lo; if (pushed) push_new++; }\n        if (hi > lo) {\n            if (is_virt) mtl_vtouch_add((const void *)lo, hi - lo);\n            mtl_pool_addressed((const void *)lo, hi - lo);\n        } else if (pushed) push_unknown++;\n    }\n    if (sh->rf.ngptr_push) {\n        static uint64_t last_report;\n        if (!last_report || push_sites - last_report >= 4096) {\n            last_report = push_sites;\n            MLOG(\"[prag-gptr] c24 sites=%llu read=%llu new_ranges=%llu unavailable=%llu unknown_targets=%llu shader=%s\", (unsigned long long)push_sites, (unsigned long long)push_read, (unsigned long long)push_new, (unsigned long long)push_unavailable, (unsigned long long)push_unknown, sh->key);\n        }\n    }\n}"
+      ],
+      [
+        "&& !sh->rf.ngptr && !passdump() && !g_ks_watch",
+        "&& !sh->rf.ngptr && !sh->rf.ngptr_push && !passdump() && !g_ks_watch"
+      ],
+      [
+        "if (sh->rf.ngptr) gmem_discover(sh, nvn_stage);",
+        "if (sh->rf.ngptr || sh->rf.ngptr_push) gmem_discover(sh, nvn_stage);"
+      ],
+      [
+        "if (g_args_geo_only && !sh->ab_sbuf_epoch &&",
+        "if (g_args_geo_only && !sh->rf.ngptr_push && !sh->ab_sbuf_epoch &&"
+      ]
+    ]
   }
 ]

@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-run31-native-mesh-binding-retry-v27",
+  "revision": "prag-run32-c24-pointer-discovery-v28",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -42,5 +42,7 @@
   "forensic_audit_run": 49944749245,
   "native_mesh_binding_retry": true,
   "native_mesh_original_program_store_tracking": true,
-  "test_i_bilinear_no_fix": true
+  "test_i_bilinear_no_fix": true,
+  "tested_run31_commit": "c76c2e65719d0406f2c2f2d88c7103ca44a2dc1f",
+  "c24_pointer_discovery": true
 }
