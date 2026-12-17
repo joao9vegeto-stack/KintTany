@@ -1,5 +1,9 @@
 """Guarded iOS Metal overrides for the observed visibility passes."""
 import hashlib, json, sys, re
+if __package__:
+    from . import paired_shading as pair
+else:
+    import paired_shading as pair
 from pathlib import Path
 
 EXPECTED = {
@@ -119,6 +123,8 @@ def instrument(key, raw, refl):
         s=re.sub(r'(?m)^ *(float4|float) (_\d+) = .*?dm_pool_mark\([^,]+, (min\(uint\(int\(_\d+\)\), [^\n]+?->n\))\)\]\.sample\(.*?;$',record,s)
         check(len(hits)==(1 if key==ALPHA else 5),str(hits))
         info['sites']=hits
+    if key==MAT:
+        s,info["native_gradients"]=pair.gradients(s,key,False)
     return s,info
 
 
@@ -128,16 +134,19 @@ def compile_selected(engine, source, work, app):
     result={}
     target=app/'msl'/('b-'+CHAIN)
     target.mkdir(parents=True,exist_ok=True)
-    for k in sorted(EXPECTED|OTHER):
+    for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS):
         raw=(source/(k+'.metal')).read_bytes()
         refl=(source/(k+'.json')).read_bytes()
-        code,meta=instrument(k,raw,refl)
+        code,meta=(pair.transform if k in pair.KEYS else instrument)(k,raw,refl)
         print('[visibility]',k,meta,flush=True)
         p=work/(k+'_b.metal')
         p.write_text(code)
         lib=target/(k+'_b.metallib')
         check(not lib.exists(),k)
-        ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
+        if k in pair.VERTEX:
+            pair.compile_vertex(ios_metal,p,lib)
+        else:
+            ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
         data=lib.read_bytes()
         check(data[:4]==b'MTLB',k)
         result[str(lib.relative_to(app))]=dict(meta,source_sha256=sha(raw),patched_sha256=sha(p.read_bytes()),sha256=sha(data),size=len(data))
@@ -177,7 +186,7 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     a='!strcmp(cs->key,"251426e9d44fd558_b")'
     edit(a,'!strcmp(cs->key,"'+VIS+'_b") || '+a)
     a='[path.lastPathComponent isEqualToString:@"251426e9d44fd558_b.metallib"]'
-    edit(a,' || '.join('[path.lastPathComponent isEqualToString:@"'+k+'_b.metallib"]' for k in EXPECTED|OTHER)+' || '+a)
+    edit(a,' || '.join('[path.lastPathComponent isEqualToString:@"'+k+'_b.metallib"]' for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS))+' || '+a)
     edit('POST_LOOP_HIT = 6 };','POST_LOOP_HIT = 6, POST_PRAG_VIS = 7 };')
     a='static void post_run(post_rec *r, uint64_t c0, uint64_t c1) {'
     edit(a,'static void pv_complete(volatile uint32_t *,uint32_t);\n'+a)
@@ -185,11 +194,15 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     edit(a,'else if (ops[i].kind == POST_PRAG_VIS) pv_complete(ops[i].val,ops[i].mode);\n        '+a)
     edit('g_post[i].kind == POST_LOOP_HIT) continue;', 'g_post[i].kind == POST_LOOP_HIT || g_post[i].kind == POST_PRAG_VIS) continue;')
     a='static inline __attribute__((always_inline)) int encode_args('
-    edit(a,Path(__file__).with_name('visibility_trace.inc').read_text()+'\n'+a)
+    keys=' || '.join('!strcmp(key,"'+k+'_b")' for k in sorted(pair.FRAGMENT))
+    trace=Path(__file__).with_name('visibility_trace.inc').read_text()
+    edit(a,once(trace,'PV_PAIRED_FRAGMENT',keys)+'\n'+a)
+    a='    if ((id)g_enc == (id)en) encode_args((id<MTLCommandEncoder>)(id)en, pr->sh[1], 1, 0);'
+    edit(a,a+'\n    if ((id)g_enc == (id)en) pv_fragment((id<MTL4RenderCommandEncoder>)en,pr->sh[1]->key,di ? di->ind : 0);')
     a='    if (g_enc == en && pr->sh[1] && !S.rast_discard) encode_args(en, pr->sh[1], 1, 0);'
     edit(a,a+'''
     if (g_enc == en && pr->sh[1] && !S.rast_discard)
-        pv_fragment((id<MTL4RenderCommandEncoder>)en,pr->sh[1]->key);''')
+        pv_fragment((id<MTL4RenderCommandEncoder>)en,pr->sh[1]->key,di ? di->ind : 0);''')
     a='            if (passdump()) PD("W %llu st%d reg%d tid=%d'
     edit(a,'''            if (nvn_stage==5 && reg==0 && real && !strcmp(sh->key,"26166d37ed56d6bb_b")) pv_image=t;
 '''+a)

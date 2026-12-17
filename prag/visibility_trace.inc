@@ -20,7 +20,17 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     }
     return a;
 }
-static void pv_fragment(id<MTL4RenderCommandEncoder> en, const char *key) {
+static void pv_fragment(id<MTL4RenderCommandEncoder> en, const char *key, uint64_t indirect) {
+    if (PV_PAIRED_FRAGMENT) {
+        id<MTLBuffer> probe=nil;
+        arena_at rec=pv_new(5,key,0,&probe);
+        uint32_t *p=(uint32_t *)rec.cpu;
+        p[7]=(uint32_t)indirect;
+        p[8]=(uint32_t)(indirect>>32);
+        p[9]=(uint32_t)S.ds.df;
+        enc_r_args(en,MTLRenderStageFragment,rec.gpu,12);
+        return;
+    }
     if (strcmp(key,"a9c1f9ea0c76a54c_b") && strcmp(key,"4677fd9a4caac3f3_b")) return;
     id<MTLBuffer> b=nil;
     arena_at a=pv_new(2,key,512*32,&b);
@@ -35,7 +45,12 @@ static void pv_blit(id<MTL4ComputeCommandEncoder> ce,id<MTLTexture> t,id<MTLBuff
 static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const uint32_t *p=(const uint32_t *)data;
     const char *key=(const char *)(p+40);
-    if (kind==1) {
+    if (kind==5) {
+        // The first active pixel owns the sample fields. Counts are per draw.
+        if (p[1] || p[2] || (p[5]%480u==0))
+            MLOG("[prag-mrt] F%u P%u ps=%s indirect=%x%08x df=%u samples=%u comparisons=%u divergent=%u selector=%x tid=%u red=%x xy=%u,%u",
+                 p[5],p[6],key,p[8],p[7],p[9],p[1],p[2],p[3],p[10],p[11],p[12],p[13],p[14]);
+    } else if (kind==1) {
         MLOG("[prag-vis] F%u P%u mesh=%s groups=%u triangles=%u empty=%u",p[5],p[6],key,p[1],p[2],p[3]);
     } else if (kind==2) {
         // Hash by pixel + sample site. Compare only repeated hits on the same

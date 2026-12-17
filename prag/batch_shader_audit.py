@@ -76,6 +76,8 @@ def main():
         print("Shard",i,"unique indexed",len(seen),flush=True)
     report={"indexed":len(seen),"expected_shader_map_entries":36779,"counts":dict(counts),"missing_candidates":sorted(KEYS-found),"classification_only":True,"compute_and_failure_candidates":rows}
     (out/"c24-pointer-audit.json").write_text(json.dumps(push_rows,indent=2)+"\n")
+    import paired_shading
+    paired_shading.validate(out)
     if not push_rows:raise RuntimeError("Expected original c24 pointer metadata")
     (out/"batch-audit.json").write_text(json.dumps(report,indent=2)+"\n")
     for key, expected in (EXPECTED | OTHER).items():
