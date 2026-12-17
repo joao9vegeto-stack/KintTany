@@ -399,4 +399,41 @@ static int prag_snapshot_alias(uint64_t addr, uint64_t len, unsigned kind) {
     edit(a,a+"""
     if (g_enc==en && pr->sh[0] && !strcmp(pr->sh[0]->key,"4b3a90969d075ca2_b"))
         pv_vertex((id<MTL4RenderCommandEncoder>)en,pr->sh[1]?pr->sh[1]->key:NULL,di?di->ind:0);""")
+    # A lookup in the last 4 MiB segment of an NVNbuffer can use that
+    # segment alone. Never publish its GPU address for the earlier segments.
+    a='if (has_buf) { *pc_lo = want_lo; *pc_hi = want_hi; *pc_reach = REACH_END; }'
+    edit(a,'''if (has_buf) {
+                        uintptr_t first = MAX(want_lo, g_pools[bi].lo);
+                        if (first > want_lo) {
+                            static _Atomic uint64_t clipped;
+                            uint64_t tick = atomic_fetch_add_explicit(&clipped, 1, memory_order_relaxed) + 1;
+                            if (tick <= 12 || !(tick & (tick-1)))
+                                MLOG("[prag-pool41] split=%llu query=%llx guest=%llx..%llx metal_start=%llx",
+                                    (unsigned long long)tick,(unsigned long long)addr,(unsigned long long)want_lo,
+                                    (unsigned long long)want_hi,(unsigned long long)first);
+                        }
+                        *pc_lo = first; *pc_hi = want_hi; *pc_reach = REACH_END;
+                    }''')
+    a='    pc_ent c = {lo, hi, g_pools[i].base, g_pools[i].buf, g_pools[i].gpu, g_pools[i].blen, vgen, end, reach};'
+    edit(a,'''    // Check every producer, including resident multi-segment spans.
+    // Large chunks can serve reads past hi, but never past end or blen.
+    const pool_ent *owner = &g_pools[i];
+    if (!owner->blen || owner->blen > UINTPTR_MAX - owner->base) return;
+    uintptr_t stop = MIN(owner->end, owner->base + owner->blen);
+    lo = MAX(lo, MAX(owner->lo, owner->base));
+    hi = MIN(hi, MIN(owner->hi, stop));
+    end = MIN(end, stop);
+    if (addr < lo || addr >= hi || addr >= end) return;
+'''+a)
+    a='static inline int pc_holds(const pc_ent *c, uint64_t addr, uint64_t len) {'
+    edit(a,a+'''
+    // Used by the general lookup, vertex/index, CBUF and storage caches.
+    // Validate before subtracting the base or forming any GPU address.
+    if (addr < c->base || addr < c->lo || addr >= c->hi || addr >= c->end) return 0;
+    uint64_t offset = addr - c->base;
+    if (offset >= c->blen) return 0;
+    if (len != MTL_LEN_UNKNOWN && len > c->blen - offset) return 0;
+    // An explicit-size span is not proof of the remaining NVNbuffer
+    // length at another address. Re-resolve virtual open-ended reads.
+    if (len == MTL_LEN_UNKNOWN && c->vbuf_gen) return 0;''')
     f.write_text(m)

@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-uv-recovery-1",
+  "revision": "prag-pool-bounds-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -123,6 +123,8 @@
   "uv_endpoint_shaders": 2,
   "tested_run38_commit": "6aba4b2997fcf1fd0306670c59834305b4b54043",
   "tested_run39_commit": "3df2856bb981268aeed6c2fde2045e6625c34100",
-  "uv_recovery": "matched_half2_vertex_cpu_and_completed_gpu",
+  "tested_run40_commit": "fd9726ed5483b2a5859132938cdfe4b7f4a20a8c",
+  "sparse_cache_metal_bounds": true,
+  "uv_stream_comparison_only": true,
   "vertex_material_capture": true
 }
