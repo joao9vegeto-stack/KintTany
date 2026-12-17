@@ -1,11 +1,22 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-run32-c24-pointer-discovery-v28",
-  "shader_recompile": false,
+  "revision": "prag-visibility-1",
+  "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
   "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9",
-  "targeted_shader_recompile": [],
+  "targeted_shader_recompile": [
+    "26166d37ed56d6bb",
+    "28ef097c07ceb429",
+    "4677fd9a4caac3f3",
+    "47e06653b04a2754",
+    "5aab38bb5ba67ef7",
+    "6fe3f4e09fe3b62e",
+    "765e6d9d2588ce70",
+    "8c5c04d0a422924d",
+    "a1e5202e135fcde7",
+    "a9c1f9ea0c76a54c"
+  ],
   "audit_run": 49711437509,
   "tested_run21_commit": "aaffefc8749eeaa4ad5a9be09b2f80b7a6c3e7b8",
   "sdf_workers_default": 4,
@@ -44,5 +55,8 @@
   "native_mesh_original_program_store_tracking": true,
   "test_i_bilinear_no_fix": true,
   "tested_run31_commit": "c76c2e65719d0406f2c2f2d88c7103ca44a2dc1f",
-  "c24_pointer_discovery": true
+  "c24_pointer_discovery": true,
+  "tested_run32_commit": "57d6931d7f3af655143085f88a3a3db0fa618c42",
+  "range_validated_mdx": true,
+  "visibility_trace": true
 }

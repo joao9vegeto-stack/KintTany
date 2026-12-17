@@ -1,0 +1,268 @@
+"""Guarded iOS Metal overrides for the observed visibility passes."""
+import hashlib, json, sys, re
+from pathlib import Path
+
+EXPECTED = {
+    "28ef097c07ceb429": "645d7966a076a5896ac40f7b9bbc5b80a0855033de1d18498741a8f3461aa2c7",
+    "47e06653b04a2754": "edfb29c8054e83adaf67607d2b17768b119145729a851f7e306e9c167799d325",
+    "5aab38bb5ba67ef7": "563d7f7a85ba3592c05ef34f04143bca01707ebc779f7f814fcb6a1326988684",
+    "6fe3f4e09fe3b62e": "9222c3817e6c3d84efd0565b8b2029a85f0cd3d118968f007f68ed7934bb3ab9",
+    "765e6d9d2588ce70": "397d93d2c299e306d08d3da9f6edbd470dc3c34ef50debba539c3a55217e3ec9",
+    "8c5c04d0a422924d": "9451b7d84a3655104bdb49a9d6ef8d3d629857565f8c54fc7d9e18a6663cedb1",
+    "a1e5202e135fcde7": "0efd349642dd64ffe91e20444cb1ceeed9e36cf5a8e81d95e84c6548d5eaf8cd"
+}
+CHAIN = "7752ec7001b4"
+
+
+def check(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def variant(key, raw, reflection):
+    check(raw and sha(raw) == EXPECTED[key], 'MSL divergente ' + key)
+    r = json.loads(reflection)
+    check(r['chain'] == CHAIN and r['key'] == key + '_b' and r['stage'] == 'ms'
+          and r['mesh_stage']['threads'] == 32 and not r['mesh_stage']['task'], 'Reflexão divergente ' + key)
+    s = raw.decode()
+    slots = re.findall(r'uint np = min\((_[0-9]+\[[0-9]+\]) >> 24, 126u\);', s)
+    check(len(slots) == 2 and slots[0] == slots[1], 'Leituras incompatíveis ' + key)
+    word = slots[0]
+    arr = word.split('[')[0]
+    w = list(re.finditer(r'^    (' + re.escape(word) + r' = uint\(_[0-9]+\);)$', s, re.M))
+    check(len(w) == 1, 'Escrita inesperada ' + key)
+    start = s.index('void dm_stage_body(')
+    before = s[start:w[0].start()]
+    check(before.count('{') - before.count('}') == 1 and not re.search(r'\breturn\b', before), key)
+    calls=re.findall(r'^    (dm_stage_body\(.*?\);)$',s,re.M)
+    check(len(calls)==2 and calls[0]==calls[1],key)
+    call=calls[0]
+    check(s.count(call) == 2 and s.count('dm_stage_body(') == 3 and
+          s.count('uint dm_lid [[thread_position_in_threadgroup]]') == 2, 'Entrada incompatível ' + key)
+    # Identificador local do grupo inteiro, também quando a largura SIMD mudar.
+    # Alterar apenas a função interna. Preservar main0, main0_z, main0_o e as barreiras.
+    b = s[:w[0].start()] + '    if (prag_lid == 0u) ' + w[0][1] + s[w[0].end():]
+    b = b.replace('void dm_stage_body(', 'void dm_stage_body(uint prag_lid, ')
+    b = b.replace(call, call.replace('dm_stage_body(', 'dm_stage_body(dm_lid, '))
+    check(b.count('prag_lid') == 2 and b.count('dm_stage_body(dm_lid, ') == 2, key)
+    return b.encode(), dict(word=word, line=s.count('\n', 0, w[0].start()) + 1,
+                            spill=bool(r.get('mesh_spill')), threads=32)
+
+
+VIS='26166d37ed56d6bb'
+ALPHA='a9c1f9ea0c76a54c'
+MAT='4677fd9a4caac3f3'
+OTHER={VIS:'761893c984e2eed63277eaddf7d1fcefb6d39c54517a137b0f0e7efb1918ca05',
+       ALPHA:'3e5e3a5a2d80a200e9dec036c6e80fed034c355b83a871db1715876ff0761768',
+       MAT:'435f7824fac87232b9e7a242eb44056dea351f500aa2fd1657c78598afeded49'}
+PARAM='device uint* prag_probe [[buffer(12)]]'
+ADD='atomic_fetch_add_explicit((device atomic_uint*)(prag_probe + %d), %s, memory_order_relaxed)'
+
+def instrument(key, raw, refl):
+    j=json.loads(refl)
+    check(j['key']==key+'_b' and j['chain']==CHAIN and sha(raw)==(EXPECTED|OTHER)[key],key)
+    s=raw.decode()
+    check('[[buffer(12)]]' not in s and 'prag_probe' not in s, key)
+    info=dict(stage=j['stage'])
+    if key in EXPECTED:
+        b,meta=variant(key,raw,refl)
+        info.update(meta)
+        s=b.decode()
+        s,n=re.subn(r'(\[\[mesh\]\] void main0(?:_z)?\()',r'\1'+PARAM+', ',s)
+        check(n==2,key)
+        anchor='if (dm_lid == 0u) dm_out.set_primitive_count(np);'
+        check(s.count(anchor)==2,key)
+        s=s.replace(anchor,anchor+'''
+    if (dm_lid == 0u && prag_probe[0]) {
+        '''+ADD%(1,'1u')+''';
+        '''+ADD%(2,'np')+''';
+        if (!np) '''+ADD%(3,'1u')+''';
+    }''')
+    elif key==VIS:
+        check(j['stage']=='cs' and s.count('kernel void main0(')==1,key)
+        # One invocation per group. No change to the guest's control flow or loop guards.
+        match=re.search(r'uint(3)? (\w+) \[\[thread_(?:position|index)_in_threadgroup\]\]',s)
+        lid='all('+match[2]+' == uint3(0u))' if match and match[1] else (match[2] if match else 'prag_lane')+' == 0u'
+        args=PARAM+', '+('' if match else 'uint prag_lane [[thread_index_in_threadgroup]], ')
+        s=s.replace('kernel void main0(','kernel void main0('+args)
+        pos=s.index('{',s.index('kernel void main0('))+1
+        s=s[:pos]+'\n    if (prag_probe[0] && '+lid+') '+ADD%(1,'1u')+';\n'+s[pos:]
+    else:
+        # Capture the actual index *after* clamping, exact sampled red channel,
+        # visibility ID, material selector, screen position and sample site.
+        check(j['stage']=='ps',key)
+        s,n=re.subn(r'(fragment main0_out(?:_u)? main0(?:_u|_early)?\()',r'\1'+PARAM+', ',s)
+        check(n==s.count('dm_body_main0(')-1 and n>=2,key)
+        s=s.replace('main0_out dm_body_main0(', 'main0_out dm_body_main0(device uint* prag_probe, ')
+        s=s.replace('= dm_body_main0(', '= dm_body_main0(prag_probe, ')
+        pid,mat,selector=('gl_PrimitiveID','as_type<uint>(_117) >> 8u','as_type<uint>(_117)') if key==ALPHA else ('as_type<uint>(_439)','_449','as_type<uint>(_897)')
+        hits=[]
+        def record(m):
+            line,typ,var,index=m.group(0),m[1],m[2],m[3]
+            hits.append(var)
+            val=var+('.x' if typ=='float4' else '')
+            return line+'''
+        if (prag_probe[0] && ((uint(gl_FragCoord.x) & 7u) == 3u) && ((uint(gl_FragCoord.y) & 7u) == 3u)) {
+            uint prag_i = '''+ADD%(1,'1u')+''';
+            if (prag_i < 512u) {
+                device uint* dst = prag_probe + 64u + 8u * prag_i;
+                dst[0] = uint(gl_FragCoord.x); dst[1] = uint(gl_FragCoord.y);
+                dst[2] = '''+pid+'''; dst[3] = '''+mat+''';
+                dst[4] = '''+index+'''; dst[5] = as_type<uint>('''+val+''');
+                dst[6] = '''+str(len(hits))+'''u; dst[7] = '''+selector+''';
+            }
+        }'''
+        s=re.sub(r'(?m)^ *(float4|float) (_\d+) = .*?dm_pool_mark\([^,]+, (min\(uint\(int\(_\d+\)\), [^\n]+?->n\))\)\]\.sample\(.*?;$',record,s)
+        check(len(hits)==(1 if key==ALPHA else 5),str(hits))
+        info['sites']=hits
+    return s,info
+
+
+def compile_selected(engine, source, work, app):
+    sys.path.insert(0,str(engine/'dm/ios/tools'))
+    import ios_metal
+    result={}
+    target=app/'msl'/('b-'+CHAIN)
+    target.mkdir(parents=True,exist_ok=True)
+    for k in sorted(EXPECTED|OTHER):
+        raw=(source/(k+'.metal')).read_bytes()
+        refl=(source/(k+'.json')).read_bytes()
+        code,meta=instrument(k,raw,refl)
+        print('[visibility]',k,meta,flush=True)
+        p=work/(k+'_b.metal')
+        p.write_text(code)
+        lib=target/(k+'_b.metallib')
+        check(not lib.exists(),k)
+        ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
+        data=lib.read_bytes()
+        check(data[:4]==b'MTLB',k)
+        result[str(lib.relative_to(app))]=dict(meta,source_sha256=sha(raw),patched_sha256=sha(p.read_bytes()),sha256=sha(data),size=len(data))
+    return result
+
+
+def patch_native(engine,once):
+    root=engine/'dm/gfx/nvn'
+    f=root/'nvn_mtl.m'
+    g=root/'nvn_geometry.inc'
+    h=root/'hle_nvn.c'
+    m=f.read_text()
+    geo=g.read_text()
+    # Check the sparse journal without ever waiting behind a worker waiting on GPU completion.
+    a='int nvn_sparse_notes(uint64_t *seen, uint64_t (*out)[2], int max) {'
+    h.write_text(once(h.read_text(),a,'''int prag_indirect_stable(uint64_t seen, uint64_t addr);
+int prag_indirect_stable(uint64_t seen, uint64_t addr) {
+    if (!addr || addr > UINT64_MAX-8 || pthread_mutex_trylock(&g_vp_mu)) return 0;
+    uint64_t end = atomic_load(&g_vp_gen);
+    int ok = end >= seen && end-seen <= VNOTE_N;
+    for (uint64_t gen=seen; ok && gen<end;) {
+        ++gen;
+        ok = g_vnote[gen%VNOTE_N].gen == gen &&
+             !(g_vnote[gen%VNOTE_N].lo < addr+8 && addr < g_vnote[gen%VNOTE_N].hi);
+    }
+    pthread_mutex_unlock(&g_vp_mu);
+    return ok && end == atomic_load(&g_vp_gen);
+}
+'''+a))
+    def edit(a,b):
+        nonlocal m
+        m=once(m,a,b)
+    cond='('+' || '.join('!strcmp(ms->key,"'+k+'_b")' for k in EXPECTED)+')'
+    old='(!strcmp(ms->key,"5aab38bb5ba67ef7_b") || !strcmp(ms->key,"765e6d9d2588ce70_b"))'
+    check(geo.count(old)==2,'mesh archive anchors')
+    geo=geo.replace(old,cond)
+    a='!strcmp(cs->key,"251426e9d44fd558_b")'
+    edit(a,'!strcmp(cs->key,"'+VIS+'_b") || '+a)
+    a='[path.lastPathComponent isEqualToString:@"251426e9d44fd558_b.metallib"]'
+    edit(a,' || '.join('[path.lastPathComponent isEqualToString:@"'+k+'_b.metallib"]' for k in EXPECTED|OTHER)+' || '+a)
+    edit('POST_LOOP_HIT = 6 };','POST_LOOP_HIT = 6, POST_PRAG_VIS = 7 };')
+    a='static void post_run(post_rec *r, uint64_t c0, uint64_t c1) {'
+    edit(a,'static void pv_complete(volatile uint32_t *,uint32_t);\n'+a)
+    a='else if (ops[i].kind == POST_LOOP_HIT)'
+    edit(a,'else if (ops[i].kind == POST_PRAG_VIS) pv_complete(ops[i].val,ops[i].mode);\n        '+a)
+    edit('g_post[i].kind == POST_LOOP_HIT) continue;', 'g_post[i].kind == POST_LOOP_HIT || g_post[i].kind == POST_PRAG_VIS) continue;')
+    a='static inline __attribute__((always_inline)) int encode_args('
+    edit(a,Path(__file__).with_name('visibility_trace.inc').read_text()+'\n'+a)
+    a='    if (g_enc == en && pr->sh[1] && !S.rast_discard) encode_args(en, pr->sh[1], 1, 0);'
+    edit(a,a+'''
+    if (g_enc == en && pr->sh[1] && !S.rast_discard)
+        pv_fragment((id<MTL4RenderCommandEncoder>)en,pr->sh[1]->key);''')
+    a='            if (passdump()) PD("W %llu st%d reg%d tid=%d'
+    edit(a,'''            if (nvn_stage==5 && reg==0 && real && !strcmp(sh->key,"26166d37ed56d6bb_b")) pv_image=t;
+'''+a)
+    edit('    encode_args(nil, cs, 5, 0);','''    pv_image=nil;
+    encode_args(nil, cs, 5, 0);''')
+    a='    if (cs->rf.loop_sites) enc_c_args(ce, loop_state(cs), DMSH_LOOP_SLOT);'
+    edit(a,a+'''
+    id<MTLBuffer> pv_buf=nil;
+    arena_at pv_at={0};
+    uint32_t *pv_words=NULL;
+    if (!strcmp(cs->key,"26166d37ed56d6bb_b")) {
+        int valid=pv_image && pv_image.textureType==MTLTextureType2D && pv_image.sampleCount==1 &&
+            pv_image.pixelFormat==MTLPixelFormatRG32Uint && pv_image.width>=PV_X+PV_W && pv_image.height>=PV_Y+PV_H;
+        pv_at=pv_new(3,cs->key,valid ? 2*PV_SIZE : 0,&pv_buf);
+        enc_c_args(ce,pv_at.gpu,12);
+        pv_words=(uint32_t *)pv_at.cpu;
+        pv_words[4]=valid && pv_words[0];
+        pv_words[8]=dp->x; pv_words[9]=dp->y; pv_words[10]=dp->z;
+        if(pv_words[4]) pv_blit(ce,pv_image,pv_buf,pv_at.off+256);
+    }''')
+    a='        enc_c_dispatch_indirect(ce, snap.gpuAddress + so, MTLSizeMake(tg[0], tg[1], tg[2]));'
+    edit(a,'''        if (pv_words && pv_words[0]) {
+            [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageBlit visibilityOptions:av];
+            [ce copyFromBuffer:snap sourceOffset:so toBuffer:pv_buf destinationOffset:pv_at.off+32 size:12];
+            [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch visibilityOptions:av];
+        }
+'''+a)
+    # Host must never inspect shader output before GPU completion.
+    edit('    bufsnap_after(cs, ce);','''    if(pv_words && pv_words[4]) pv_blit(ce,pv_image,pv_buf,pv_at.off+256+PV_SIZE);
+    pv_image=nil;
+    bufsnap_after(cs, ce);''')
+    edit('uint64_t ind, cnt, out, tag; } mdx_ent;', 'uint64_t ind, cnt, out, tag; uintptr_t record_cpu; } mdx_ent;')
+    edit('(mdx_ent){(IND), (CNT), 0, g_mdx_tag}', '(mdx_ent){(IND), (CNT), 0, g_mdx_tag, 0}')
+    edit('static uint64_t prag_mdx_sparse_gen;', '''extern int prag_indirect_stable(uint64_t, uint64_t);
+static int pv_one_record;
+static uint64_t prag_mdx_sparse_gen;''')
+    a='    if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial || (TARGET_OS_IPHONE && prag_mdx_sparse_gen != nvn_sparse_gen())) return 0;'
+    edit(a,'''    if (g_mdx_ep != g_mdx_epoch || g_mdx_sub != g_sub_serial) return 0;
+    if (TARGET_OS_IPHONE && prag_mdx_sparse_gen != nvn_sparse_gen()) {
+        const mdx_ent *old=mdx_slot(ind,cnt);
+        if (ind!=cnt || old->tag!=g_mdx_tag || !old->record_cpu || !old->out ||
+            !prag_indirect_stable(prag_mdx_sparse_gen,ind)) return 0;
+        static unsigned kept; ++kept;
+        if(!(kept&(kept-1))) MLOG("[prag-vis] unrelated sparse change, preserved %u indirect snapshots",kept);
+    }''')
+    a='    if (g_mdx_range && (dw || di)) {'
+    edit(a,'''    if (pv_one_record && dw && dw->prim==DM_PRIM_MESH_TASKS) {
+        // Ignore lookahead on retry. Only translate the affected 8-byte record.
+    } else if (g_mdx_range && (dw || di)) {''')
+    a='        e->out = og + 48 * (uint64_t)k;'
+    edit(a,'''        if (!q[k].words) e->record_cpu=(uintptr_t)ab.contents+ao+(size_t)nj*sizeof(mjob)+48u*(size_t)k;
+'''+a)
+    a='        if (TARGET_OS_IPHONE && !ind && prag_mdx_sparse_gen != nvn_sparse_gen()) {'
+    geo=once(geo,a,'''        for (unsigned attempt=0; TARGET_OS_IPHONE && !ind && attempt<2; ++attempt) {
+            pv_one_record=1;''')
+    a='            static uint64_t recovered, failed;'
+    geo=once(geo,a,'            pv_one_record=0;\n'+a)
+    a='        ind_rec = ind + 32;'
+    geo=once(geo,a,'''        if (pv_sample()) {
+            const mdx_ent *entry=mdx_slot(dw->ind,dw->ind);
+            if (entry->tag==g_mdx_tag && entry->out==ind && entry->record_cpu) {
+                id<MTLBuffer> probe=nil;
+                arena_at at=pv_new(4,ms->key,0,&probe);
+                memcpy(at.cpu+32,&entry->record_cpu,sizeof(uintptr_t));
+            }
+        }
+'''+a)
+    a='    if (g_mtk.ind) za_check(g_mtk.ind, "indirect mesh draw record", -1);'
+    geo=once(geo,a,'''    if ('''+cond+''') {
+        id<MTLBuffer> pb=nil;
+        arena_at at=pv_new(1,ms->key,0,&pb);
+        enc_r_vbuf(en,12,at.gpu);
+    }
+'''+a)
+    g.write_text(geo)
+    f.write_text(m)

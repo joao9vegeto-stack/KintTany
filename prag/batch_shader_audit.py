@@ -10,6 +10,9 @@ KEYS.update("4e5a52556b5df27c 6a4ef3d43faddd0f 79bd6685741e4b9c b1bd0e8e0f7a027a
 KEYS.update("19645a275078a474 3279a6493842b7ef 56bcea249038a23f 8e8e9cf0375c85c4 a01bfd77a5cf2e39 a50826f812ba8ad6 aeb824d795d7b555 b9a987bafe2293b1 c5936d8f894e4770 c715893470217e34".split())
 # Run22: the only observed recurring loop cap is a new 16x16 compute kernel.
 KEYS.update("965043fe128ef98f".split())
+from prag_visibility import EXPECTED, OTHER
+KEYS.update(EXPECTED)
+KEYS.update(OTHER)
 def main():
     base=Path(sys.argv[1]);out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
     h=json.loads((ROOT/"handoff.json").read_text())
@@ -72,5 +75,7 @@ def main():
     (out/"c24-pointer-audit.json").write_text(json.dumps(push_rows,indent=2)+"\n")
     if not push_rows:raise RuntimeError("Expected original c24 pointer metadata")
     (out/"batch-audit.json").write_text(json.dumps(report,indent=2)+"\n")
+    for key, expected in (EXPECTED | OTHER).items():
+        if sha(out/f"{key}.metal") != expected: raise RuntimeError("Wrong visibility source "+key)
     print(json.dumps({k:v for k,v in report.items() if k!="compute_and_failure_candidates"},indent=2),flush=True)
 if __name__=="__main__":main()

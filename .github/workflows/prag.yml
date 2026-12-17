@@ -200,7 +200,8 @@ jobs:
 
 
   repack:
-    name: Pragmata native mesh original-program dependency relink
+    name: Pragmata selective visibility shaders and native relink
+    needs: shader_batch_audit
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
@@ -234,7 +235,12 @@ jobs:
           run-id: '49879854079'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
-      - name: Relink native host and validate original guest and shaders
+      - name: Restore verified shader inputs for selective compilation
+        uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-batch-audit-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-batch-audit
+      - name: Compile visibility overrides, relink host and validate guest
         run: python -u prag/runtime_relink.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4
@@ -252,6 +258,7 @@ jobs:
           name: Prag2iOS-repack-logs-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/prag-relink/native-xcodebuild.log
+            ${{ runner.temp }}/prag-relink/*_b.metal
           if-no-files-found: warn
 
   shader_batch_audit:
