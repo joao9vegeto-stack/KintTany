@@ -1,11 +1,12 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-paired-1",
+  "revision": "prag-coverage-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
   "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9",
   "targeted_shader_recompile": [
+    "00184aefa856e2f1",
     "0043274b80707bdb",
     "005650bf3a5c1138",
     "0352b05849f6383c",
@@ -23,6 +24,7 @@
     "42c918ad19cae9fa",
     "43c349dd6be4ffd2",
     "4677fd9a4caac3f3",
+    "4719327a7da4450f",
     "47e06653b04a2754",
     "4ac67fde35fb5d96",
     "4b3a90969d075ca2",
@@ -37,6 +39,7 @@
     "6fe3f4e09fe3b62e",
     "765e6d9d2588ce70",
     "7e5222da5aacc005",
+    "7e62dad3989db0b6",
     "8529dc29d3642be2",
     "8b65e30b4c0be47c",
     "8c33eb55e15482b3",
@@ -64,6 +67,7 @@
     "d6f11e430db1bc71",
     "dae43ed7a5e4c037",
     "dbfcd2cce0a18cc6",
+    "e585afe0f1015ab3",
     "e9da73e5c875f811",
     "eb060ac7a3d923d7",
     "f08d5b3e942de4df",
@@ -113,5 +117,6 @@
   "range_validated_mdx": true,
   "tested_run33_commit": "74abedcc5a4bd0cff551d1fb79d7b23993e87247",
   "visibility_trace": true,
-  "depth_pair_audit_run": 49974216419
+  "depth_pair_audit_run": 49974216419,
+  "tested_run35_commit": "65d545ee8ad8271aa165beabb23e061b64dc3ba3"
 }

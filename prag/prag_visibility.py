@@ -124,7 +124,7 @@ def instrument(key, raw, refl):
         check(len(hits)==(1 if key==ALPHA else 5),str(hits))
         info['sites']=hits
     if key==MAT:
-        s,info["native_gradients"]=pair.gradients(s,key,False)
+        s,info["native_gradients"]=pair.gradients(pair.atomic_marks(s,key),key,False)
     return s,info
 
 
@@ -193,6 +193,18 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     a='else if (ops[i].kind == POST_LOOP_HIT)'
     edit(a,'else if (ops[i].kind == POST_PRAG_VIS) pv_complete(ops[i].val,ops[i].mode);\n        '+a)
     edit('g_post[i].kind == POST_LOOP_HIT) continue;', 'g_post[i].kind == POST_LOOP_HIT || g_post[i].kind == POST_PRAG_VIS) continue;')
+    # Do not put texture tracking stores into late-depth coverage draws
+    # if the ordinary separate tracking pass is unavailable.
+    alpha=' || '.join('!strcmp(pr->sh[1]->key,"'+k+'_b")' for k in sorted(pair.COVERAGE))
+    a='    if (pm_split) pm_off = 1;'
+    edit(a,"""    int prag_clean_depth = !pm_split && !pm_off && pool_rd && pr->sh[1] &&
+        S.ds.dt && S.ds.dw && ("""+alpha+""");
+    if (pm_split || prag_clean_depth) pm_off = 1;
+    if (prag_clean_depth) {
+        static unsigned guarded; ++guarded;
+        if (!(guarded & (guarded-1))) MLOG("[prag-alpha] clean depth %u fs=%s",guarded,pr->sh[1]->key);
+    }""")
+    edit("pso_get_pm(pr, pm_split ? 1 : -1, vbuf_bias)", "pso_get_pm(pr, (pm_split || prag_clean_depth) ? 1 : -1, vbuf_bias)")
     a='static inline __attribute__((always_inline)) int encode_args('
     keys=' || '.join('!strcmp(key,"'+k+'_b")' for k in sorted(pair.FRAGMENT))
     trace=Path(__file__).with_name('visibility_trace.inc').read_text()
