@@ -13,6 +13,9 @@ KEYS.update("965043fe128ef98f".split())
 from prag_visibility import EXPECTED, OTHER
 KEYS.update(EXPECTED)
 KEYS.update(OTHER)
+# Depth and MRT programs paired by indirect address in frames 1500/2100/2700.
+PAIRED=set("00184aefa856e2f1 0043274b80707bdb 005650bf3a5c1138 0352b05849f6383c 0378a2fec9573850 1407398bf8cd8493 194891fd5ee70b07 1cc1cb1b68b2bc6c 26db20601ba745b6 2aa5482c51ee81eb 2d7131ee803f012d 373eff202347201c 3e926b8fade98eb6 42c918ad19cae9fa 43c349dd6be4ffd2 4719327a7da4450f 4ac67fde35fb5d96 4b3a90969d075ca2 4f5fcca6dce9b015 5692b8be4577a578 57155e5e5ffcfc2e 598352ef554ea583 5a81cea2db5e097f 6d891e6608f94c8b 6f9dda1229bee1ad 7e5222da5aacc005 7e62dad3989db0b6 8529dc29d3642be2 8b65e30b4c0be47c 8c33eb55e15482b3 8e5a3725ef8266cf 8f4e586936dc7109 95ae363942ee0ef2 97c41805d40abbc7 97e59616bac3f73c 980ba615dcc4fd4a a6c742f243c44e30 a6e40bc2a93c6889 a82a3dbed41e635c ab74d9f716b437ba b477762f0678d882 b553f8f27080b7d9 c79623269b94e1ce c907e79cd9511124 cc5568ac28295e75 d138995b4de6fe54 d4d57d767aeaae87 d66deb5e8cd3444b d6f11e430db1bc71 dae43ed7a5e4c037 dbfcd2cce0a18cc6 e585afe0f1015ab3 e9da73e5c875f811 eb060ac7a3d923d7 f08d5b3e942de4df fa4b8271a4208d0c fabce160de8ddba6".split())
+KEYS.update(PAIRED)
 def main():
     base=Path(sys.argv[1]);out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
     h=json.loads((ROOT/"handoff.json").read_text())

@@ -17,7 +17,7 @@ jobs:
       max-parallel: 4
       matrix:
         index: [0, 1, 2, 3]
-    if: github.ref == 'refs/heads/Prag2iOS' && !contains(github.event.head_commit.message, '[prag-repack]')
+    if: github.ref == 'refs/heads/Prag2iOS' && !contains(github.event.head_commit.message, '[prag-repack]') && !contains(github.event.head_commit.message, '[audit-only]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -106,7 +106,7 @@ jobs:
           if-no-files-found: warn
   build:
     needs: shader
-    if: github.ref == 'refs/heads/Prag2iOS' && !contains(github.event.head_commit.message, '[prag-repack]')
+    if: github.ref == 'refs/heads/Prag2iOS' && !contains(github.event.head_commit.message, '[prag-repack]') && !contains(github.event.head_commit.message, '[audit-only]')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -202,7 +202,7 @@ jobs:
   repack:
     name: Pragmata selective visibility shaders and native relink
     needs: shader_batch_audit
-    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]') && !contains(github.event.head_commit.message, '[audit-only]')
     runs-on: xcode-27
     timeout-minutes: 120
     env:

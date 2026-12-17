@@ -58,5 +58,6 @@
   "c24_pointer_discovery": true,
   "tested_run32_commit": "57d6931d7f3af655143085f88a3a3db0fa618c42",
   "range_validated_mdx": true,
+  "tested_run33_commit": "74abedcc5a4bd0cff551d1fb79d7b23993e87247",
   "visibility_trace": true
 }
