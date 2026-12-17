@@ -54,6 +54,19 @@ def gradients(s, key, trace):
     require(len(hits)>=2,key+' gradient count '+str(len(hits)))
     return out,len(hits)
 
+UV_MIX={'0378a2fec9573850':(257,259), '1407398bf8cd8493':(255,257)}
+def uv_endpoints(s,k):
+    # Exactly selecting one UV set must not evaluate an invalid unused
+    # half2 or lose low bits at weight 1. Keep the original FMA in between.
+    u,v=UV_MIX[k]
+    for dest,first,second in ((u,'in.m_120.w','in.m_118.y'),(v,'in.m_118.x','in.m_118.z')):
+        line=next(x for x in s.splitlines() if x.startswith('    float _'+str(dest)+' = fma('))
+        require('fp_c8)._m0[17].w' in line and s.count(line)==1,k)
+        old=line.split(' = ')[1]
+        s=s.replace(line,'    float _'+str(dest)+' = (prag_w == 0.0f ? '+first+' : prag_w == 1.0f ? '+second+' : '+old[:-1]+');')
+    anchor='    float _'+str(u)+' = (prag_w'
+    return s.replace(anchor,'    float prag_w = (*spvDescriptorSet0.fp_c8)._m0[17].w;\n'+anchor)
+
 def transform(k,raw,refl):
     j=json.loads(refl)
     require(hashlib.sha256(raw).hexdigest()==data['sources'][k] and j['key']==k+'_b' and j['chain']=='7752ec7001b4',k)
@@ -62,6 +75,7 @@ def transform(k,raw,refl):
         require(j['stage']=='vs' and '[[position, invariant]]' in s and 'main0_z(' in s,k)
         return s,dict(stage='vs',math='safe',preserve_invariance=True)
     require(k in FRAGMENT and j['stage']=='ps' and s.count('early_fragment_tests')==2 and '[[buffer(12)]]' not in s,k)
+    if k in UV_MIX: s=uv_endpoints(s,k)
     s,n=gradients(s,k,True)
     s,m=re.subn(r'(fragment main0_out(?:_u)? main0(?:_u)?\()',r'\1device uint* prag_probe [[buffer(12)]], ',s)
     require(m==2 and s.count('= dm_body_main0(')==2 and s.count('main0_out dm_body_main0(')==1,k)
@@ -80,7 +94,24 @@ def transform(k,raw,refl):
             prag_probe[14]=uint(gl_FragCoord.y);
         }}
     }}'''+s[sample.end():]
-    return s,dict(stage='ps',native_gradients=n,first_site=sample[2])
+    if k in UV_MIX:
+        u,v=UV_MIX[k]
+        a='        if (ticket==0u) {'
+        require(s.count(a)==1,k)
+        s=s.replace(a,f"""
+        float2 prag_uv=float2(_{u},_{v});
+        if (!all(isfinite(prag_uv))) atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+16),1u,memory_order_relaxed);
+        else if (all(prag_uv==float2(0.0f))) atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+17),1u,memory_order_relaxed);
+        if (ticket==0u) {{
+            prag_probe[18]=as_type<uint>(prag_w);
+            prag_probe[19]=as_type<uint>(prag_uv.x);
+            prag_probe[20]=as_type<uint>(prag_uv.y);
+            prag_probe[21]=as_type<uint>(in.m_120.w);
+            prag_probe[22]=as_type<uint>(in.m_118.x);
+            prag_probe[23]=as_type<uint>(in.m_118.y);
+            prag_probe[24]=as_type<uint>(in.m_118.z);
+            prag_probe[25]=1u;""")
+    return s,dict(stage='ps',native_gradients=n,first_site=sample[2],safe_uv=k in UV_MIX)
 
 def compile_vertex(ios_metal,p,lib):
     # Bypass the relaxed-math PCH for both sides of every pair.

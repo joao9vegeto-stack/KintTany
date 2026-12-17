@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-winding-1",
+  "revision": "prag-uv-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -117,5 +117,8 @@
   "tested_run35_commit": "65d545ee8ad8271aa165beabb23e061b64dc3ba3",
   "tested_run36_commit": "7dea829079924c9898f574a6b0452d4ad07acc06",
   "mesh_winding_barrier": true,
-  "mapped_material_reserve_mib": 256
+  "mapped_material_reserve_mib": 256,
+  "tested_run37_commit": "693f9b8f560438a09bc94c0b71ef42df7bf63e4e",
+  "physical_alias_snapshot_guard": true,
+  "uv_endpoint_shaders": 2
 }

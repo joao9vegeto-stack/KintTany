@@ -46,6 +46,8 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const uint32_t *p=(const uint32_t *)data;
     const char *key=(const char *)(p+40);
     if (kind==5) {
+        if (p[25]) MLOG("[prag-uv] F%u ps=%s ind=%x%08x tid=%u samples=%u invalid=%u zero=%u weight=%x uv=%x,%x uv0=%x,%x uv1=%x,%x",
+            p[5],key,p[8],p[7],p[11],p[1],p[16],p[17],p[18],p[19],p[20],p[21],p[22],p[23],p[24]);
         // The first active pixel owns the sample fields. Counts are per draw.
         if (p[1] || p[2] || (p[5]%480u==0))
             MLOG("[prag-mrt] F%u P%u ps=%s indirect=%x%08x df=%u samples=%u comparisons=%u divergent=%u selector=%x tid=%u red=%x xy=%u,%u",

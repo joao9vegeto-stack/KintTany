@@ -175,7 +175,7 @@ def compile_selected(engine, source, work, app):
         p.write_text(code)
         lib=target/(k+'_b.metallib')
         check(not lib.exists(),k)
-        if k in pair.VERTEX or k in WINDING:
+        if k in pair.VERTEX or k in WINDING or k in pair.UV_MIX:
             pair.compile_vertex(ios_metal,p,lib)
         else:
             ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
@@ -340,4 +340,47 @@ static uint64_t prag_mdx_sparse_gen;''')
     """+anchor)
     anchor='&& !PE_SHARED()) { ++*left; *left_req += pool_seen(id_); return pool_stand(id_, dtt); }'
     edit(anchor,'&& !PE_SHARED() && !(sparse && !r->retired && !r->evicted && !pool_seen(id_) && prag_mapped_material(&r->t,dtt))) { ++*left; *left_req += pool_seen(id_); return pool_stand(id_, dtt); }')
+    # Use the exact range on both sides of the queue. The pool-wide virtual
+    # test cannot see writes through a mapped physical page. Recheck on replay
+    # because a mapping can change after capture, including for a cached slot.
+    a='int nvn_sparse_alias(uint64_t lo, uint64_t hi);\n'
+    edit(a,a+"""
+static int prag_snapshot_alias(uint64_t addr, uint64_t len, unsigned kind) {
+    if (!len || !TARGET_OS_IPHONE) return 0;
+    if (len <= UINT64_MAX-addr && !nvn_sparse_read_alias(addr,addr+len)) return 0;
+    static _Atomic unsigned counts[7];
+    unsigned n=atomic_fetch_add_explicit(&counts[kind],1u,memory_order_relaxed)+1u;
+    if (!(n&(n-1))) MLOG("[prag-snapshot] path=%u bypass=%u addr=%#llx bytes=%llu",
+        kind,n,(unsigned long long)addr,(unsigned long long)len);
+    return 1;
+}
+""")
+    for idx,slab in enumerate(('ubq','sbq')):
+        a='    '+slab+'_slab *s = t->cur_slab;'
+        edit(a,'    if (prag_snapshot_alias(addr,copy_len,'+str(idx)+')) return;\n'+a)
+    a='    if ((t->pflags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) || bytes > t->phi - addr || t->plo_sparse) return;'
+    edit(a,a+'\n    if (prag_snapshot_alias(addr,bytes,2)) return;')
+    a='if (need_len > s->len) return NULL;'
+    edit(a,a+'\n            if (prag_snapshot_alias(addr,s->copy_len,3)) return NULL;')
+    a='if (size > s->len || size > s->copy_len) return NULL;'
+    edit(a,a+'\n        if (prag_snapshot_alias(addr,size,4)) return NULL;')
+    a='if (e->addr != c->src || e->len != (uint64_t)bytes) return 0;'
+    edit(a,a+'\n    if (prag_snapshot_alias(e->addr,bytes,5)) return 0;')
+    a='nvn_sparse_alias(addr, addr + copy_len) || !nvn_host_readable(addr, copy_len)'
+    edit(a,'(TARGET_OS_IPHONE ? prag_snapshot_alias(addr,copy_len,6) : nvn_sparse_alias(addr,addr+copy_len)) || !nvn_host_readable(addr, copy_len)')
+    # Re-resolve the two packed half2 inputs rather than reusing a slot from
+    # a prior indirect draw. Preserve the normal conversion and bias paths.
+    a='        int bad = bind_vbufs_(en, vertex, g_geo_vrange ? g_geo_vrange : dw, g_geo_vrange ? NULL : di, vbuf_bias);'
+    sig='static int bind_vbufs_(__unsafe_unretained id<MTL4RenderCommandEncoder> en, const nvn_refl *rf, const p_draw *dw, const p_draw_idx *di, unsigned bias) {'
+    edit(sig,sig.replace('unsigned bias)', 'unsigned bias, int refresh)')+"""
+    if (refresh) {
+        g_vbuf_dirty=0xffffu;
+        g_vt_stride_valid=0;
+    }""")
+    edit('return bind_vbufs_(en, rf, dw, di, 0);','return bind_vbufs_(en, rf, dw, di, 0, 0);')
+    edit(a,a.replace('vbuf_bias);','vbuf_bias, pr->sh[0] && !strcmp(pr->sh[0]->key,"4b3a90969d075ca2_b"));'))
+    edit('int rng = g_vbuf_cache && pc_tp() == g_pc_rep_tp;\n    if (__builtin_expect(gen != g_vbuf_clean_pgen',
+         'int rng = !refresh && g_vbuf_cache && pc_tp() == g_pc_rep_tp;\n    if (__builtin_expect(gen != g_vbuf_clean_pgen')
+    edit('if (g_vbuf_cache && m->addr == addr && m->size == size && m->gen == gen)',
+         'if (!refresh && g_vbuf_cache && m->addr == addr && m->size == size && m->gen == gen)')
     f.write_text(m)
