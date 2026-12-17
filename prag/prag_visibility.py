@@ -118,6 +118,33 @@ def instrument(key, raw, refl):
         '''+ADD%(2,'np')+''';
         if (!np) '''+ADD%(3,'1u')+''';
     }''')
+        # Count referenced clip positions only. Output arrays may include unused
+        # vertices, which are legitimately zero. Re-read the same stage words
+        # as the Metal wrapper, before releasing any per-group scratch slice.
+        limit=re.search(r'for \(uint n = dm_lid; n < (\d+)u; n \+= 32u\)',s)
+        start=s.index('dm_vertex_t v;')
+        block=s[:start].rsplit('uint b = ',1)[1].split(';',1)[0]
+        pos=s[start:].split('v.position = ',1)[1].split(';',1)[0]
+        check(limit and 'n' in block and 'b' in pos and 'as_type<float>' in pos,key+' vertex layout')
+        block=re.sub(r'\bn\b','pv_idx',block)
+        def audit_index(match):
+            return match[0]+'''
+        if (prag_probe[0]) {
+            uint pv_idx = '''+match[1]+''';
+            if (pv_idx >= '''+limit[1]+'''u) {
+                '''+ADD%(16,'1u')+''';
+            } else {
+                uint b = '''+block+''';
+                float4 pv_clip = '''+pos+''';
+                if (!all(isfinite(pv_clip))) { '''+ADD%(17,'1u')+'''; }
+                else if (all(pv_clip == float4(0.0f))) { '''+ADD%(18,'1u')+'''; }
+                else if (pv_clip.w <= 0.0f) { '''+ADD%(19,'1u')+'''; }
+                else if (all(abs(pv_clip.xy) <= float2(pv_clip.w))) { '''+ADD%(20,'1u')+'''; }
+            }
+        }'''
+        s,hits=re.subn(r'dm_out\.set_index\(n, ([^;]+)\);',audit_index,s)
+        check(hits==2,key+' indices')
+        info.update(clip_probe=True,math="safe")
     elif key==VIS:
         check(j['stage']=='cs' and s.count('kernel void main0(')==1,key)
         # One invocation per group. No change to the guest's control flow or loop guards.
@@ -179,7 +206,7 @@ def compile_selected(engine, source, work, app):
         p.write_text(code)
         lib=target/(k+'_b.metallib')
         check(not lib.exists(),k)
-        if k in pair.VERTEX or k in WINDING or k in pair.UV_MIX:
+        if k in pair.VERTEX or k in EXPECTED or k in pair.UV_MIX:
             pair.compile_vertex(ios_metal,p,lib)
         else:
             ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
@@ -436,4 +463,26 @@ static int prag_snapshot_alias(uint64_t addr, uint64_t len, unsigned kind) {
     // An explicit-size span is not proof of the remaining NVNbuffer
     // length at another address. Re-resolve virtual open-ended reads.
     if (len == MTL_LEN_UNKNOWN && c->vbuf_gen) return 0;''')
+    # SBLEN permits negative offsets. A suffix alone would silently return
+    # zero for a valid earlier page even with the cache bounds fixed.
+    a='            if (want_hi <= g_pools[bi].hi) {'
+    edit(a,'''            if (has_buf && want_lo < g_pools[bi].lo && want_hi <= g_pools[bi].hi) {
+                static _Atomic uint64_t spans;
+                uint64_t seq = atomic_fetch_add_explicit(&spans,1,memory_order_relaxed)+1;
+                if (seq <= 16 || !(seq & (seq-1)))
+                    MLOG("[prag-span42] full=%llu use=%s query=%llx lo=%llx hi=%llx prefix=%llu",
+                        (unsigned long long)seq,why ? why : "generic",(unsigned long long)addr,
+                        (unsigned long long)want_lo,(unsigned long long)want_hi,
+                        (unsigned long long)(g_pools[bi].lo-want_lo));
+                return vspan_get_locked(want_lo,want_hi);
+            }
+'''+a)
+    # Track the same pre-binding range the storage shader can access.
+    a='uint64_t before; sbw_note(addr, prag_guest_span(addr, blen, mo, &before), SBW_GPU);'
+    check(m.count(a)==2,'storage write bounds')
+    m=m.replace(a,'''uint64_t before, room42=prag_guest_span(addr,blen,mo,&before);
+                uint64_t lo42,hi42; uint32_t flags42;
+                if (before<=addr && room42<=UINT64_MAX-before && mtl_pool_span_flags(addr,&lo42,&hi42,&flags42) && (flags42 & NVN_MEMORY_POOL_FLAGS_VIRTUAL))
+                    sbw_note(addr-before,before+room42,SBW_GPU);
+                else sbw_note(addr,room42,SBW_GPU);''')
     f.write_text(m)

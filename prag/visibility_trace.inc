@@ -207,7 +207,7 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
             MLOG("[prag-mrt] F%u P%u ps=%s indirect=%x%08x df=%u samples=%u comparisons=%u divergent=%u selector=%x tid=%u red=%x xy=%u,%u",
                  p[5],p[6],key,p[8],p[7],p[9],p[1],p[2],p[3],p[10],p[11],p[12],p[13],p[14]);
     } else if (kind==1) {
-        MLOG("[prag-vis] F%u P%u mesh=%s groups=%u triangles=%u empty=%u winding_checks=%u reversed=%u flat=%u nonfinite=%u",p[5],p[6],key,p[1],p[2],p[3],p[12],p[13],p[14],p[15]);
+        MLOG("[prag-vis] F%u P%u mesh=%s groups=%u triangles=%u empty=%u winding_checks=%u reversed=%u flat=%u nonfinite=%u bad_index=%u bad_clip=%u zero_clip=%u behind=%u inside_xy=%u",p[5],p[6],key,p[1],p[2],p[3],p[12],p[13],p[14],p[15],p[16],p[17],p[18],p[19],p[20]);
     } else if (kind==2) {
         // Hash by pixel + sample site. Compare only repeated hits on the same
         // primitive, selector and material. A change is evidence, not a verdict.
