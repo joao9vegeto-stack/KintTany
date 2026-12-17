@@ -14,7 +14,7 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     static uint64_t first;
     int focus=(kind==5 || kind==6) && pv_focus(key);
     if(focus && !first) first=frame;
-    int trace=focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample());
+    int trace=(kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample());
     arena_at a=arena_take(256+(trace?extra:0),buf);
     memset(a.cpu,0,256+((trace && focus)?extra:0));
     uint32_t *p=(uint32_t *)a.cpu;
@@ -27,12 +27,93 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     }
     return a;
 }
+// Two contiguous half2 streams. Immutable input snapshot, history from completed
+// submissions only, separate single-writer result area. Never edit guest memory.
+enum { PV_LIMIT=131072, PV_BASE=2624 };
+typedef struct { uint32_t u,v; } pv_pair;
+typedef struct {
+    uint64_t addr,back;
+    uint32_t n,frame;
+    pv_pair last[PV_LIMIT];
+} pv_history;
+static pv_history pv_hist[4];
+static os_unfair_lock pv_guard=OS_UNFAIR_LOCK_INIT;
+static unsigned pv_length(const char *fs) {
+    if (!pv_focus(fs) || S.nattr<5) return 0;
+    unsigned a=S.attr[3].stream,b=S.attr[4].stream;
+    if(a>=16 || b>=16 || a==b || S.attr[3].fmt!=11 || S.attr[4].fmt!=11 ||
+       S.attr[3].offset || S.attr[4].offset || S.stream[a].stride!=4 || S.stream[b].stride!=4 ||
+       S.stream[a].divisor || S.stream[b].divisor) return 0;
+    uint64_t x=S.vbuf[a].address,y=S.vbuf[b].address;
+    if(!x || y<=x || ((y|x)&3) || y-x>4*PV_LIMIT || y-x>S.vbuf[b].size ||
+       S.vbuf[a].size-(y-x)!=S.vbuf[b].size || y>UINT64_MAX-(y-x)) return 0;
+    return (unsigned)((y-x)/4);
+}
+static void pv_prepare(uint32_t *p,unsigned n) {
+    if(!n) return;
+    uint64_t addr=S.vbuf[S.attr[3].stream].address;
+    uint64_t back=nvn_sparse_backing_span(addr,4);
+    uint32_t *d=p+PV_BASE;
+    vm_size_t got=0;
+    if(nvn_host_readable(addr,8ull*n) &&
+       vm_read_overwrite(mach_task_self(),(vm_address_t)addr,8ull*n,(vm_address_t)d,&got)==KERN_SUCCESS &&
+       got==8ull*n) p[30]=1;
+    else memset(d,0,8ull*n);
+    p[29]=n; p[31]=(uint32_t)back; p[32]=(uint32_t)(back>>32);
+    os_unfair_lock_lock(&pv_guard);
+    for(unsigned j=0;j<4;j++){
+        pv_history *h=&pv_hist[j];
+        if(h->n==n && h->addr==addr && h->back==back && p[5]-h->frame<=8u) {
+            memcpy(d+2*n,h->last,8ull*n);
+            break;
+        }
+    }
+    os_unfair_lock_unlock(&pv_guard);
+}
+static void pv_finish(const uint32_t *p) {
+    unsigned n=p[29];
+    if(!n || n>PV_LIMIT) return;
+    const uint32_t *d=p+PV_BASE;
+    uint64_t addr=((uint64_t)p[11]<<32)|p[10], back=((uint64_t)p[32]<<32)|p[31];
+    unsigned seen=0,missing=0,host=0,prior=0,unresolved=0,diff=0,first=UINT32_MAX;
+    os_unfair_lock_lock(&pv_guard);
+    pv_history *h=pv_hist;
+    for(unsigned j=0;j<4;j++){
+        pv_history *t=&pv_hist[j];
+        if(t->addr==addr && t->n==n && t->back==back) { h=t; break; }
+        if(t->frame<h->frame) h=t;
+    }
+    if(h->frame>p[5]) {os_unfair_lock_unlock(&pv_guard);return;}
+    if(h->addr!=addr || h->n!=n || h->back!=back || p[5]-h->frame>8u){
+        memset(h->last,0,n*sizeof(pv_pair)); h->addr=addr; h->n=n; h->back=back;
+    }
+    h->frame=p[5];
+    for(unsigned i=0;i<n;i++){
+        const uint32_t *q=d+4*n+3*i;
+        if(!q[0])continue;
+        seen++;
+        if(p[30] && (d[i]!=q[1] || d[n+i]!=q[2]))diff++;
+        if(q[1])h->last[i]=(pv_pair){q[1],q[2]};
+        else {
+            missing++;
+            if(first==UINT32_MAX)first=i;
+            if(q[0]==2)host++;
+            else if(q[0]==3)prior++;
+            else unresolved++;
+        }
+    }
+    os_unfair_lock_unlock(&pv_guard);
+    MLOG("[prag-uv40] F%u ind=%x%08x n=%u read=%u backing=%llx seen=%u cpu_gpu_diff=%u zero=%u host=%u history=%u remaining=%u first=%u",
+        p[5],p[8],p[7],n,p[30],(unsigned long long)back,seen,diff,missing,host,prior,unresolved,first);
+}
 static void pv_vertex(id<MTL4RenderCommandEncoder> en,const char *fs,uint64_t ind) {
     id<MTLBuffer> b=nil;
-    arena_at rec=pv_new(6,fs?fs:"none",10240,&b);
+    unsigned nvert=pv_length(fs);
+    arena_at rec=pv_new(6,fs?fs:"none",10240+28*nvert,&b);
     uint32_t *p=(uint32_t *)rec.cpu;
     enc_r_vbuf(en,12,rec.gpu);
     if (!p[0]) return;
+    pv_prepare(p,nvert);
     p[7]=(uint32_t)ind; p[8]=(uint32_t)(ind>>32);
     for (unsigned i=3;i<=4;i++) {
         unsigned st=S.attr[i].stream;
@@ -150,7 +231,7 @@ static void pv_blit(id<MTL4ComputeCommandEncoder> ce,id<MTLTexture> t,id<MTLBuff
 static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const uint32_t *p=(const uint32_t *)data;
     const char *key=(const char *)(p+40);
-    if (kind==6) { pv_compare(p,key); return; }
+    if (kind==6) { pv_finish(p); pv_compare(p,key); return; }
     if (kind==5) {
         if(p[27])pv_outputs(p,key);
         if (p[25]) MLOG("[prag-uv] F%u ps=%s ind=%x%08x tid=%u samples=%u invalid=%u zero=%u weight=%x uv=%x,%x uv0=%x,%x uv1=%x,%x",

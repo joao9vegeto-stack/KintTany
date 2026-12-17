@@ -77,7 +77,7 @@ def capture_vertex(s):
         s=s.replace(a,a+'device uint* pv_raw [[buffer(12)]], uint pv_vid [[vertex_id]], ')
     a='    out.m_39.w = _178;'
     require(s.count(a)==3 and '[[buffer(12)]]' in s,AUDIT_VS)
-    return s.replace(a,"""    if (pv_raw[0]) {
+    s=s.replace(a,"""    if (pv_raw[0]) {
         uint pv_at = 64u + (pv_vid & 255u)*8u;
         if (atomic_exchange_explicit((device atomic_uint*)(pv_raw+pv_at),1u,memory_order_relaxed)==0u) {
             pv_raw[pv_at+1]=pv_vid;
@@ -90,6 +90,41 @@ def capture_vertex(s):
         }
     }
 """+a,2)
+
+    # Only redirect reads in the two native entry points. Leave the pull variant intact.
+    for name in ('main0','main0_z'):
+        start=s.index('{',s.index('vertex main0_out '+name+'('))+1
+        end=s.index('\n}',start)
+        body=s[start:end]
+        require(body.count('in.m_30')>=2 and 'in.m_32.x' in body,name+' UV source')
+        s=s[:start]+"""
+    auto pv_uv0 = in.m_30;
+    uint pv_n = pv_raw[29];
+    if (pv_vid < pv_n) {
+        device uint* pv_data = pv_raw + 2624u;
+        uint pv_x = in.m_30.x, pv_y = in.m_32.x;
+        uint pv_mode = 1u;
+        if (pv_x == 0u && pv_y != 0u) {
+            uint pv_host = pv_data[pv_vid];
+            uint pv_hist = pv_data[2u*pv_n+2u*pv_vid];
+            if (pv_host && pv_data[pv_n+pv_vid] == pv_y &&
+                (pv_host & 0x7c00u) != 0x7c00u && (pv_host & 0x7c000000u) != 0x7c000000u) {
+                pv_uv0.x = pv_host;
+                pv_mode = 2u;
+            } else if (pv_hist && pv_data[2u*pv_n+2u*pv_vid+1u] == pv_y &&
+                (pv_hist & 0x7c00u) != 0x7c00u && (pv_hist & 0x7c000000u) != 0x7c000000u) {
+                pv_uv0.x = pv_hist;
+                pv_mode = 3u;
+            }
+        }
+        device uint* pv_q = pv_data+4u*pv_n+3u*pv_vid;
+        if (atomic_exchange_explicit((device atomic_uint*)pv_q,pv_mode,memory_order_relaxed)==0u) {
+            pv_q[1]=pv_x;
+            pv_q[2]=pv_y;
+        }
+    }
+"""+body.replace('in.m_30','pv_uv0')+s[end:]
+    return s
 
 def capture_material(s,k):
     # Preserve the sampled values and raw MRT bit patterns before conversion.
