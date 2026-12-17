@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-run30-native-mesh-hazards-v26",
+  "revision": "prag-run31-native-mesh-binding-retry-v27",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -37,5 +37,10 @@
   "full_render_order_default": true,
   "full_dispatch_order_default": true,
   "native_mesh_full_program_hazards": true,
-  "test_h_unwritten_dc_no_fix": true
+  "test_h_unwritten_dc_no_fix": true,
+  "tested_run30_commit": "4042f04624249517eee5b9b08e00291d98ae2329",
+  "forensic_audit_run": 49944749245,
+  "native_mesh_binding_retry": true,
+  "native_mesh_original_program_store_tracking": true,
+  "test_i_bilinear_no_fix": true
 }

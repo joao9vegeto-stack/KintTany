@@ -1,0 +1,7 @@
+# Run 31: forensic findings and bounded runtime repair
+
+Audit run 49944749245, artifact 17067118864. Verified 36,779 unique original shader indices; 48/48 observed candidates; 239 exact patch anchors (236 runtime, 3 exit). The 4,150 compute pattern hits are not confirmed bugs. Source inspection used macOS Metal sources where iOS MSL was absent and iOS reflection. No device validation in the audit.
+
+The effective Run 30 source checks encoder lifetime after vertex/fragment binding, but mtk_encode binds object/mesh arguments after draw accounting and ignores the encode_args return. Move native bindings into mtk_prepare before the existing bounded draw retry; skip submission and mark a miss if recovery fails twice. Track retries with [prag-mesh-bind]. Use the original program for attachment store accounting as well as the previously corrected dependencies. This is a real source-level asymmetry, not proof of the user's flicker root cause. All eight new anchor strings were confirmed unique against reconstructed Run 30 code. Existing cache ABI retained: upstream HEAD changes shader chain and raw pool table ABI; sparse remap/alias fixes already included in effective source are not reapplied.
+
+No full shader compile; verified Run 28 IPA source remains unchanged. Test without env overrides first. Preserve saves, ROMFS and pipeline cache. If corruption persists, inspect retry markers and pursue sparse push-address and material lifetime hypotheses separately.

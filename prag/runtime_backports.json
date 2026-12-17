@@ -1494,5 +1494,47 @@
         "if (__builtin_expect(hazard_pr && hazard_pr->c_sw != 1, 0)) swrite_note(hazard_pr);\n    if (__builtin_expect(!g_pass_late_res, 0)) order_note(hazard_pr);"
       ]
     ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_geometry.inc",
+    "hunks": [
+      [
+        "static void mtk_encode(id<MTLRenderCommandEncoder> en_) {",
+        "static int mtk_prepare(id<MTLRenderCommandEncoder> en_) {"
+      ],
+      [
+        "    if (ms->rf.mesh_spill) mesh_scratch_bind(en);\n    uint64_t draw_gpu = g_mtk.ind_rec;",
+        "    if (ms->rf.mesh_spill) mesh_scratch_bind(en);\n    if (g_enc != en) return 0;\n    uint64_t draw_gpu = g_mtk.ind_rec;"
+      ],
+      [
+        "    if (ts) encode_args(en, ts, 3, 0);",
+        "    if (ts && (!encode_args(en, ts, 3, 0) || g_enc != en)) return 0;"
+      ],
+      [
+        "    encode_args(en, ms, 4, 1);",
+        "    if (!encode_args(en, ms, 4, 1) || g_enc != en) return 0;"
+      ],
+      [
+        "    // A task shader's threadgroups are the draw's workgroups; with no task, the object function's are blocks of DMSH_MESH_GRID of them (mdx_mask writes their count at +16)",
+        "    return g_enc == en;\n}\nstatic void mtk_encode(id<MTLRenderCommandEncoder> en_) {\n    id<MTL4RenderCommandEncoder> en = (id<MTL4RenderCommandEncoder>)en_; NvShader *ts = g_mtk.ts, *ms = g_mtk.ms;\n    // A task shader's threadgroups are the draw's workgroups; with no task, the object function's are blocks of DMSH_MESH_GRID of them (mdx_mask writes their count at +16)"
+      ]
+    ]
+  },
+  {
+    "path": "dm/gfx/nvn/nvn_mtl.m",
+    "hunks": [
+      [
+        "    g_ks_watch = 0;\n    // Binding a texture view",
+        "    g_ks_watch = 0;\n    // Native object/mesh stage bindings can also end the encoder. Prepare before draw accounting.\n    int prag_mesh_retry = g_mtk.on && g_enc == en && !mtk_prepare(en);\n    // Binding a texture view"
+      ],
+      [
+        "    if (g_enc != en) {\n        if (ks_w) ks_clear_draw();\n        static int again; if (again) { RED_ONCE(130, \"binding a draw's arguments ended its render pass twice; draw skipped\"); return; }",
+        "    if (g_enc != en || prag_mesh_retry) {\n        if (ks_w) ks_clear_draw();\n        if (prag_mesh_retry) { static uint64_t n; uint64_t hit = ++n; if (hit == 1 || !(hit & (hit - 1))) MLOG(\"[prag-mesh-bind] native stage binding interrupted render pass: retry %llu mesh %s\", (unsigned long long)hit, g_mtk.ms ? g_mtk.ms->key : \"-\"); }\n        static int again; if (again) { if (g_mtk.on) g_mtk.miss = 1; RED_ONCE(130, \"binding a draw's arguments ended its render pass twice; draw skipped\"); return; }"
+      ],
+      [
+        "    udc_note_draw(pr, raster_mask);\n    fbd_draw_note(pr, mp, g_ed.sc, g_mtk.on);",
+        "    udc_note_draw(hazard_pr, raster_mask);\n    fbd_draw_note(pr, mp, g_ed.sc, g_mtk.on);"
+      ]
+    ]
   }
 ]
