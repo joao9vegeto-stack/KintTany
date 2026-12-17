@@ -1,0 +1,162 @@
+name: Prag2iOS - corruption forensic audit
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['.github/workflows/prag-corruption-audit.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  forensic:
+    if: github.ref == 'refs/heads/Prag2iOS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reconstruct exact runtime and inspect relevant upstream changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Prag2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          out="$RUNNER_TEMP/prag-forensic"
+          engine="$RUNNER_TEMP/prag-engine"
+          mkdir -p "$out" "$engine"
+          git -C "$engine" init -q
+          git -C "$engine" fetch --depth=1 https://github.com/seedds/nxnative.git 924c55ab992f435b337d79b06f4272b6b472cb35
+          git -C "$engine" checkout --detach FETCH_HEAD
+          git -C "$engine" rev-parse HEAD > "$out/engine-pin.txt"
+          python - "$engine" "$out" <<'PY'
+          import json,sys,hashlib,collections
+          from pathlib import Path
+          engine,out=map(Path,sys.argv[1:])
+          results=[]
+          for filename in ('exit_menu_patch.json','runtime_backports.json'):
+              for p in json.loads((Path('prag')/filename).read_text()):
+                  f=engine/p['path']; s=f.read_text()
+                  for old,new in p['hunks']:
+                      n=s.count(old)
+                      if n!=1: raise RuntimeError(f'{filename} {p["path"]}: anchor count {n}: {old[:100]}')
+                      s=s.replace(old,new,1)
+                      results.append({'file':p['path'],'patch':filename,'old_sha256':hashlib.sha256(old.encode()).hexdigest(),'new_sha256':hashlib.sha256(new.encode()).hexdigest()})
+                  f.write_text(s)
+          (out/'runtime-anchor-audit.json').write_text(json.dumps(results,indent=2))
+          print('Runtime patch anchors:',len(results),collections.Counter(x['file'] for x in results))
+          # Save the exact effective code for review without changing the repository.
+          for name in ('nvn_mtl.m','nvn_geometry.inc'):
+              (out/name).write_bytes((engine/'dm/gfx/nvn'/name).read_bytes())
+          PY
+          git -C "$engine" diff -- dm/gfx > "$out/runtime-patches.diff"
+          git -C "$engine" fetch --depth=1 https://github.com/seedds/nxnative.git HEAD
+          git -C "$engine" rev-parse FETCH_HEAD > "$out/upstream-head.txt"
+          git -C "$engine" diff 924c55ab992f435b337d79b06f4272b6b472cb35 FETCH_HEAD -- dm/gfx/nvn dm/gfx/tools dm/gfx/tests dm/third_party/ryujinx > "$out/upstream-graphics.diff"
+          # Source changes are evidence, not automatically safe backports.
+          python -m pip install zstandard
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-shard-[0-3]
+          run-id: '49495491902'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-shards
+          merge-multiple: false
+      - name: Audit actual translated shader metadata and producers
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=prag python - "$RUNNER_TEMP/prag-shards" "$RUNNER_TEMP/prag-forensic" <<'PY'
+          import collections,json,re,sqlite3,sys,hashlib
+          from pathlib import Path
+          from shader_audit import read,sha
+          base,out=map(Path,sys.argv[1:])
+          h=json.loads(Path('prag/handoff.json').read_text())
+          identity={k:h[k] for k in ('title_id','engine_pin','patch_id','source_sha256','work','romfs')}
+          # Cohort observed in failed Run 30 test I (menu and gameplay).
+          keys=set('0a93f0bb9bb09aed 0d75809f4c14e471 1498b268086b884f 29f07c6fe6be49b3 47e06653b04a2754 5aab38bb5ba67ef7 6fe3f4e09fe3b62e 765e6d9d2588ce70 8845c0c5b836a9b8 8c5c04d0a422924d 8f15721d03e630d3 916eef99bc262be0 a1e5202e135fcde7 b23fe5c599378171 ba09a796b64ecb27 e5449207e16eed16 a9c1f9ea0c76a54c 14688a1aecbce2a2 bfce48e3c0debea2 6c47597348ba33c1 26144a2a94618592 e585afe0f1015ab3 a3ba2e76dfe13139 43c349dd6be4ffd2 4936095844d04532 8a47660835959933 32208bd0e34b4803 a689530d00090ebf 8e182922f004db85 a37ad60934c8deea 4677fd9a4caac3f3 404186fe590ba5f9 75decfa310c519e8 44fb486a4cc95059 10e0a286118d384e 3738b06c19633057 eef7584f5b4ca261 972c133d8c497b82 e6582acb2c5a8895 e82d42d4ed400f35 251426e9d44fd558 12a52b683eec95c1 8c48c7ffd257c63d a39d5e8748386dea 9cbd1ee02dae9f36 965043fe128ef98f ef4ad01151918469 41eaf0a7db8cc9d7'.split())
+          seen=set(); found=set(); counts=collections.Counter(); rows=[]
+          candidates=out/'candidates'; candidates.mkdir()
+          patterns={
+              'atomic':r'\batomic_(?:fetch_|exchange|compare_exchange)',
+              'first_invocation_builtin':r'\b(?:gl_GlobalInvocationID|gl_WorkGroupID|gl_LocalInvocationID|thread_position_in_grid|threadgroup_position_in_grid)\b',
+              'sparse_load':r'\bdmsh_sparse_storage_load\(',
+              'sparse_store':r'\bdmsh_sparse_storage_store\(',
+              'sparse_address':r'\bdmsh_sparse_storage_address\(',
+              'threadgroup_barrier':r'\bthreadgroup_barrier\(',
+              'device_fence':r'\batomic_thread_fence\(',
+              'flat_interpolation':r'\[\[flat\]\]',
+              'discard':r'\bdiscard_fragment\(',
+              'mesh_emit':r'\b(?:set_primitive_count|set_primitive|set_vertex|set_index)\('}
+          for i in range(4):
+              manifests=list((base/f'Prag2iOS-shard-{i}').rglob('manifest.json'))
+              if len(manifests)!=1: raise RuntimeError(f'Missing or ambiguous shard {i}')
+              mf=manifests[0]; m=json.loads(mf.read_text())
+              if m['identity']!=identity or m['shard']['index']!=i or m['shard']['count']!=4: raise RuntimeError('Wrong shader source identity')
+              if not re.fullmatch(r'cas-[a-f0-9]{12}\.db',m['file']): raise RuntimeError('Wrong cache filename')
+              p=mf.parent/m['file']
+              if sha(p)!=m['sha256']: raise RuntimeError('Shard digest mismatch')
+              with sqlite3.connect(p.resolve().as_uri()+'?mode=ro&immutable=1',uri=True) as db:
+                  db.execute('PRAGMA query_only=ON')
+                  for (name,) in db.execute("SELECT name FROM entry WHERE name LIKE 'index/%.json'"):
+                      match=re.fullmatch(r'index/([0-9a-f]{16})\.json',name)
+                      if not match: continue
+                      k=match[1]
+                      if k in seen: continue
+                      seen.add(k)
+                      digest=json.loads(read(db,name))['digest']
+                      if not re.fullmatch(r'[0-9a-f]{64}',digest): raise RuntimeError('Invalid shader digest')
+                      pre=f'shader/{digest}/'
+                      raw=read(db,pre+f'ios/{k}_b.json')
+                      if raw is None: counts['missing_reflection']+=1; continue
+                      refl=json.loads(raw); stage=refl.get('stage','unknown'); counts[stage]+=1
+                      if k in keys: found.add(k)
+                      if stage not in ('cs','ms','ts','as') and k not in keys: continue
+                      src=read(db,pre+f'ios/{k}_b.metal'); variant='ios'
+                      if src is None: src=read(db,pre+f'mac/{k}_b.metal'); variant='mac'
+                      if src is None:
+                          counts['missing_candidate_source']+=1
+                          rows.append({'key':k,'stage':stage,'source':None,'observed':k in keys})
+                          continue
+                      s=src.decode('utf-8')
+                      hits={n:len(re.findall(rx,s)) for n,rx in patterns.items()}
+                      first=refl.get('first_store')
+                      flags=[]
+                      if stage=='cs' and hits['atomic'] and hits['first_invocation_builtin'] and not first: flags.append('review_unhoisted_counter_initialization')
+                      if stage in ('cs','ms','ts','as') and (hits['sparse_load'] or hits['sparse_store'] or hits['sparse_address']): flags.append('review_sparse_binding_and_reflection')
+                      if k in keys:
+                          (candidates/f'{k}.{variant}.metal').write_bytes(src)
+                          (candidates/f'{k}.ios.json').write_bytes(raw)
+                      rows.append({'key':k,'stage':stage,'source':variant,'source_sha256':hashlib.sha256(src).hexdigest(),'observed':k in keys,'first_store':first,'reflection_fields':list(refl),'loop_sites':len(refl.get('loop_sites') or []),'features':hits,'review_flags':flags})
+                      counts.update(flags)
+              print('Verified shard',i,'unique indexed',len(seen),flush=True)
+          report={'title_id':h['title_id'],'engine_pin':h['engine_pin'],'source_run':49495491902,'indexed':len(seen),'counts':dict(counts),'missing_observed':sorted(keys-found),'rows':rows,'classification_not_proof':True,'device_validation':False}
+          (out/'shader-forensic.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps({k:v for k,v in report.items() if k!='rows'},indent=2))
+          if not rows or not found: raise RuntimeError('No relevant shaders audited')
+          PY
+      - name: Write scope and device evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/prag-forensic"
+          cat > "$RUNNER_TEMP/prag-forensic/README.txt" <<'EOF'
+          Run 30 (4042f046), test I: bilinear DLSS active; visual corruption persists.
+          744 individual pool first-read lines (32/frame cap), 58 logged dummy lines, maximum registration age 2321 frames.
+          Frame 5102 aggregate: 1607 stand-in reads, 102 dummy reads (8 >=256 KiB).
+          No prag-mesh-hazard pre-raster pass-split message in test I.
+          First-store race, sparse span translation, material resource lifetime and mesh/fragment ABI are separate hypotheses.
+          Pattern matches and upstream diffs are triage only; they do not prove a faulty shader or a visual fix.
+          No IPA built; no game, save, shader, cache or production runtime changed; no GPU/device test in this Linux audit.
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-corruption-forensics-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-forensic
+          if-no-files-found: error
