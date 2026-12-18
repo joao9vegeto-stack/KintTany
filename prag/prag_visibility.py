@@ -1,9 +1,9 @@
 """Guarded iOS Metal overrides for the observed visibility passes."""
 import hashlib, json, sys, re
 if __package__:
-    from . import paired_shading as pair
+    from . import visibility_id as vid, paired_shading as pair
 else:
-    import paired_shading as pair
+    import visibility_id as vid, paired_shading as pair
 from pathlib import Path
 
 EXPECTED = {
@@ -144,6 +144,9 @@ def instrument(key, raw, refl):
         }'''
         s,hits=re.subn(r'dm_out\.set_index\(n, ([^;]+)\);',audit_index,s)
         check(hits==2,key+' indices')
+        if key in vid.MESH:
+            s=vid.mesh(s,key)
+            info.update(explicit_cluster_id=True)
         info.update(clip_probe=True,math="safe")
     elif key==VIS:
         check(j['stage']=='cs' and s.count('kernel void main0(')==1,key)
@@ -186,6 +189,9 @@ def instrument(key, raw, refl):
         s=re.sub(r'(?m)^ *(float4|float) (_\d+) = .*?dm_pool_mark\([^,]+, (min\(uint\(int\(_\d+\)\), [^\n]+?->n\))\)\]\.sample\(.*?;$',record,s)
         check(len(hits)==(1 if key==ALPHA else 5),str(hits))
         info['sites']=hits
+    if key==ALPHA:
+        s=vid.typed(s,key)
+        info.update(explicit_cluster_id=True)
     if key==MAT:
         s,info["native_gradients"]=pair.gradients(s,key,False)
     return s,info
@@ -197,22 +203,42 @@ def compile_selected(engine, source, work, app):
     result={}
     target=app/'msl'/('b-'+CHAIN)
     target.mkdir(parents=True,exist_ok=True)
-    for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS):
+    for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS | {vid.OPAQUE,vid.MATERIAL_Z}):
         raw=(source/(k+'.metal')).read_bytes()
         refl=(source/(k+'.json')).read_bytes()
-        code,meta=(pair.transform if k in pair.KEYS else instrument)(k,raw,refl)
+        if k in (vid.OPAQUE,vid.MATERIAL_Z):
+            ref=json.loads(refl)
+            check(ref['key']==k+'_b' and ref['chain']==CHAIN and ref['stage']=='ps' and
+                  ref['entry']=='main0' and 'fragment ' in raw.decode(),k+' shader identity')
+            meta=dict(stage='ps',math='safe',reflection_sha256=sha(refl))
+            code=raw.decode()
+            if k==vid.OPAQUE:
+                check(ref.get('entry_u_side') and ref['entry_u']=='main0_u',k+' typed output')
+                code=vid.typed(code,k)
+                meta.update(explicit_cluster_id=True)
+        else:
+            code,meta=(pair.transform if k in pair.KEYS else instrument)(k,raw,refl)
         print('[visibility]',k,meta,flush=True)
         p=work/(k+'_b.metal')
         p.write_text(code)
         lib=target/(k+'_b.metallib')
         check(not lib.exists(),k)
-        if k in pair.VERTEX or k in EXPECTED or k in pair.UV_MIX:
+        if k in pair.VERTEX or k in EXPECTED or k in pair.UV_MIX or k in (vid.OPAQUE,ALPHA,MAT,vid.MATERIAL_Z,VIS):
             pair.compile_vertex(ios_metal,p,lib)
         else:
             ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
         data=lib.read_bytes()
         check(data[:4]==b'MTLB',k)
         result[str(lib.relative_to(app))]=dict(meta,source_sha256=sha(raw),patched_sha256=sha(p.read_bytes()),sha256=sha(data),size=len(data))
+        # NVN loads the typed entry from a different file. The cache's full
+        # Mac MSL includes both entry points. Install the identical, signed
+        # compilation under both names so none can fall back to the image.
+        if k in (vid.OPAQUE,ALPHA):
+            check(json.loads(refl)['entry_u_side'] and 'prag44_uint(' in code,k+' missing side')
+            side=target/(k+'_bx.metallib')
+            check(not side.exists(),k+' side already present')
+            side.write_bytes(data)
+            result[str(side.relative_to(app))]=dict(result[str(lib.relative_to(app))],typed_side=True)
     return result
 
 
@@ -346,6 +372,10 @@ static uint64_t prag_mdx_sparse_gen;''')
         enc_r_vbuf(en,12,at.gpu);
     }
 '''+a)
+    a='[path.lastPathComponent isEqualToString:@"a9c1f9ea0c76a54c_b.metallib"]'
+    edit(a,a+' || '+' || '.join('[path.lastPathComponent isEqualToString:@"'+key+'.metallib"]'
+        for key in [vid.OPAQUE+'_b',vid.OPAQUE+'_bx',vid.MATERIAL_Z+'_b',ALPHA+'_bx']))
+    geo=vid.patch_geo(geo,once)
     g.write_text(geo)
     # A small, fully mapped sparse resource may otherwise be represented by
     # just its coarsest level until feedback, even on a mesh path without marks.

@@ -114,14 +114,17 @@ def transform(key, s):
     return s
 
 
-def compile_hiz(source: Path, work: Path, app: Path, overrides: dict):
+def compile_queues(source: Path, work: Path, app: Path, overrides: dict):
+    # Run 43 changed the six scans without fixing the holes. Restore the
+    # original decisions and work from the verified pre-experiment sources.
+    import prag_emit
     out = {}
-    for key, scans in SCANS.items():
+    for key, sites in prag_emit.SITES.items():
         rel = f"msl/b-{CHAIN}/{key}_b.metallib"
         old = overrides[rel]
         dest = app / rel
         require(sha(dest) == old["sha256"], key + " original override")
-        s = transform(key, queue_source(key, source, old))
+        s = prag_emit.transform(key, queue_source(key, source, old))
         msl = work / (key + "_b.metal")
         air = work / (key + "_b.air")
         lib = work / (key + "_b.metallib")
@@ -137,7 +140,7 @@ def compile_hiz(source: Path, work: Path, app: Path, overrides: dict):
                          original_source_sha256=old["original_source_sha256"],
                          reflection_sha256=old["reflection_sha256"], reflection_unchanged=False,
                          probe_buffer=12, queue_source_sha256=old["source_sha256"],
-                         conservative_hiz_scans=len(scans), active_masks=MASKS[key][0],
-                         change="Conservative Hi-Z, explicit active lanes, original queue polls and guards")
-        print("[prag-hiz]", key, out[rel], flush=True)
+                         scalar_reservations=len(sites), section_stride=32,
+                         change="Per-lane output slots, per-section mask, original Hi-Z and queue guards")
+        print("[prag-emit44]", key, out[rel], flush=True)
     return out

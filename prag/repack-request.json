@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-conservative-hiz-1",
+  "revision": "prag-visibility-ids-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -33,6 +33,7 @@
     "598352ef554ea583",
     "5a81cea2db5e097f",
     "5aab38bb5ba67ef7",
+    "6c47597348ba33c1",
     "6d891e6608f94c8b",
     "6f9dda1229bee1ad",
     "6fe3f4e09fe3b62e",
@@ -45,6 +46,7 @@
     "8c5c04d0a422924d",
     "8e5a3725ef8266cf",
     "8f4e586936dc7109",
+    "93590d7bd6125d1c",
     "95ae363942ee0ef2",
     "97c41805d40abbc7",
     "97e59616bac3f73c",
@@ -131,6 +133,9 @@
   "uv_stream_comparison_only": true,
   "vertex_material_capture": true,
   "tested_run42_commit": "87a0754f7b22ab629599b3432af4c4d856812d22",
-  "conservative_hiz_scans": 6,
-  "visibility_queue_masks": 135
+  "conservative_hiz_scans": 0,
+  "tested_run43_commit": "b0e87d42a4291d99660fdbe168ba30e62eeea9ba",
+  "scalar_output_sites": 13,
+  "typed_sides": 2,
+  "explicit_visibility_id": true
 }
