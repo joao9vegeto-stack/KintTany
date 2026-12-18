@@ -81,7 +81,8 @@ def main():
     for key,dest in (("work",temp/"cup-work.tar"),("romfs",temp/"RomFS.img"),("aoc",temp/"1.img")):
         item=h[key]
         meta=api.files().get(fileId=item["id"],fields="id,name,size,md5Checksum,parents,trashed",supportsAllDrives=True).execute()
-        if meta.get("trashed") or C["drive_folder_id"] not in meta.get("parents",[]) or int(meta["size"])!=int(item["size"]) or meta.get("md5Checksum")!=item["md5"]:raise RuntimeError("Wrong Drive input "+key)
+        from drive_location import verify_location
+        verify_location(api,meta,item,C["drive_folder_id"],key)
         download_drive_file(api,{**meta,**item},dest,credentials=cred)
         if digest(dest)!=item["sha256"]:raise RuntimeError("SHA256 mismatch "+key)
         if key=="work":
@@ -140,5 +141,5 @@ def main():
         if forbidden:raise RuntimeError("Thin IPA contains game assets: "+repr(forbidden[:10]))
         if app_prefix+"romfs.id" not in names:raise RuntimeError("Missing external RomFS identity")
         if info.get("DMLanguage")!=C["language"]:raise RuntimeError("IPA language mismatch: "+repr(info.get("DMLanguage")))
-    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":C["language"],"external_aoc":True,"external_romfs":True,"reuse_shards_run_id":h.get("reuse_shards_run_id"),"device_validation":False,"extended_va_required":False,"launcher_missing_romfs":"deferred boot; refresh and validated Play","launcher_device_validation":False},indent=2))
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":C["language"],"external_aoc":True,"external_romfs":True,"reuse_shards_run_id":h.get("reuse_shards_run_id"),"device_validation":False,"extended_va_required":False,"launcher_missing_romfs":"deferred boot; refresh and validated Play","game_directory":"games/"+C["title_id"],"launcher_device_validation":False},indent=2))
 if __name__=="__main__":main()

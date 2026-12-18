@@ -31,6 +31,7 @@ jobs:
           python cup/mac_shards.py
           python cup/external_aoc.py
           python cup/launcher_patch.py
+          python cup/drive_location.py
           echo "reuse=$(python -c 'import json; print(json.load(open("cup/handoff.json")).get("reuse_shards_run_id",""))')" >> "$GITHUB_OUTPUT"
   shader:
     needs: plan

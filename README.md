@@ -24,3 +24,6 @@ Cuphead's control metadata selects Portuguese `pt` rather than `pt-BR`. All Linu
 
 ### Deferred launcher boot
 The first successful build's runtime and Metal caches are retained. The iOS front end now initializes its launcher independently of the presence of RomFS, using the same deferred-boot pattern as Prag2iOS. A valid matching RomFS is required to enable Play; refresh is manual or when returning to the foreground. The original icon, Portuguese language, external DLC and save paths remain unchanged.
+
+### Title-specific external game directory
+Use Documents/games/0100A5C00D162000/romfs.img and Documents/games/0100A5C00D162000/aoc/1.img. CH2iOS creates the directories at startup, checks the image identity there, and leaves existing root-level files and saves untouched. The launcher is visible before assets arrive. A workspace moved to the project's pipelines subfolder is accepted only after its parent and checksums match.
