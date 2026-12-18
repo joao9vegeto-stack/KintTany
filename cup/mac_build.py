@@ -109,8 +109,6 @@ def main():
         if not merged.is_dir():raise RuntimeError("Missing verified shards; refusing duplicate full compile")
         from mac_shards import merge_shards
         merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["CUP_SHARD_COUNT"]))
-        from player_features import apply as apply_player_features
-        apply_player_features(engine)
     check_disk(temp,(6 if shard_mode else 10)*GIB,"before Metal compilation")
     ipa=out/("CH2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     # Absolute budget measured from the first workflow step; leave time for
@@ -143,5 +141,7 @@ def main():
         if forbidden:raise RuntimeError("Thin IPA contains game assets: "+repr(forbidden[:10]))
         if app_prefix+"romfs.id" not in names:raise RuntimeError("Missing external RomFS identity")
         if info.get("DMLanguage")!=C["language"]:raise RuntimeError("IPA language mismatch: "+repr(info.get("DMLanguage")))
+        from player_features import validate_launcher
+        validate_launcher(json.loads(z.read(app_prefix+"dm/launcher.json")))
     (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":C["language"],"external_aoc":True,"external_romfs":True,"reuse_shards_run_id":h.get("reuse_shards_run_id"),"device_validation":False,"extended_va_required":False,"launcher_missing_romfs":"deferred boot; refresh and validated Play","game_directory":"games/"+C["title_id"],"player_features":{"quit":"graceful host shutdown","fps":"30/60/120 adaptive experimental","resolution":"explicit Metal drawable and guest display request; internal render not yet verified","hdr":"BT.2446 actual EDR, not native game HDR"},"launcher_device_validation":False},indent=2))
 if __name__=="__main__":main()

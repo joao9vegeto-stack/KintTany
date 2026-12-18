@@ -10,6 +10,21 @@ install(b)
 original_run=b.run
 shard=os.environ.get("CUP_SHARD_INDEX")
 class ShardDone(BaseException): pass
+shader_ready=False
+if shard is None:
+    import inspect
+    original_final_build=b.build_shaders
+    def final_build(*a,**k):
+        global shader_ready
+        bound=inspect.signature(original_final_build).bind(*a,**k)
+        stage=json.loads((work/"linux-stage.json").read_text())
+        count=len(b.shader_keys(bound.arguments["g"]))
+        if count!=stage["shader_count"]:raise RuntimeError("Final shader key count mismatch")
+        result=original_final_build(*a,**k)
+        shader_ready=True
+        print("CH2iOS: verified original shader pipeline completed",count,"keys; player features still unapplied",flush=True)
+        return result
+    b.build_shaders=final_build
 if shard is not None:
     from mac_shards import assign_keys
     import inspect
@@ -49,6 +64,15 @@ def guarded_run(cmd,*a,**k):
         original_run([cmd[0],wrapper,*cmd[1:],keyfile],*a,**k)
         (work/"shard-complete.json").write_text(json.dumps({"index":int(shard),"count":int(os.environ["CUP_SHARD_COUNT"]),"keys":len(json.loads(keyfile.read_text()))}))
         raise ShardDone()
+    if shard is None and len(cmd)>=2 and Path(str(cmd[1])).resolve()==(engine/"dm/ios/tools/build_ipa.sh").resolve():
+        if not shader_ready:
+            raise RuntimeError("Refusing player feature patch before shader pipeline completion")
+        from player_features import apply,packing_profile
+        env=k.get("env")
+        if not isinstance(env,dict):raise RuntimeError("Missing IPA packing environment")
+        with packing_profile(engine,work,env,C["title_id"]):
+            apply(engine)
+            return original_run(cmd,*a,**k)
     return original_run(cmd,*a,**k)
 b.run=guarded_run
 original_parallel=b.proc_group.run_parallel

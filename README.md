@@ -30,3 +30,6 @@ Use Documents/games/0100A5C00D162000/romfs.img and Documents/games/0100A5C00D162
 
 ### Player controls
 In-game menu has confirmed graceful quit (committed local saves retained and cloud sync requested). Startup settings offer 30/60/120 FPS (120 adaptive, experimental), SD/HD/FHD/2K/4K exact Metal output sizes plus a guest display-size request, and BT.2446 EDR HDR. Resolution/FPS require a new game session. Internal Unity render resolution and 120 FPS speed need device verification; no native HDR is claimed. Logs separately record EDR headroom, Metal drawable dimensions and NVN swapchain dimensions.
+
+### Cache-safe player features
+Runtime/UI changes now run only after the original shader build returns, immediately before the final native IPA packer. The active profile's fps_max is temporarily set to 120; the upstream shader input digest and generated host header are verified before Xcode, and the original profile bytes are restored even if packaging fails. The packaged launcher's options are checked before artifact publication. No derived or shader cache keys are forged or skipped.
