@@ -70,6 +70,8 @@ def guarded_run(cmd,*a,**k):
         from player_features import apply,packing_profile
         env=k.get("env")
         if not isinstance(env,dict):raise RuntimeError("Missing IPA packing environment")
+        from unity_resolution_audit import audit
+        audit(engine,work)
         with packing_profile(engine,work,env,C["title_id"]):
             apply(engine)
             return original_run(cmd,*a,**k)

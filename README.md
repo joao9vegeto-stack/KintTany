@@ -33,3 +33,6 @@ In-game menu has confirmed graceful quit (committed local saves retained and clo
 
 ### Cache-safe player features
 Runtime/UI changes now run only after the original shader build returns, immediately before the final native IPA packer. The active profile's fps_max is temporarily set to 120; the upstream shader input digest and generated host header are verified before Xcode, and the original profile bytes are restored even if packaging fails. The packaged launcher's options are checked before artifact publication. No derived or shader cache keys are forged or skipped.
+
+### HDR and latency follow-up
+HDR on defaults to Apple system tone mapping of BT.2446 content mastered at 1000 nits with matching 203-nit optical scale; previous live-EDR mode remains selectable. Actual screen headroom is never fabricated. Experimental latch/drain controls are optional and default off. The original Unity binary is audited read-only for Screen/Display resolution entry points, with report in logs/unity-resolution-audit.json. Resolution presets are explicitly Metal output sizes until the guest internal render path is verified. No new shader translation or guest rewrite.
