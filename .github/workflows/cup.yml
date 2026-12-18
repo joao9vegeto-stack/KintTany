@@ -172,6 +172,7 @@ jobs:
           sudo xcode-select --switch "$DEVELOPER_DIR"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           xcrun --sdk iphoneos metal --version
+          python cup/player_features.py --check-ios-sdk
           brew install xcodegen zstd glslang
           python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil
           sysctl hw.ncpu hw.memsize
