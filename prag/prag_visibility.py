@@ -572,4 +572,5 @@ static int prag_snapshot_alias(uint64_t addr, uint64_t len, unsigned kind) {
                 if (before<=addr && room42<=UINT64_MAX-before && mtl_pool_span_flags(addr,&lo42,&hi42,&flags42) && (flags42 & NVN_MEMORY_POOL_FLAGS_VIRTUAL))
                     sbw_note(addr-before,before+room42,SBW_GPU);
                 else sbw_note(addr,room42,SBW_GPU);''')
-    f.write_text(m)
+    import mesh_stream
+    f.write_text(mesh_stream.patch(root,m,once))

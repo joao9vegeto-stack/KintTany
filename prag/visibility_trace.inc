@@ -15,11 +15,21 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     int focus=(kind==5 || kind==6) && pv_focus(key);
     if(focus && !first) first=frame;
     int trace=(kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample());
-    arena_at a=arena_take(256+(trace?extra:0),buf);
-    memset(a.cpu,0,256+((trace && (focus || kind==8 || kind==7 || kind==9))?extra:0));
+    // #1667 uses a unique instance ticket for residency feedback, even on
+    // frames without telemetry. The first 1024 slots retain the trace ABI.
+    unsigned nr=0;
+    if (kind==9) {
+        uint32_t scene=0;
+        memcpy(&scene,S.push[1],sizeof scene);
+        nr=scene<4096u ? scene:4096u;
+        extra=PV_INSTANCE_BYTES+nr*32u;
+    }
+    arena_at a=arena_take(256+((trace || kind==9)?extra:0),buf);
+    memset(a.cpu,0,256+(((trace && (focus || kind==8 || kind==7)) || kind==9)?extra:0));
     uint32_t *p=(uint32_t *)a.cpu;
     p[0]=trace;
-    if (trace) {
+    if (kind==9) p[63]=nr;
+    if (trace || kind==9) {
         p[5]=(uint32_t)atomic_load(&g_cur_frame);
         p[6]=(uint32_t)g_stat_pass; p[28]=(uint32_t)g_draw_seq;
         strlcpy((char *)(p+40),key,32);
@@ -232,6 +242,8 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
         return;
     }
     if (kind==9) {
+        p48_complete(p);
+        if (!p[0]) return;
         MLOG("[prag-input47] F%u P%u cs=%s scene=%u safe=%u claimed=%u disabled=%u filtered=%u bad_header=%u promoted=%u bounds=%u feedback_oob=%u output=%u digest=%08x rejected=%u near=%u rescued=%u empty_lod=%u switched=%u",
             p[5],p[6],key,p[1],p[2],p[3],p[4],p[7],p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],p[16],p[17],p[18]);
         pv_slots47(p,p[12],'I');
@@ -240,6 +252,7 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     if (kind==7) {
         if (!strcmp(key,"251426e9d44fd558_b")) {
             MLOG("[prag-cluster47] F%u P%u objects=%u digest=%08x rescued=%u near_hiz=%u",p[5],p[6],p[23],p[39],p[37],p[38]);
+            MLOG("[prag-empty48] F%u short=%u offset_zero=%u oversize=%u count_zero_or_bad=%u bad_span=%u",p[5],p[48],p[49],p[50],p[51],p[52]);
             pv_slots47(p,p[23],'C');
         }
         uint32_t sum=(uint32_t)(((uint64_t)p[23]*(p[23]-1u))/2u);

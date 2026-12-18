@@ -40,6 +40,40 @@ static inline uint prag47_bin(float x) {
     return isfinite(x) ? uint(min(255.0f,max(0.0f,127.5f*(1.0f+x)))) : 0u;
 }
 """
+# REAC 2025 p.11, verified against the offsets consumed by #1684: the
+# lodMeshletsOffset points to a count and then a uint index per cluster.
+# The offset itself can be valid while the count lies in a different mapping.
+# Use a *fresh* lookup of the count and every span of the directory. An
+# invalid candidate never licenses reading the preceding/following page.
+RESIDENT=r"""
+static inline uint prag48_list(device _36& map, uint low, uint high, uint bytes,
+                               uint off, thread uint &failed) {
+    failed=0u;
+    if (!off || (off&3u)!=0u || bytes<8u || off>bytes-8u || (low&3u)) return 29u;
+    ulong start=as_type<ulong>(uint2(low,high));
+    if (start+ulong(bytes)<start) return 29u;
+    ulong at=start+ulong(off);
+    ulong end=at+4ul;
+    for (uint k=0u;k<8192u;++k) {
+        failed=uint(at-start);
+        int row=dmsh_raw_find(int(uint(at)),int(uint(at>>32)),map);
+        if (row<=0 || row>=8192) return 26u;
+        uint ix=8u*uint(row);
+        ulong limit=as_type<ulong>(uint2(map._m0[ix+2u],map._m0[ix+3u]));
+        if (limit<at+4ul) return 26u;
+        if (!k) {
+            ulong delta=as_type<ulong>(uint2(map._m0[ix+4u],map._m0[ix+5u]));
+            uint count=*(reinterpret_cast<device uint*>(at+delta));
+            if (!count) return 27u;
+            if (count>(bytes-off-4u)/4u) return 29u;
+            end+=4ul*ulong(count);
+        }
+        if (limit>=end) return 0u;
+        at=limit;
+    }
+    return 26u;
+}
+"""
 # The per-thread raw address lookup cache and dm_loop_state are unchanged.
 # Reserve each candidate directly. Do not shuffle a cursor through an
 # inactive lane or make a second ballot inside a leader-only block.
@@ -75,21 +109,31 @@ END=r"""
         uint p47_want=isfinite(_3236) ? uint(max(0.0f,trunc(_3236))) : 0u;
         float p47_level=as_type<float>(_3246);
         uint p47_lod=isfinite(p47_level) ? uint(max(0.0f,trunc(p47_level))) : uint(_1120);
-        // Same eight uint offsets read at +32 by #1684. On a streaming
-        // transition choose the nearest valid resident entry, preferring
-        // coarser on ties. Do not replace the desired LOD in feedback.
-        uint p47_best=p47_lod, p47_distance=9u;
-        for (uint l=uint(_1120);l<uint(_1118);++l) {
-            uint off=uint(_98(int(_67),int(_69),_652,int(_71),int(_73),int(_75),int(_77),int(32u+4u*l)));
-            uint d=max(p47_lod,l)-min(p47_lod,l);
-            if (off!=0u && off<_612 && d<=p47_distance) {
-                p47_distance=d;
-                p47_best=l;
-                if (d==0u) break;
+        // Preserve the requested LOD for streaming. Prefer the nearest
+        // available coarser level, then try finer levels within the guest's
+        // resident interval. If no alternative is safe, keep guest routing.
+        uint p47_best=p47_lod;
+        bool p48_found=false;
+        for (uint d=0u;d<8u && !p48_found;++d) {
+            for (uint side=0u;side<2u;++side) {
+                if (side && (!d || d>p47_lod)) continue;
+                uint l=side ? p47_lod-d:p47_lod+d;
+                if (l<uint(_1120) || l>=uint(_1118)) continue;
+                uint off=uint(_98(int(_67),int(_69),_652,int(_71),int(_73),int(_75),int(_77),int(32u+4u*l)));
+                uint failed=0u;
+                uint result=prag48_list((*spvDescriptorSet0.cp_s4),uint(_638),uint(_642),_612,off,failed);
+                if (!result) { p47_best=l; p48_found=true; break; }
+                if (!d) {
+                    if (p47_trace) prag47_add(prag_hz,result,1u);
+                    if (_210<prag_hz[63] && p48_reason==1u) {
+                        device uint *r=prag_hz+4160u+8u*_210;
+                        r[0]=result; r[7]=failed;
+                    }
+                }
             }
         }
-        if (p47_trace && p47_distance==9u) prag47_add(prag_hz,17u,1u);
-        if (p47_trace && p47_best!=p47_lod) prag47_add(prag_hz,18u,1u);
+        if (p47_trace && !p48_found) { prag47_add(prag_hz,17u,1u); prag47_add(prag_hz,31u,1u); }
+        if (p47_trace && p47_best!=p47_lod) { prag47_add(prag_hz,18u,1u); prag47_add(prag_hz,30u,1u); }
         uint p47_packed=(p47_best<<24u)|_264;
         if (p47_model<prag47_size(p47_m.z,p47_m.w)) {
             atomic_fetch_min_explicit((device atomic_uint*)&(*spvDescriptorSet0.cp_s5)._m0[p47_model],p47_want,memory_order_relaxed);
@@ -151,7 +195,7 @@ def transform(raw,refl):
     a=s.index('kernel void main0(')
     # Keep original resource declarations (including the gmem map) and raw
     # load functions. New scalar body has no dependency on subgroup width.
-    head=s[:a]+HELPERS+s[a:s.index('    uint4 gl_SubgroupLtMask',a)]
+    head=s[:a]+HELPERS+RESIDENT+s[a:s.index('    uint4 gl_SubgroupLtMask',a)]
     head=replace_once(head,'uint gl_SubgroupInvocationID [[thread_index_in_simdgroup]]','device uint* prag_hz [[buffer(12)]]')
     body=(s[s.index('    bool _2114 = false;',a):s.index('    float _105 =',a)] +
           s[s.index('    int _218 = 0;',a):s.index('    int _4170;',a)] +
@@ -167,7 +211,22 @@ def transform(raw,refl):
     # A missing header maps to zeros; 0 == popcount(0) is not a valid
     # zero-LOD mesh. In particular, never start the LOD binary search at -1.
     body=replace_once(body,'bool _1174 = !_1128;', '''bool _1174 = !_1128 || !_616 || !_1118 || _1118>8 || !_652;
-                if (p47_trace && _1174) prag47_add(prag_hz,8u,1u);''')
+                uint p48_model=as_type<uint>(_470);
+                uint p48_reason=(_532 || p48_model>=prag47_size(p47_i.z,p47_i.w)/4u) ? 19u :
+                    !_616 ? 20u : !_652 ? 21u : (!_1118 && !_1052) ? 22u :
+                    (_1118<1 || _1118>8) ? 23u : _1122 ? 24u : !_1124 ? 25u : 1u;
+                // A distinct ticket owns each report. Never use descriptor 0
+                // as the address of an out-of-range model in host feedback.
+                if (_210<prag_hz[63]) {
+                    device uint *r=prag_hz+4160u+8u*_210;
+                    r[0]=p48_reason; r[1]=p48_model; r[2]=uint(_638); r[3]=uint(_642);
+                    r[4]=_612; r[5]=_686; r[6]=uint(_1052); r[7]=0u;
+                }
+                if (p47_trace && _1174) {
+                    prag47_add(prag_hz,8u,1u);
+                    prag47_add(prag_hz,p48_reason,1u);
+                    if (_652 && uint(_652)<80u) prag47_add(prag_hz,32u,1u);
+                }''')
     body=corners(body,(1320,1334,1312,1294),(1586,1596,1554,1550),
                  'float _1334 = _1316 + (*spvDescriptorSet0.cp_c3)._m0[3].y;',
                  'float _1596 = _1562 + (*spvDescriptorSet0.cp_c3)._m0[3].y;')
@@ -200,7 +259,7 @@ def transform(raw,refl):
         ('simd_shuffle', 'Subgroup', 'dm_mwa_ballot','0 << _','uint(0) >> uint(_')) and
         kernel.count('.sample(')==4 and kernel.count('dm_lg_go(')==7,'instance kernel structure')
     return out,dict(stage='cs',math='safe',probe_buffer=12,instance_front=True,
-                    homogeneous_corners=8,reflection_sha256=REF)
+                    homogeneous_corners=8,mesh_directory_check=True,gpu_residency_feedback=True,reflection_sha256=REF)
 
 
 def clusters(key,s):
@@ -219,9 +278,17 @@ def clusters(key,s):
                         _5507=2;
                     }
                     int _6513 = _5505;''')
+    # Revalidate in the consumer even when no alternate level exists.
+    # A corrupt directory count must never schedule a multi-billion trip loop.
+    s=replace_once(s,'_4209 = uint(_4245);','''bool p48_bounded=(_4199&3)==0 && _3845>=4u &&
+                        uint(_4199)<=_3845-4u && uint(_4245)<=(_3845-4u-uint(_4199))/4u;
+                    _4209 = p48_bounded ? uint(_4245) : 0u;
+                    if (prag_hz[0] && !p48_bounded && !prag_lane) prag47_add(prag_hz,52u,1u);''')
     s=replace_once(s,'uint _4295 = _12448 ? _4247 : 0u;', '''uint _4295 = _12448 ? _4247 : 0u;
             if (prag_hz[0] && prag_lane==0u) {
                 prag47_add(prag_hz,39u,as_type<uint>(_3651));
+                if (!_4295) prag47_add(prag_hz, !_3849 ? 48u : !_4199 ? 49u :
+                    uint(_4199)>=_3845 ? 50u : 51u, 1u);
                 if (prag_object<1024u) {
                     device uint *pr=prag_hz+64u+4u*prag_object;
                     pr[0]=as_type<uint>(_3651); pr[1]=_4295;
