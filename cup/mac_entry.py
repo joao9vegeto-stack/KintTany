@@ -57,7 +57,15 @@ def guarded_parallel(*a,**k):
         raise RuntimeError("Linux rewrite cache invalidated; repair handoff rather than repeat on Mac")
     return original_parallel(*a,**k)
 b.proc_group.run_parallel=guarded_parallel
-opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v655360","--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language","pt-BR","--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
+opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v655360","--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language",C["language"],"--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
+# Force the original extracted control-data icon; do not allow a generic fallback.
+icons=[work/"extract"/C["package_version"]/"icon.jpg",work/"extract/v0/icon.jpg"]
+icon=next((p for p in icons if p.is_file() and p.stat().st_size>3),None)
+if icon is None:raise RuntimeError("Original game icon missing from Linux handoff")
+with icon.open("rb") as f:
+    if f.read(3)!=bytes((255,216,255)):raise RuntimeError("Invalid original game JPEG icon")
+print("Original game icon:",icon,flush=True)
+opts.extend(["--icon",str(icon)])
 try:
     b.main(b.parse_args(opts))
 except ShardDone:

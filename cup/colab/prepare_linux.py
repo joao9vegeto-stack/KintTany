@@ -121,7 +121,7 @@ def run(engine,source,keys,work):
     work.mkdir(parents=True,exist_ok=True)
     (work/"linux-stage.json").unlink(missing_ok=True)
     try:
-        b.main(b.parse_args([str(source),"-k",str(keys),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package",C["package_version"],"--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language","pt-BR","--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(work/"not-built.ipa"),"--progress","lines"]))
+        b.main(b.parse_args([str(source),"-k",str(keys),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package",C["package_version"],"--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language",C["language"],"--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(work/"not-built.ipa"),"--progress","lines"]))
     except MetalBoundary as e:
         say(f"Limite Metal atingido · {int(e.args[0]):,} shader keys · validando saídas")
         try:b.PROG.close(ok=True)

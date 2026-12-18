@@ -1,4 +1,34 @@
 {
-  "status": "awaiting_verified_linux_handoff",
-  "project": "CH2iOS"
+  "project": "CH2iOS",
+  "branch": "CH2iOS",
+  "title_id": "0100A5C00D162000",
+  "package_version": "v655360",
+  "engine_pin": "08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b",
+  "drive_folder_id": "14XwheIMdBG1Fc84c1mCBpyRVIMniOh-n",
+  "patch_id": "cup-upstream-08a5a9f6-v1",
+  "linux_stage": "build_shaders",
+  "source_sha256": "35a262031a0fdd60c8e1deaae0f365d7b4a382a3f6513aaedcee6c3fc0d896ec",
+  "shader_count": 3131,
+  "metal_shards": 4,
+  "romfs": {
+    "id": "111KHJFTMY8ZGHgkvwyUqfntVbFrj3C5q",
+    "name": "romfs-35a262031a0f.img",
+    "size": 3579186799,
+    "sha256": "8b6f7f7d93908858dd434336e9f9fffaffd56dc020984db26bafaf9739d37b78",
+    "md5": "5088aa84f984846e8addadd16bc0942a"
+  },
+  "aoc": {
+    "id": "1ObMCssebFbtpgO3nzr2cbPFkP3OQoY0q",
+    "name": "aoc-1-35a262031a0f.img",
+    "size": 1685100281,
+    "sha256": "e95efb99f1da67fc19c993846bd72aef644d9e99acfaa8f7a7a0aaa48be4fa43",
+    "md5": "f29e8288a3d95a69f81736f46e1d1a48"
+  },
+  "work": {
+    "id": "1agKJlmS5s9XQaFfE58itErhAAFWi1vlw",
+    "name": "linux-work-b9dcf0981a17ab01.tar",
+    "size": 134881280,
+    "sha256": "b9dcf0981a17ab01d0318fe50d686782807763435d9b8cbdf81006469ae4b781",
+    "md5": "d83adad00c9283713ac0297ee1e19274"
+  }
 }

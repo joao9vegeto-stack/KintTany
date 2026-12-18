@@ -18,3 +18,6 @@ The same three runtime fields also accept direct HTTPS file URLs for authorized 
 
 ### Existing local/Drive keys
 The Colab reuses an existing personal prod.keys from the runtime or the cup/shared parent Drive folder (same source-key discovery as Nier2iOS). It never opens a manual upload dialog and never publishes keys to GitHub. NSP requires this input; Pragmata's NUP path does not. Existing NSPs and handoff are retained.
+
+### Verified first build
+Cuphead's control metadata selects Portuguese `pt` rather than `pt-BR`. All Linux handoff asset sizes, MD5 and SHA-256 match Drive metadata (3,131 shader keys). Mac requires the original extracted JPEG icon explicitly; no placeholder. Four shards, external RomFS/AOC, same pinned engine and Linux workspace.

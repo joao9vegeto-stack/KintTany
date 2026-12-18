@@ -8,7 +8,7 @@
   "engine_repo": "https://github.com/seedds/nxnative.git",
   "engine_pin": "08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b",
   "patch_id": "cup-upstream-08a5a9f6-v1",
-  "language": "pt-BR",
+  "language": "pt",
   "platform": "ios",
   "gpu": "none",
   "romfs": "separate",
