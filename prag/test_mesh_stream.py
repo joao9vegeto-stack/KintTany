@@ -2,6 +2,8 @@
 Only the backing hash map and Metal objects are substituted. No iOS APIs.
 """
 from pathlib import Path
+import os
+import platform
 import subprocess
 import tempfile
 import sys
@@ -120,8 +122,19 @@ static pool_ent *g_pools;static int g_npool;
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)/'sparse.c'
         p.write_text(code.replace('__unsafe_unretained id<MTLBuffer>','void *'))
-        subprocess.run(['cc','-std=c11','-O2','-pthread','-fsanitize=undefined','-fno-sanitize-recover=all',
-                        str(p),'-o',str(p.with_suffix(''))],check=True)
-        subprocess.run([str(p.with_suffix(''))],check=True,timeout=60)
+        # The packaging runner exports IPHONEOS_DEPLOYMENT_TARGET=26.0.
+        # This executable runs on the host. Never pass the iOS target or
+        # SDK into its compile/link, or mutate the subsequent app's env.
+        env=os.environ.copy()
+        for k in ('IPHONEOS_DEPLOYMENT_TARGET','SDKROOT','MACOSX_DEPLOYMENT_TARGET',
+                  'TVOS_DEPLOYMENT_TARGET','WATCHOS_DEPLOYMENT_TARGET','XROS_DEPLOYMENT_TARGET'):
+            env.pop(k,None)
+        cc=['cc','-fsanitize=undefined','-fno-sanitize-recover=all']
+        if sys.platform=='darwin':
+            cc=['xcrun','--sdk','macosx','clang','-target',platform.machine()+'-apple-macos14.0',
+                '-fsanitize=undefined','-fsanitize-trap=undefined']
+        subprocess.run(cc+['-std=c11','-O2','-pthread',str(p),'-o',str(p.with_suffix(''))],
+                       env=env,check=True)
+        subprocess.run([str(p.with_suffix(''))],env=env,check=True,timeout=60)
 
 if __name__=='__main__': run(sys.argv[1])

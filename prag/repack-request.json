@@ -150,5 +150,6 @@
   "tested_run47_commit": "e2449117b47c246d708f6867b2aaf39ff958a5ab",
   "sparse_union_coverage": true,
   "mesh_directory_feedback": true,
-  "lod_count_validation": true
+  "lod_count_validation": true,
+  "isolate_host_test_sdk": true
 }
