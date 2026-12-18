@@ -117,7 +117,7 @@ def transform(key, s):
 def compile_queues(source: Path, work: Path, app: Path, overrides: dict):
     # Run 43 changed the six scans without fixing the holes. Restore the
     # original decisions and work from the verified pre-experiment sources.
-    import prag_emit, direct_vis
+    import prag_emit, direct_vis, instance_clip
     out = {}
     for key, sites in prag_emit.SITES.items():
         rel = f"msl/b-{CHAIN}/{key}_b.metallib"
@@ -125,6 +125,7 @@ def compile_queues(source: Path, work: Path, app: Path, overrides: dict):
         dest = app / rel
         require(sha(dest) == old["sha256"], key + " original override")
         s = direct_vis.transform(key, prag_emit.transform(key, queue_source(key, source, old)))
+        s = instance_clip.clusters(key,s)
         msl = work / (key + "_b.metal")
         air = work / (key + "_b.air")
         lib = work / (key + "_b.metallib")
@@ -141,7 +142,7 @@ def compile_queues(source: Path, work: Path, app: Path, overrides: dict):
                          reflection_sha256=old["reflection_sha256"], reflection_unchanged=False,
                          probe_buffer=12, queue_source_sha256=old["source_sha256"],
                          scalar_reservations=len(sites), section_stride=32,
-                         direct_instances=True, global_job_ring=False, retest_tickets=(key==SECOND),
-                         change="Group-owned instance, lane stride 32, no shared job ring, original Hi-Z")
+                         direct_instances=True, homogeneous_cluster_clip=(key==FIRST), global_job_ring=False, retest_tickets=(key==SECOND),
+                         change="Direct traversal with camera-plane guard in the primary pass")
         print("[prag-direct45]", key, out[rel], flush=True)
     return out

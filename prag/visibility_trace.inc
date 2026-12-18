@@ -1,7 +1,7 @@
 // One page header per draw in the existing submission arena. post_run consumes
 // these records after GPU completion and before the arena can be recycled.
 static id<MTLTexture> pv_image;
-enum { PV_X=448, PV_Y=192, PV_W=512, PV_H=256, PV_SIZE=PV_W*PV_H*8 };
+enum { PV_INSTANCE_BYTES=1024*4*4, PV_X=448, PV_Y=192, PV_W=512, PV_H=256, PV_SIZE=PV_W*PV_H*8 };
 static int pv_sample(void) {
     uint64_t f=atomic_load(&g_cur_frame);
     return f && f%48 < 2;
@@ -16,7 +16,7 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     if(focus && !first) first=frame;
     int trace=(kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample());
     arena_at a=arena_take(256+(trace?extra:0),buf);
-    memset(a.cpu,0,256+((trace && (focus || kind==8))?extra:0));
+    memset(a.cpu,0,256+((trace && (focus || kind==8 || kind==7 || kind==9))?extra:0));
     uint32_t *p=(uint32_t *)a.cpu;
     p[0]=trace;
     if (trace) {
@@ -206,6 +206,21 @@ static void pv_map45(char out[129], const uint32_t *v) {
     for(unsigned i=0;i<128;i++) out[i]="0123456789abcdef"[((v[i]>64?64:v[i])*15u+32u)/64u];
     out[128]=0;
 }
+// Each sampled slot has its own record, populated on GPU before post_run.
+// I = packed instance/LOD, model, rect (xmin,ymin,xmax,ymax LE), old class
+// (3 = rejected, bit 2 = near). C = same packed id, total, front, deferred.
+// Eight records per line, no device or host addresses in the log.
+static void pv_slots47(const uint32_t *p,uint32_t n,char stage) {
+    if (n>1024u) n=1024u;
+    for(uint32_t start=0;start<n;start+=8u) {
+        char block[8*32+1]={0};
+        for(uint32_t i=0;i<8u && start+i<n;i++) {
+            const uint32_t *r=p+64+4*(start+i);
+            snprintf(block+32*i,33,"%08x%08x%08x%08x",r[0],r[1],r[2],r[3]);
+        }
+        MLOG("[prag-slots47] F%u P%u stage=%c start=%u data=%s",p[5],p[6],stage,start,block);
+    }
+}
 static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const uint32_t *p=(const uint32_t *)data;
     const char *key=(const char *)(p+40);
@@ -216,7 +231,17 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
              p[5],p[6],p[13],p[14],p[15],p[16],p[17],p[18],p[19],p[20],p[21],p[22],p[23],blank,match,diff);
         return;
     }
+    if (kind==9) {
+        MLOG("[prag-input47] F%u P%u cs=%s scene=%u safe=%u claimed=%u disabled=%u filtered=%u bad_header=%u promoted=%u bounds=%u feedback_oob=%u output=%u digest=%08x rejected=%u near=%u rescued=%u empty_lod=%u switched=%u",
+            p[5],p[6],key,p[1],p[2],p[3],p[4],p[7],p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],p[16],p[17],p[18]);
+        pv_slots47(p,p[12],'I');
+        return;
+    }
     if (kind==7) {
+        if (!strcmp(key,"251426e9d44fd558_b")) {
+            MLOG("[prag-cluster47] F%u P%u objects=%u digest=%08x rescued=%u near_hiz=%u",p[5],p[6],p[23],p[39],p[37],p[38]);
+            pv_slots47(p,p[23],'C');
+        }
         uint32_t sum=(uint32_t)(((uint64_t)p[23]*(p[23]-1u))/2u);
         MLOG("[prag-direct45] F%u P%u cs=%s objects=%u claimed=%u done=%u clusters=%u examined=%u empty=%u bounds=%u groups=%u retest=%u revisited=%u sum=%x expected=%x accepted=%u",
              p[5],p[6],key,p[23],p[24],p[25],p[26],p[27],p[29],p[30],p[31],p[32],p[33],p[35],sum,p[36]);

@@ -9,6 +9,7 @@ from test_hiz import BASE
 from prag_hiz import FIRST,SECOND,queue_source,sha
 from prag_emit import transform as emit
 from direct_vis import transform
+from instance_clip import clusters
 HEADER=r'''
 #include <atomic>
 #include <barrier>
@@ -45,6 +46,8 @@ template<class T,class U>auto min(T a,U b){return a<b?a:b;}
 template<class T,class U>auto max(T a,U b){return a>b?a:b;}
 namespace precise{using ::min;using ::max;}
 using std::isnan;
+using std::isfinite;
+using std::abs;
 struct float2{float2(float,float=0){}};
 struct float4{float x,y,z,w;float operator[](int i){assert(i>=0&&i<4);return 0;}};
 struct uint4{uint x,y,z,w;};
@@ -68,13 +71,13 @@ static uint lens[]={0,1,2,31,32,33,65,127,128,129,511,512,513,1023,1024,1025,409
 struct Group{std::barrier<> meet{32};uint ticket=0;};
 #define threadgroup_barrier(...) group.meet.arrive_and_wait()
 static uint seen[64][16400];
-static uint h[64];
+static uint h[64+4096];
 '''
 END=r'''
 int main(){
  uint trials=0;
  for(uint n:{0u,1u,6u,17u,18u}){
-   std::fill(h,h+64,0);h[0]=1;
+   std::fill(h,h+64+4096,0);h[0]=1;
    std::memset(seen,0,sizeof seen);jobs=W{};
    f._m0[0].x=as_type<float>(uint(8));u._m0[0].y=128;u._m0[0].w=128;
    u._m0[1].y=256;u._m0[4].y=256;
@@ -104,7 +107,8 @@ def run(source):
         meta=dict(source_sha256=BASE[k],original_source_sha256=sha(source/(k+'.metal')),
                   reflection_sha256=sha(source/(k+'.json')))
         s=transform(k,emit(k,queue_source(k,source,meta)))
-        code=s[s.index('kernel void main0('):]
+        s=clusters(k,s)
+        code=s[s.index('static inline float prag47_rcp' if k==FIRST else 'kernel void main0('):]
         code=re.sub(r'\[\[.*?\]\]','',code).replace('void main0(','void main0(Group& group,')
         code=code.replace('threadgroup uint prag_next;', 'uint& prag_next=group.ticket;')
         size,idx=(4247,4319) if k==FIRST else (7401,7473)

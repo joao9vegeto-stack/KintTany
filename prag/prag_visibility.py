@@ -237,14 +237,16 @@ def material_probe(s):
 
 def compile_selected(engine, source, work, app):
     sys.path.insert(0,str(engine/'dm/ios/tools'))
-    import ios_metal
+    import ios_metal, instance_clip
     result={}
     target=app/'msl'/('b-'+CHAIN)
     target.mkdir(parents=True,exist_ok=True)
-    for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS | {vid.OPAQUE,vid.MATERIAL_Z}):
+    for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS | {vid.OPAQUE,vid.MATERIAL_Z,instance_clip.KEY}):
         raw=(source/(k+'.metal')).read_bytes()
         refl=(source/(k+'.json')).read_bytes()
-        if k in (vid.OPAQUE,vid.MATERIAL_Z):
+        if k==instance_clip.KEY:
+            code,meta=instance_clip.transform(raw,refl)
+        elif k in (vid.OPAQUE,vid.MATERIAL_Z):
             ref=json.loads(refl)
             check(ref['key']==k+'_b' and ref['chain']==CHAIN and ref['stage']=='ps' and
                   ref['entry']=='main0' and 'fragment ' in raw.decode(),k+' shader identity')
@@ -264,7 +266,9 @@ def compile_selected(engine, source, work, app):
         p.write_text(code)
         lib=target/(k+'_b.metallib')
         check(not lib.exists(),k)
-        if k in pair.VERTEX or k in EXPECTED or k in pair.UV_MIX or k in (vid.OPAQUE,ALPHA,MAT,vid.MATERIAL_Z,VIS):
+        if k==instance_clip.KEY:
+            instance_clip.compile_safe(p,lib)
+        elif k in pair.VERTEX or k in EXPECTED or k in pair.UV_MIX or k in (vid.OPAQUE,ALPHA,MAT,vid.MATERIAL_Z,VIS):
             pair.compile_vertex(ios_metal,p,lib)
         else:
             ios_metal.compile(str(p),str(p.with_suffix('.air')),str(lib))
@@ -315,9 +319,10 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     check(geo.count(old)==2,'mesh archive anchors')
     geo=geo.replace(old,cond)
     a='!strcmp(cs->key,"251426e9d44fd558_b")'
-    edit(a,'!strcmp(cs->key,"'+VIS+'_b") || '+a)
+    import instance_clip
+    edit(a,'!strcmp(cs->key,"'+instance_clip.KEY+'_b") || !strcmp(cs->key,"'+VIS+'_b") || '+a)
     a='[path.lastPathComponent isEqualToString:@"251426e9d44fd558_b.metallib"]'
-    edit(a,' || '.join('[path.lastPathComponent isEqualToString:@"'+k+'_b.metallib"]' for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS))+' || '+a)
+    edit(a,' || '.join('[path.lastPathComponent isEqualToString:@"'+k+'_b.metallib"]' for k in sorted(set(EXPECTED) | set(OTHER) | pair.KEYS | {instance_clip.KEY}))+' || '+a)
     edit('POST_LOOP_HIT = 6 };','POST_LOOP_HIT = 6, POST_PRAG_VIS = 7 };')
     a='static void post_run(post_rec *r, uint64_t c0, uint64_t c1) {'
     edit(a,'static void pv_complete(volatile uint32_t *,uint32_t);\n'+a)
@@ -344,10 +349,14 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     id<MTLBuffer> pv_buf=nil;
     arena_at pv_at={0};
     uint32_t *pv_words=NULL;
+    if (!strcmp(cs->key,"5318516d206dba46_b")) {
+        arena_at inst=pv_new(9,cs->key,PV_INSTANCE_BYTES,&pv_buf);
+        enc_c_args(ce,inst.gpu,12);
+    }
     if (!strcmp(cs->key,"251426e9d44fd558_b") || !strcmp(cs->key,"8c48c7ffd257c63d_b")) {
         // Independent from the indirect dispatch snapshot and visibility image.
         // Bind on every dispatch, including frames with telemetry disabled.
-        arena_at hz=pv_new(7,cs->key,0,&pv_buf);
+        arena_at hz=pv_new(7,cs->key,PV_INSTANCE_BYTES,&pv_buf);
         enc_c_args(ce,hz.gpu,12);
     }
     if (!strcmp(cs->key,"26166d37ed56d6bb_b")) {

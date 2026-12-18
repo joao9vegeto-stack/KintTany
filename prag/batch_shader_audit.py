@@ -105,5 +105,8 @@ def main():
         if sha(out/f"{key}.metal") != expected: raise RuntimeError("Wrong visibility source "+key)
     from test_visibility44 import test
     test(out)
+    import test_instance_clip, test_direct_vis
+    test_instance_clip.run(out)
+    test_direct_vis.run(out)
     print(json.dumps({k:v for k,v in report.items() if k!="compute_and_failure_candidates"},indent=2),flush=True)
 if __name__=="__main__":main()

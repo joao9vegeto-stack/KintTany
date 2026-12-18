@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-direct-instances-1",
+  "revision": "prag-camera-clip-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -28,6 +28,7 @@
     "4ac67fde35fb5d96",
     "4b3a90969d075ca2",
     "4f5fcca6dce9b015",
+    "5318516d206dba46",
     "5692b8be4577a578",
     "57155e5e5ffcfc2e",
     "598352ef554ea583",
@@ -142,5 +143,8 @@
   "direct_instance_passes": 2,
   "depth_comparison_probe": true,
   "tested_run45_commit": "c8d2f4a75076511ce78713bfd009cbe95f9abfb9",
-  "instance_source_audit": true
+  "instance_source_audit": true,
+  "instance_source_audit_run": 50249166351,
+  "instance_front": true,
+  "homogeneous_bounds": true
 }
