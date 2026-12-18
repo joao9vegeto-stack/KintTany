@@ -9,17 +9,17 @@ def validate():
     h=json.loads((ROOT/"handoff.json").read_text())
     for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
-    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<70000:raise RuntimeError("Incomplete Linux split")
+    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<4:raise RuntimeError("Incomplete Linux split")
     if h.get("resume_run_id") is not None and not re.fullmatch(r"[0-9]+",str(h["resume_run_id"])):raise RuntimeError("Invalid resume run")
     if not re.fullmatch(r"[a-f0-9]{64}",h.get("source_sha256","")):raise RuntimeError("Invalid source hash")
-    for k in ("work","romfs"):
+    for k in ("work","romfs","aoc"):
         item=h[k]
         if not item.get("id") or int(item["size"])<=0 or not re.fullmatch(r"[a-f0-9]{64}",item["sha256"]):raise RuntimeError("Invalid Drive asset "+k)
     return h
 def identity(h):
-    return {k:h[k] for k in ("title_id","engine_pin","patch_id","source_sha256","work","romfs")}
+    return {k:h[k] for k in ("title_id","engine_pin","patch_id","source_sha256","work","romfs","aoc")}
 def restore_cache(work,checkpoint,h):
-    if not checkpoint.exists():return
+    if not (checkpoint/"identity.json").is_file():return
     if json.loads((checkpoint/"identity.json").read_text())!=identity(h):raise RuntimeError("Wrong checkpoint identity")
     dst=work/"shader/cache";dst.mkdir(parents=True,exist_ok=True)
     for p in checkpoint.glob("*.db"):
@@ -49,11 +49,11 @@ def main():
     from drive_chunks import download_drive_file
     cred=service_account.Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),scopes=["https://www.googleapis.com/auth/drive.readonly"])
     api=build("drive","v3",credentials=cred,cache_discovery=False)
-    temp=Path(os.environ["RUNNER_TEMP"]);work=temp/"requiem-work";out=temp/"requiem-output";engine=temp/"requiem-engine"
+    temp=Path(os.environ["RUNNER_TEMP"]);work=temp/"cup-work";out=temp/"cup-output";engine=temp/"cup-engine"
     work.mkdir();out.mkdir()
-    required=int(h["romfs"]["size"])+int(h["work"]["size"])+40*2**30
+    required=int(h["romfs"]["size"])+int(h["work"]["size"])+int(h["aoc"]["size"])+40*2**30
     if shutil.disk_usage(temp).free<required:raise RuntimeError("Insufficient Mac free space; need "+str(required/2**30)+" GiB")
-    for key,dest in (("work",temp/"requiem-work.tar"),("romfs",temp/"RomFS.img")):
+    for key,dest in (("work",temp/"cup-work.tar"),("romfs",temp/"RomFS.img"),("aoc",temp/"1.img")):
         item=h[key]
         meta=api.files().get(fileId=item["id"],fields="id,name,size,md5Checksum,parents,trashed",supportsAllDrives=True).execute()
         if meta.get("trashed") or C["drive_folder_id"] not in meta.get("parents",[]) or int(meta["size"])!=int(item["size"]):raise RuntimeError("Wrong Drive input "+key)
@@ -62,7 +62,9 @@ def main():
         if key=="work":
             with tarfile.open(dest) as t:t.extractall(work,filter="data")
             dest.unlink()
-    (temp/"RomFS.img").rename(work/"extract/v0/RomFS.img")
+    (temp/"RomFS.img").rename(work/"extract/v655360/RomFS.img")
+    (work/"aoc").mkdir(exist_ok=True)
+    (temp/"1.img").rename(work/"aoc/1.img")
     stage=json.loads((work/"linux-stage.json").read_text())
     for k in ("title_id","engine_pin","patch_id","source_sha256","shader_count"):
         if stage[k]!=h[k]:raise RuntimeError("Linux provenance mismatch "+k)
@@ -70,32 +72,30 @@ def main():
     subprocess.run(["git","-C",str(engine),"fetch","--depth","1",C["engine_repo"],C["engine_pin"]],check=True)
     subprocess.run(["git","-C",str(engine),"checkout","--detach","FETCH_HEAD"],check=True)
     if subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()!=C["engine_pin"]:raise RuntimeError("Engine mismatch")
-    from launcher_patch import apply as apply_launcher
-    apply_launcher(engine)
-    restore_cache(work,temp/"requiem-resume",h)
-    shard_mode=os.environ.get("REQUIEM_SHARD_INDEX") is not None
-    merged=temp/"requiem-shards"
+    restore_cache(work,temp/"cup-resume",h)
+    shard_mode=os.environ.get("CUP_SHARD_INDEX") is not None
+    merged=temp/"cup-shards"
     if not shard_mode and merged.is_dir():
         from mac_shards import merge_shards
-        merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["REQUIEM_SHARD_COUNT"]))
-    ipa=out/"Requiem2iOS.ipa"
+        merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["CUP_SHARD_COUNT"]))
+    ipa=out/("CH2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     # Absolute budget measured from the first workflow step; leave time for
     # cache/log/IPA artifact transfer even when 75k Metal compiles exceed one job.
-    left=int(os.environ["REQUIEM_MAC_DEADLINE"])-int(time.time())
+    left=int(os.environ["CUP_MAC_DEADLINE"])-int(time.time())
     if left<600:raise RuntimeError("Not enough Mac budget")
     from mac_parallel import compile_with_budget
-    rc=compile_with_budget(engine,work,ipa,int(os.environ["REQUIEM_MAC_DEADLINE"]))
+    rc=compile_with_budget(engine,work,ipa,int(os.environ["CUP_MAC_DEADLINE"]))
     if rc:
-        save_cache(work,temp/"requiem-checkpoint",h)
+        save_cache(work,temp/"cup-checkpoint",h)
         raise SystemExit(rc)
     if shard_mode:
         from mac_shards import export_shard
-        export_shard(work,temp/"requiem-shard",identity(h))
+        export_shard(work,temp/"cup-shard",identity(h))
         return
     with zipfile.ZipFile(ipa) as z:
         if z.testzip() is not None:raise RuntimeError("IPA CRC failure")
         names=z.namelist()
         if not any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in names):raise RuntimeError("Invalid IPA")
-        if any(n.lower().endswith("/romfs.img") for n in names):raise RuntimeError("IPA unexpectedly includes game RomFS")
-    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":"pt-BR","device_validation":False,"extended_va_required":True,"launcher_missing_romfs":"deferred host boot, refresh, validated Play"},indent=2))
+        if any(n.lower().endswith("/romfs.img") or n.lower().endswith("/aoc/1.img") for n in names):raise RuntimeError("IPA unexpectedly includes game RomFS")
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":"pt-BR","device_validation":False,"extended_va_required":False,"launcher_device_validation":False},indent=2))
 if __name__=="__main__":main()

@@ -8,7 +8,7 @@ import build_ipa_from_nsp as b
 from colab.portable import install
 install(b)
 original_run=b.run
-shard=os.environ.get("REQUIEM_SHARD_INDEX")
+shard=os.environ.get("CUP_SHARD_INDEX")
 class ShardDone(BaseException): pass
 if shard is not None:
     from mac_shards import assign_keys
@@ -21,7 +21,7 @@ if shard is not None:
         keys=sorted(b.shader_keys(g))
         stage=json.loads((work/"linux-stage.json").read_text())
         if len(keys)!=stage["shader_count"]:raise RuntimeError("Shader key count mismatch")
-        count=int(os.environ["REQUIEM_SHARD_COUNT"])
+        count=int(os.environ["CUP_SHARD_COUNT"])
         index=int(shard)
         pairs=[]
         for name in ("shader_pairs.tsv","pso_pairs.tsv"):
@@ -30,7 +30,8 @@ if shard is not None:
             if p.is_file():
                 for line in p.read_text().splitlines():
                     if line.strip() and not line.lstrip().startswith("#"):
-                        v,f=line.split();pairs.append((v,f))
+                        cols=line.split();
+                        if len(cols)>=2:pairs.append(tuple(cols[:2]))
         groups=assign_keys(keys,pairs,count)
         chosen=groups[index]
         (work/"shard-keys.json").write_text(json.dumps(chosen))
@@ -46,7 +47,7 @@ def guarded_run(cmd,*a,**k):
         if not keyfile.is_file():raise RuntimeError("No assigned keys")
         wrapper=Path(__file__).with_name("shard_argv.py")
         original_run([cmd[0],wrapper,*cmd[1:],keyfile],*a,**k)
-        (work/"shard-complete.json").write_text(json.dumps({"index":int(shard),"count":int(os.environ["REQUIEM_SHARD_COUNT"]),"keys":len(json.loads(keyfile.read_text()))}))
+        (work/"shard-complete.json").write_text(json.dumps({"index":int(shard),"count":int(os.environ["CUP_SHARD_COUNT"]),"keys":len(json.loads(keyfile.read_text()))}))
         raise ShardDone()
     return original_run(cmd,*a,**k)
 b.run=guarded_run
@@ -56,7 +57,7 @@ def guarded_parallel(*a,**k):
         raise RuntimeError("Linux rewrite cache invalidated; repair handoff rather than repeat on Mac")
     return original_parallel(*a,**k)
 b.proc_group.run_parallel=guarded_parallel
-opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v0","--platform","ios","--romfs","separate","--gpu","none","--language","pt-BR","--app-name","Resident Evil Requiem","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
+opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v655360","--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language","pt-BR","--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
 try:
     b.main(b.parse_args(opts))
 except ShardDone:
