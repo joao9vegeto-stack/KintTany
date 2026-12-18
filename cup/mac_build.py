@@ -10,7 +10,8 @@ def validate():
     for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
     if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<3000 or h.get("metal_shards")!=4:raise RuntimeError("Incomplete Linux split")
-    if h.get("resume_run_id") is not None and not re.fullmatch(r"[0-9]+",str(h["resume_run_id"])):raise RuntimeError("Invalid resume run")
+    for field in ("resume_run_id","reuse_shards_run_id"):
+        if h.get(field) is not None and not re.fullmatch(r"[0-9]+",str(h[field])):raise RuntimeError("Invalid "+field)
     if not re.fullmatch(r"[a-f0-9]{64}",h.get("source_sha256","")):raise RuntimeError("Invalid source hash")
     for k in ("work","romfs","aoc"):
         item=h[k]
@@ -100,6 +101,8 @@ def main():
     check_disk(temp,(8 if shard_mode else 12)*GIB,"after restore and engine checkout")
     merged=temp/"cup-shards"
     if not shard_mode:
+        from external_aoc import apply
+        apply(engine)
         if not merged.is_dir():raise RuntimeError("Missing verified shards; refusing duplicate full compile")
         from mac_shards import merge_shards
         merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["CUP_SHARD_COUNT"]))
@@ -126,6 +129,14 @@ def main():
         info=plistlib.loads(z.read(app_plists[0]))
         if str(info.get("DMTitleID","")).upper()!=C["title_id"]:raise RuntimeError("IPA title mismatch")
         if str(info.get("CFBundleShortVersionString",""))!=C["display_version"]:raise RuntimeError("IPA version mismatch")
-        if any(n.lower().endswith("/romfs.img") or n.lower().endswith("/aoc/1.img") for n in names):raise RuntimeError("IPA unexpectedly includes game RomFS")
-    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":C["language"],"device_validation":False,"extended_va_required":False,"launcher_device_validation":False},indent=2))
+        app_prefix=app_plists[0].rsplit("/",1)[0]+"/"
+        lower_prefix=app_prefix.lower()
+        forbidden=[n for n in names if n.lower().startswith(lower_prefix) and (n.lower().endswith("/romfs.img") or n.lower().startswith(lower_prefix+"aoc/") or n.lower().startswith(lower_prefix+"romfs/"))]
+        inventory=work/"logs/ipa-inventory.json"
+        inventory.parent.mkdir(parents=True,exist_ok=True)
+        inventory.write_text(json.dumps({"ipa":ipa.name,"size":ipa.stat().st_size,"entries":[{"name":i.filename,"size":i.file_size} for i in z.infolist()],"forbidden":forbidden},indent=2))
+        if forbidden:raise RuntimeError("Thin IPA contains game assets: "+repr(forbidden[:10]))
+        if app_prefix+"romfs.id" not in names:raise RuntimeError("Missing external RomFS identity")
+        if info.get("DMLanguage")!=C["language"]:raise RuntimeError("IPA language mismatch: "+repr(info.get("DMLanguage")))
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":C["language"],"external_aoc":True,"external_romfs":True,"reuse_shards_run_id":h.get("reuse_shards_run_id"),"device_validation":False,"extended_va_required":False,"launcher_device_validation":False},indent=2))
 if __name__=="__main__":main()

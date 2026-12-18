@@ -10,14 +10,36 @@ concurrency:
   group: cup-CH2iOS
   cancel-in-progress: true
 jobs:
+  plan:
+    if: github.ref == 'refs/heads/CH2iOS' && github.event.created == false
+    runs-on: ubuntu-latest
+    outputs:
+      reuse: ${{ steps.validate.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate handoff and packing regression tests
+        id: validate
+        run: |
+          python -m py_compile cup/*.py cup/colab/*.py
+          python cup/mac_build.py --validate-only
+          python cup/mac_shards.py
+          python cup/external_aoc.py
+          echo "reuse=$(python -c 'import json; print(json.load(open("cup/handoff.json")).get("reuse_shards_run_id",""))')" >> "$GITHUB_OUTPUT"
   shader:
+    needs: plan
     name: Metal shard ${{ matrix.index }}
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
         index: [0, 1, 2, 3]
-    if: github.ref == 'refs/heads/CH2iOS' && github.event.created == false
+    if: github.ref == 'refs/heads/CH2iOS' && github.event.created == false && needs.plan.outputs.reuse == ''
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -100,8 +122,8 @@ jobs:
           path: ${{ runner.temp }}/cup-work/logs/
           if-no-files-found: warn
   build:
-    needs: shader
-    if: github.ref == 'refs/heads/CH2iOS' && github.event.created == false
+    needs: [plan, shader]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/CH2iOS' && github.event.created == false && needs.plan.result == 'success' && (needs.shader.result == 'success' || (needs.shader.result == 'skipped' && needs.plan.outputs.reuse != '')) }}
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -152,9 +174,19 @@ jobs:
           sysctl hw.ncpu hw.memsize
           df -h "$RUNNER_TEMP"
       - name: Download all verified Metal shard caches
+        if: needs.plan.outputs.reuse == ''
         uses: actions/download-artifact@v4
         with:
           pattern: CH2iOS-shard-[0-3]
+          path: ${{ runner.temp }}/cup-shards
+          merge-multiple: false
+      - name: Reuse verified Metal shard caches from prior run
+        if: needs.plan.outputs.reuse != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: CH2iOS-shard-[0-3]
+          run-id: ${{ needs.plan.outputs.reuse }}
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/cup-shards
           merge-multiple: false
       - name: Restore Linux workspace and compile iOS
