@@ -16,7 +16,7 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     if(focus && !first) first=frame;
     int trace=(kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample());
     arena_at a=arena_take(256+(trace?extra:0),buf);
-    memset(a.cpu,0,256+((trace && focus)?extra:0));
+    memset(a.cpu,0,256+((trace && (focus || kind==8))?extra:0));
     uint32_t *p=(uint32_t *)a.cpu;
     p[0]=trace;
     if (trace) {
@@ -173,6 +173,12 @@ static void pv_outputs(const uint32_t *p,const char *key) {
          p[5],p[6],p[28],key,p[8],p[7],p[13],p[14],p[26],p[1],prev,flip,ids,p[64],p[65],p[66],p[67],p[68],buf);
 }
 static void pv_fragment(id<MTL4RenderCommandEncoder> en, const char *key, uint64_t indirect) {
+    if (!strcmp(key,"93590d7bd6125d1c_b")) {
+        id<MTLBuffer> store=nil;
+        arena_at a=pv_new(8,key,3u*128u*sizeof(uint32_t),&store);
+        enc_r_args(en,MTLRenderStageFragment,a.gpu,12);
+        return;
+    }
     if (PV_PAIRED_FRAGMENT) {
         id<MTLBuffer> probe=nil;
         arena_at rec=pv_new(5,key,pv_focus(key)?256:0,&probe);
@@ -194,10 +200,26 @@ static void pv_blit(id<MTL4ComputeCommandEncoder> ce,id<MTLTexture> t,id<MTLBuff
     enc_b_copy_texture_buffer(ce,t,0,0,MTLOriginMake(PV_X,PV_Y,0),MTLSizeMake(PV_W,PV_H,1),b,off,PV_W*8,PV_SIZE);
     [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch|MTLStageBlit visibilityOptions:opts];
 }
+// 16 x 8 tiles of 32 x 32 pixels. One hex digit per tile, 0=none, f=all.
+// The same 4 x 4 lattice is measured immediately after raster and in sort.
+static void pv_map45(char out[129], const uint32_t *v) {
+    for(unsigned i=0;i<128;i++) out[i]="0123456789abcdef"[((v[i]>64?64:v[i])*15u+32u)/64u];
+    out[128]=0;
+}
 static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const uint32_t *p=(const uint32_t *)data;
     const char *key=(const char *)(p+40);
+    if (kind==8) {
+        char blank[129],match[129],diff[129];
+        pv_map45(blank,p+64); pv_map45(match,p+192); pv_map45(diff,p+320);
+        MLOG("[prag-sort45] F%u P%u both_empty=%u only_scene=%u equal=%u only_vis=%u ulp1=%u ulp2to4=%u far=%u vis_greater=%u coord_diff=%u material=%u fallback=%u blank=%s match=%s diff=%s",
+             p[5],p[6],p[13],p[14],p[15],p[16],p[17],p[18],p[19],p[20],p[21],p[22],p[23],blank,match,diff);
+        return;
+    }
     if (kind==7) {
+        uint32_t sum=(uint32_t)(((uint64_t)p[23]*(p[23]-1u))/2u);
+        MLOG("[prag-direct45] F%u P%u cs=%s objects=%u claimed=%u done=%u clusters=%u examined=%u empty=%u bounds=%u groups=%u retest=%u revisited=%u sum=%x expected=%x accepted=%u",
+             p[5],p[6],key,p[23],p[24],p[25],p[26],p[27],p[29],p[30],p[31],p[32],p[33],p[35],sum,p[36]);
         MLOG("[prag-emit44] F%u P%u cs=%s slots=%u,%u,%u,%u,%u bad_counter=%u masked=%u advanced=%u bad_store=%u bad_mask=%u later_output=%u",
              p[5],p[6],key,p[12],p[13],p[14],p[15],p[16],p[17],p[18],p[19],p[20],p[21],p[22]);
         return;
@@ -246,6 +268,11 @@ static void pv_complete(volatile uint32_t *data,uint32_t kind) {
         unsigned ids=0,z=0,holes=0,filled=0,covered=0,bad=0,max_id=0; uint32_t h0=0,h1=0;
         if(p[4]){
             const uint32_t *a=p+64,*b=a+PV_SIZE/4;
+            uint32_t empty[128]={0};
+            for(unsigned y=2;y<PV_H;y+=4) for(unsigned x=2;x<PV_W;x+=4)
+                empty[(y>>5)*16+(x>>5)]+=!b[2*(y*PV_W+x)+1];
+            char map[129]; pv_map45(map,empty);
+            MLOG("[prag-raster45] F%u P%u blank=%s",p[5],p[6],map);
             for(unsigned i=0;i<PV_SIZE/4;i+=2){
                 if (b[i+1]) {
                     covered++;

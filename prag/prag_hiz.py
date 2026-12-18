@@ -117,14 +117,14 @@ def transform(key, s):
 def compile_queues(source: Path, work: Path, app: Path, overrides: dict):
     # Run 43 changed the six scans without fixing the holes. Restore the
     # original decisions and work from the verified pre-experiment sources.
-    import prag_emit
+    import prag_emit, direct_vis
     out = {}
     for key, sites in prag_emit.SITES.items():
         rel = f"msl/b-{CHAIN}/{key}_b.metallib"
         old = overrides[rel]
         dest = app / rel
         require(sha(dest) == old["sha256"], key + " original override")
-        s = prag_emit.transform(key, queue_source(key, source, old))
+        s = direct_vis.transform(key, prag_emit.transform(key, queue_source(key, source, old)))
         msl = work / (key + "_b.metal")
         air = work / (key + "_b.air")
         lib = work / (key + "_b.metallib")
@@ -141,6 +141,7 @@ def compile_queues(source: Path, work: Path, app: Path, overrides: dict):
                          reflection_sha256=old["reflection_sha256"], reflection_unchanged=False,
                          probe_buffer=12, queue_source_sha256=old["source_sha256"],
                          scalar_reservations=len(sites), section_stride=32,
-                         change="Per-lane output slots, per-section mask, original Hi-Z and queue guards")
-        print("[prag-emit44]", key, out[rel], flush=True)
+                         direct_instances=True, global_job_ring=False, retest_tickets=(key==SECOND),
+                         change="Group-owned instance, lane stride 32, no shared job ring, original Hi-Z")
+        print("[prag-direct45]", key, out[rel], flush=True)
     return out

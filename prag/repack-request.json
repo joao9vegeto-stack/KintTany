@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-visibility-ids-1",
+  "revision": "prag-direct-instances-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -136,6 +136,9 @@
   "conservative_hiz_scans": 0,
   "tested_run43_commit": "b0e87d42a4291d99660fdbe168ba30e62eeea9ba",
   "scalar_output_sites": 13,
-  "typed_sides": 2,
-  "explicit_visibility_id": true
+  "typed_sides": 3,
+  "explicit_visibility_id": true,
+  "tested_run44_commit": "756bb648d65e82488d54e3001609ac4981bdde55",
+  "direct_instance_passes": 2,
+  "depth_comparison_probe": true
 }

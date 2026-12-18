@@ -197,6 +197,44 @@ def instrument(key, raw, refl):
     return s,info
 
 
+def material_probe(s):
+    # At the material sort, compare scene Z and visibility Z at exactly the
+    # guest's read coordinates. Keep all comparisons and returns unchanged.
+    check(sha(s.encode())=='5e9eb58b677893f5aacce0cad21f4cf3f806d015f82c5082c2cdfccafd975536','material digest')
+    check(s.count('dm_body_main0(')==3 and '[[buffer(12)]]' not in s,'material entry layout')
+    s=s.replace('dm_body_main0(constant','dm_body_main0(device uint* prag_probe, constant')
+    s=s.replace('dm_body_main0(spvDescriptorSet0,','dm_body_main0(prag_probe, spvDescriptorSet0,')
+    for name in ('main0','main0_u'):
+        a='fragment '+name+'_out '+name+'(' if name=='main0' else 'fragment main0_out_u main0_u('
+        check(s.count(a)==1,a)
+        s=s.replace(a,a+PARAM+', ')
+    a='bool _219 = _217 || _209;'
+    check(s.count(a)==1,'material z compare')
+    s=s.replace(a,a+"""
+    bool prag_track=prag_probe[0] && ((uint(_147)&3u)==2u) && ((uint(_155)&3u)==2u);
+    if (prag_track) {
+        uint vx=uint(_147), vy=uint(_155);
+        uint az=as_type<uint>(_197), bz=as_type<uint>(_203);
+        uint gap=max(az,bz)-min(az,bz);
+        uint bin=_217 ? (az==0u?1u:2u) : (_205 ? 3u : (az==0u ? 4u : (gap==1u?5u:(gap<=4u?6u:7u))));
+        atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+12u+bin),1u,memory_order_relaxed);
+        if (_219 && !_217 && bz>az)
+            atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+20u),1u,memory_order_relaxed);
+        if (_147!=_171 || _155!=_179)
+            atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+21u),1u,memory_order_relaxed);
+        if (vx>=448u && vx<960u && vy>=192u && vy<448u) {
+            uint tile=((vy-192u)>>5u)*16u+((vx-448u)>>5u);
+            uint row=_217?0u:(_205?1u:2u);
+            atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+64u+row*128u+tile),1u,memory_order_relaxed);
+        }
+    }""")
+    return s.replace('    out.gl_FragDepth = _1236;',"""    if (prag_track) {
+        atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+22u),1u,memory_order_relaxed);
+        if (_264) atomic_fetch_add_explicit((device atomic_uint*)(prag_probe+23u),1u,memory_order_relaxed);
+    }
+    out.gl_FragDepth = _1236;""")
+
+
 def compile_selected(engine, source, work, app):
     sys.path.insert(0,str(engine/'dm/ios/tools'))
     import ios_metal
@@ -216,6 +254,9 @@ def compile_selected(engine, source, work, app):
                 check(ref.get('entry_u_side') and ref['entry_u']=='main0_u',k+' typed output')
                 code=vid.typed(code,k)
                 meta.update(explicit_cluster_id=True)
+            else:
+                code=material_probe(code)
+                meta.update(depth_comparison_probe=True)
         else:
             code,meta=(pair.transform if k in pair.KEYS else instrument)(k,raw,refl)
         print('[visibility]',k,meta,flush=True)
@@ -233,8 +274,9 @@ def compile_selected(engine, source, work, app):
         # NVN loads the typed entry from a different file. The cache's full
         # Mac MSL includes both entry points. Install the identical, signed
         # compilation under both names so none can fall back to the image.
-        if k in (vid.OPAQUE,ALPHA):
-            check(json.loads(refl)['entry_u_side'] and 'prag44_uint(' in code,k+' missing side')
+        if k in (vid.OPAQUE,ALPHA,vid.MATERIAL_Z):
+            check(json.loads(refl)['entry_u_side'] and
+                  ('prag_probe' in code if k==vid.MATERIAL_Z else 'prag44_uint(' in code),k+' missing side')
             side=target/(k+'_bx.metallib')
             check(not side.exists(),k+' side already present')
             side.write_bytes(data)
@@ -374,7 +416,7 @@ static uint64_t prag_mdx_sparse_gen;''')
 '''+a)
     a='[path.lastPathComponent isEqualToString:@"a9c1f9ea0c76a54c_b.metallib"]'
     edit(a,a+' || '+' || '.join('[path.lastPathComponent isEqualToString:@"'+key+'.metallib"]'
-        for key in [vid.OPAQUE+'_b',vid.OPAQUE+'_bx',vid.MATERIAL_Z+'_b',ALPHA+'_bx']))
+        for key in [vid.OPAQUE+'_b',vid.OPAQUE+'_bx',vid.MATERIAL_Z+'_b',vid.MATERIAL_Z+'_bx',ALPHA+'_bx']))
     geo=vid.patch_geo(geo,once)
     g.write_text(geo)
     # A small, fully mapped sparse resource may otherwise be represented by
