@@ -12,3 +12,6 @@ Each authorized archive is downloaded, CRC-tested, extracted, and its NSP is upl
 
 ### Optional Drive source links
 The single Colab cell exposes Base, DLC and Update fields for authenticated Google Drive file links to personal RAR/NSP backups. Existing canonical files in cup are reused first, so fields may be left blank on subsequent runs. Links are runtime inputs and are not committed to GitHub.
+
+### Direct HTTPS sources
+The same three runtime fields also accept direct HTTPS file URLs for authorized personal backups. The notebook streams data into Colab, validates RAR/PFS0 signatures, retries interrupted transfers (Range/If-Range when supported by the source), records hashes, and follows the same verified publication and cleanup pipeline. No URLs or tokens are committed. HTML landing pages and expired links are not supported.

@@ -7,6 +7,7 @@ sys.path.insert(0,str(ROOT))
 from drive_chunks import download_drive_file
 from googleapiclient.http import MediaFileUpload
 from progress import say,stage,digest_pair,watch
+from direct_download import download_direct
 C=json.loads((ROOT/"config.json").read_text())
 def digest(p,kind="sha256"):
     with Path(p).open("rb") as f:return hashlib.file_digest(f,kind).hexdigest()
@@ -73,12 +74,21 @@ def ingest(api,cred,root,links=None):
             remote_nsp=lookup(api,kind+".nsp")
             remote_rar=lookup(api,kind+".rar")
             archive=root/(kind+".rar")
+            direct_rar=False
             if not remote_nsp and not remote_rar:
                 link=links.get(kind,"").strip()
                 if link:
-                    item,ext=linked_file(api,link,kind)
-                    if ext==".nsp":remote_nsp=item
-                    else:remote_rar=item
+                    if urlsplit(link).hostname=="drive.google.com":
+                        item,ext=linked_file(api,link,kind)
+                        if ext==".nsp":remote_nsp=item
+                        else:remote_rar=item
+                    else:
+                        local,ext,item=download_direct(link,root,kind)
+                        if ext==".nsp":
+                            check_nsp(local);local.replace(out)
+                            records[kind]=upload(api,out,kind+".nsp")
+                            continue
+                        remote_rar=item;direct_rar=True
             if remote_nsp:
                 say("NSP disponível no Drive; não baixar ou extrair RAR novamente")
                 record=download_drive_file(api,remote_nsp,out,credentials=cred)
@@ -87,9 +97,9 @@ def ingest(api,cred,root,links=None):
                 archive.unlink(missing_ok=True)
                 continue
             if not remote_rar:
-                raise RuntimeError("Preencha o link de backup autorizado do Drive para "+kind.upper()+" ou disponibilize "+kind+".rar/.nsp na pasta cup")
+                raise RuntimeError("Preencha o link HTTPS direto ou do Drive de backup autorizado para "+kind.upper()+" ou disponibilize "+kind+".rar/.nsp na pasta cup")
             say("DOWNLOAD "+kind+".rar")
-            download_drive_file(api,remote_rar,archive,credentials=cred)
+            if not direct_rar:download_drive_file(api,remote_rar,archive,credentials=cred)
             with archive.open("rb") as f:
                 if not f.read(8).startswith(b"Rar!\x1a\x07"):
                     raise RuntimeError("Arquivo não é RAR válido: "+archive.name)
