@@ -14,7 +14,7 @@ def digest(p,kind="sha256"):
 def children(api):
     result=[];token=None
     while True:
-        r=api.files().list(q="'"+C["drive_folder_id"]+"' in parents and trashed=false",fields="nextPageToken,files(id,name,size,md5Checksum,parents)",pageToken=token,page_size=1000,supportsAllDrives=True,includeItemsFromAllDrives=True).execute(num_retries=5)
+        r=api.files().list(q="'"+C["drive_folder_id"]+"' in parents and trashed=false",fields="nextPageToken,files(id,name,size,md5Checksum,parents)",pageToken=token,pageSize=1000,supportsAllDrives=True,includeItemsFromAllDrives=True).execute(num_retries=5)
         result.extend(r["files"]);token=r.get("nextPageToken")
         if not token:return result
 def lookup(api,name):
