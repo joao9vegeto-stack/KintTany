@@ -21,3 +21,6 @@ The Colab reuses an existing personal prod.keys from the runtime or the cup/shar
 
 ### Verified first build
 Cuphead's control metadata selects Portuguese `pt` rather than `pt-BR`. All Linux handoff asset sizes, MD5 and SHA-256 match Drive metadata (3,131 shader keys). Mac requires the original extracted JPEG icon explicitly; no placeholder. Four shards, external RomFS/AOC, same pinned engine and Linux workspace.
+
+### Deferred launcher boot
+The first successful build's runtime and Metal caches are retained. The iOS front end now initializes its launcher independently of the presence of RomFS, using the same deferred-boot pattern as Prag2iOS. A valid matching RomFS is required to enable Play; refresh is manual or when returning to the foreground. The original icon, Portuguese language, external DLC and save paths remain unchanged.
