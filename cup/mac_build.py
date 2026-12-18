@@ -1,5 +1,5 @@
 """Verified handoff + bounded Mac compilation + resumable native cache."""
-import hashlib,json,os,re,shutil,signal,sqlite3,subprocess,sys,tarfile,time,zipfile
+import hashlib,json,os,plistlib,re,shutil,signal,sqlite3,subprocess,sys,tarfile,time,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 C=json.loads((ROOT/"config.json").read_text())
@@ -9,7 +9,7 @@ def validate():
     h=json.loads((ROOT/"handoff.json").read_text())
     for k in ("project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
-    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<4:raise RuntimeError("Incomplete Linux split")
+    if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<3000 or h.get("metal_shards")!=4:raise RuntimeError("Incomplete Linux split")
     if h.get("resume_run_id") is not None and not re.fullmatch(r"[0-9]+",str(h["resume_run_id"])):raise RuntimeError("Invalid resume run")
     if not re.fullmatch(r"[a-f0-9]{64}",h.get("source_sha256","")):raise RuntimeError("Invalid source hash")
     for k in ("work","romfs","aoc"):
@@ -75,7 +75,8 @@ def main():
     restore_cache(work,temp/"cup-resume",h)
     shard_mode=os.environ.get("CUP_SHARD_INDEX") is not None
     merged=temp/"cup-shards"
-    if not shard_mode and merged.is_dir():
+    if not shard_mode:
+        if not merged.is_dir():raise RuntimeError("Missing verified shards; refusing duplicate full compile")
         from mac_shards import merge_shards
         merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["CUP_SHARD_COUNT"]))
     ipa=out/("CH2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
@@ -95,7 +96,11 @@ def main():
     with zipfile.ZipFile(ipa) as z:
         if z.testzip() is not None:raise RuntimeError("IPA CRC failure")
         names=z.namelist()
-        if not any(n.startswith("Payload/") and n.endswith("/Info.plist") for n in names):raise RuntimeError("Invalid IPA")
+        app_plists=[n for n in names if re.fullmatch(r"Payload/[^/]+[.]app/Info[.]plist",n)]
+        if len(app_plists)!=1:raise RuntimeError("Invalid IPA")
+        info=plistlib.loads(z.read(app_plists[0]))
+        if str(info.get("DMTitleID","")).upper()!=C["title_id"]:raise RuntimeError("IPA title mismatch")
+        if str(info.get("CFBundleShortVersionString",""))!=C["display_version"]:raise RuntimeError("IPA version mismatch")
         if any(n.lower().endswith("/romfs.img") or n.lower().endswith("/aoc/1.img") for n in names):raise RuntimeError("IPA unexpectedly includes game RomFS")
     (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("project","title_id","package_version","engine_pin","patch_id")}, "github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc_sha256":h["aoc"]["sha256"],"shader_count":h["shader_count"],"gpu":"none","language":"pt-BR","device_validation":False,"extended_va_required":False,"launcher_device_validation":False},indent=2))
 if __name__=="__main__":main()

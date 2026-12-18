@@ -34,7 +34,11 @@ def ingest(api,cred,root):
     for kind in ("base","update","dlc"):
         hits=[x for x in items if x["name"].lower() in (kind+".rar",kind+".nsp")]
         if len(hits)!=1:raise RuntimeError("Place one owned "+kind+".rar or "+kind+".nsp in cup")
-        item=hits[0];p=root/item["name"];out=src/(kind+".nsp")
+        item=hits[0];p=root/item["name"];out=src/(kind+".nsp"); stamp=src/(kind+".json")
+        if out.is_file() and stamp.is_file():
+            old=json.loads(stamp.read_text())
+            if old.get("id")==item["id"] and old.get("md5")==item.get("md5Checksum") and old.get("sha256")==digest(out):
+                print("Verified cached NSP:",kind,flush=True);continue
         download_drive_file(api,item,p,credentials=cred)
         if p.suffix.lower()==".rar":
             scratch=root/(kind+"-extract")
@@ -53,7 +57,7 @@ def ingest(api,cred,root):
         else:shutil.copyfile(p,out)
         with out.open("rb") as f:
             if f.read(4)!=b"PFS0":raise RuntimeError("Not an NSP: "+kind)
-        print(kind,digest(out),flush=True)
+        sha=digest(out);stamp.write_text(json.dumps({"id":item["id"],"md5":item.get("md5Checksum"),"sha256":sha}));print(kind,sha,flush=True)
     return src
 def publish(api,work):
     stage=json.loads((work/"linux-stage.json").read_text())

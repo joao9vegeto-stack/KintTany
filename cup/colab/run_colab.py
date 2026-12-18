@@ -17,6 +17,7 @@ if not keys.is_file():
     uploaded=files.upload()
     if "prod.keys" not in uploaded:raise RuntimeError("Supply your own prod.keys")
     keys.write_bytes(uploaded["prod.keys"]);keys.chmod(0o600)
+    uploaded.clear()
 auth.authenticate_user()
 cred,_=google.auth.default(scopes=["https://www.googleapis.com/auth/drive"])
 api=build("drive","v3",credentials=cred,cache_discovery=False)
