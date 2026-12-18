@@ -18,6 +18,25 @@ KEYS.update((OPAQUE,MATERIAL_Z))
 # Depth and MRT programs paired by indirect address in frames 1500/2100/2700.
 PAIRED=set("00184aefa856e2f1 0043274b80707bdb 005650bf3a5c1138 0352b05849f6383c 0378a2fec9573850 1407398bf8cd8493 194891fd5ee70b07 1cc1cb1b68b2bc6c 26db20601ba745b6 2aa5482c51ee81eb 2d7131ee803f012d 373eff202347201c 3e926b8fade98eb6 42c918ad19cae9fa 43c349dd6be4ffd2 4719327a7da4450f 4ac67fde35fb5d96 4b3a90969d075ca2 4f5fcca6dce9b015 5692b8be4577a578 57155e5e5ffcfc2e 598352ef554ea583 5a81cea2db5e097f 6d891e6608f94c8b 6f9dda1229bee1ad 7e5222da5aacc005 7e62dad3989db0b6 8529dc29d3642be2 8b65e30b4c0be47c 8c33eb55e15482b3 8e5a3725ef8266cf 8f4e586936dc7109 95ae363942ee0ef2 97c41805d40abbc7 97e59616bac3f73c 980ba615dcc4fd4a a6c742f243c44e30 a6e40bc2a93c6889 a82a3dbed41e635c ab74d9f716b437ba b477762f0678d882 b553f8f27080b7d9 c79623269b94e1ce c907e79cd9511124 cc5568ac28295e75 d138995b4de6fe54 d4d57d767aeaae87 d66deb5e8cd3444b d6f11e430db1bc71 dae43ed7a5e4c037 dbfcd2cce0a18cc6 e585afe0f1015ab3 e9da73e5c875f811 eb060ac7a3d923d7 f08d5b3e942de4df fa4b8271a4208d0c fabce160de8ddba6".split())
 KEYS.update(PAIRED)
+# Run 45. Capture active compute programs upstream of the cluster lists,
+# including the two independent 64-thread passes on either side of depth.
+KEYS.update("""
+0be0e552f40caf19 0e83e510e5317379 15cf20c56d6b0792 180dc69d67952d8a 19a6d66f9c89d1b0
+1aeb111cb766cc01 2016ff88640a27bd 21e8012bd091e951 23d7d9035e6ae49a 26166d37ed56d6bb
+2859df2e9f153476 3bc957e2739551e7 3c5dde027a045df7 3e63459c141f5450 41eaf0a7db8cc9d7
+43fffd6d86c688f9 4a0f96cf46880dd3 4aa8fd56841ccbed 52794ff6409fc9a2 530731a2cbfc8ae8
+5318516d206dba46 5e69d46d032943da 66230ec9aa3bba52 6f364b25e417234a 6f6843a198a0e091
+7001efb08afb0114 77a54ac1576fdc2d 782e8acb3b830c9c 8393337ba9f843db 845cad29b8a61d04
+88e4d042cfcc7272 89537c85bb110640 89bc30a87d851cd5 8c845a5bc612d58c 91ceb5ed8d419d12
+91dc70802786de8a 927f6b9901a2638a 968e1014aad35e44 9a7544b6cdb3b1e1 9afa34b0c2072bfb
+9cbd1ee02dae9f36 9cdd840f6ac5b746 a039a2d39477ee3a a0f7430381ea1bf5 a3e2523b5d6bf53d
+a4521dc25a32ddca a4ef86385a6f565d a69f1f026b770b32 b06853e3786151b8 b0b8f2f4bf044490
+bcf97686effbc81e bd6099f67fe921f4 be901ff2162995e4 bfc2118307977103 c00484788220fc63
+c32c37e8a5ae7eca c8f5a992ec204a44 ccbf80ab4f3a7987 d39848dc81e1e4a9 d6a2981d26406444
+dc35fa3d59083f60 ddbe985b7b252a16 e692b8b26ace5801 e8f8f167bb460126 eb5d72ed4abadf78
+ed66ce1a12d4ac79 ef4ad01151918469 f0cb7fbfc411f868 f4bd58fc8cf1af9a f647c0b9d8d9e0be
+fe7f746838916510 fff96be54768b379
+""".split())
 def main():
     base=Path(sys.argv[1]);out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
     h=json.loads((ROOT/"handoff.json").read_text())
@@ -73,7 +92,7 @@ def main():
                             (out/f"{key}.json").write_bytes(raw)
                     else:counts["missing_compute_or_candidate_source"]+=1
                 for f in flags:counts[f]+=1
-                if stage=="cs" or key in KEYS:rows.append({"key":key,"stage":stage,"loop_sites":len(sites),"flags":flags,"local_size":refl.get("threadgroup_size"),"candidate":key in KEYS})
+                if stage=="cs" or key in KEYS:rows.append({"key":key,"source":refl.get("source"),"stage":stage,"loop_sites":len(sites),"flags":flags,"local_size":refl.get("threadgroup_size"),"candidate":key in KEYS})
                 if key in KEYS:found.add(key)
         print("Shard",i,"unique indexed",len(seen),flush=True)
     report={"indexed":len(seen),"expected_shader_map_entries":36779,"counts":dict(counts),"missing_candidates":sorted(KEYS-found),"classification_only":True,"compute_and_failure_candidates":rows}
