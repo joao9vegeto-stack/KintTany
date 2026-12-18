@@ -27,3 +27,6 @@ The first successful build's runtime and Metal caches are retained. The iOS fron
 
 ### Title-specific external game directory
 Use Documents/games/0100A5C00D162000/romfs.img and Documents/games/0100A5C00D162000/aoc/1.img. CH2iOS creates the directories at startup, checks the image identity there, and leaves existing root-level files and saves untouched. The launcher is visible before assets arrive. A workspace moved to the project's pipelines subfolder is accepted only after its parent and checksums match.
+
+### Player controls
+In-game menu has confirmed graceful quit (committed local saves retained and cloud sync requested). Startup settings offer 30/60/120 FPS (120 adaptive, experimental), SD/HD/FHD/2K/4K exact Metal output sizes plus a guest display-size request, and BT.2446 EDR HDR. Resolution/FPS require a new game session. Internal Unity render resolution and 120 FPS speed need device verification; no native HDR is claimed. Logs separately record EDR headroom, Metal drawable dimensions and NVN swapchain dimensions.
