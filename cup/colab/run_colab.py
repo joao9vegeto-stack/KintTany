@@ -13,7 +13,7 @@ with stage(1,6,"Autenticar Google Drive"):
     cred,_=google.auth.default(scopes=["https://www.googleapis.com/auth/drive"])
     api=build("drive","v3",credentials=cred,cache_discovery=False)
 with stage(2,6,"Ingestão durável BASE + UPDATE + DLC"):
-    source=ingest(api,cred,root)
+    source=ingest(api,cred,root,globals().get('SOURCE_LINKS',{}))
 with stage(3,6,"Verificar se há handoff completo já publicado"):
     ready=restore_ready(api,source)
 if ready:

@@ -9,3 +9,6 @@ The baseline uses upstream's registered memory settings, zero depth mode, and na
 ## Durable Colab flow
 
 Each authorized archive is downloaded, CRC-tested, extracted, and its NSP is uploaded under base.nsp/update.nsp/dlc.nsp and verified by size and MD5 with SHA-256 recorded before deleting the local RAR. Existing remote NSPs take precedence over their original RARs on reruns. Drive originals are preserved. Console shows numbered stages, actual transfer/hash progress, extraction heartbeat, upstream Linux progress and manifest validation. A complete handoff may be restored from Drive on a later Colab session. No remote game content is published to GitHub.
+
+### Optional Drive source links
+The single Colab cell exposes Base, DLC and Update fields for authenticated Google Drive file links to personal RAR/NSP backups. Existing canonical files in cup are reused first, so fields may be left blank on subsequent runs. Links are runtime inputs and are not committed to GitHub.

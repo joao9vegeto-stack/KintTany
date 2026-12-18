@@ -1,5 +1,6 @@
 """Import personal, authorized archives; persist verified NSPs before Linux work."""
-import hashlib,json,os,shutil,subprocess,sys,tarfile,time
+import hashlib,json,os,re,shutil,subprocess,sys,tarfile,time
+from urllib.parse import urlsplit,parse_qs
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -45,7 +46,25 @@ def check_nsp(p):
         if f.read(4)!=b"PFS0":raise RuntimeError("Not an NSP: "+p.name)
 def atomic_json(p,doc):
     tmp=p.with_suffix(p.suffix+".part");tmp.write_text(json.dumps(doc,indent=2)+"\n");tmp.replace(p)
-def ingest(api,cred,root):
+def linked_file(api,link,kind):
+    """Resolve an authenticated Drive file link, never arbitrary HTTP sources."""
+    link=link.strip()
+    u=urlsplit(link)
+    if u.scheme!="https" or u.hostname!="drive.google.com":
+        raise ValueError(kind.upper()+": informe um link HTTPS de arquivo do Google Drive")
+    m=re.fullmatch(r"/file/d/([A-Za-z0-9_-]+)(?:/view|/edit|/preview)?/?",u.path)
+    query=parse_qs(u.query)
+    fid=m.group(1) if m else (query.get("id",[""])[0] if u.path in ("/open","/uc") else "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,}",fid):raise ValueError(kind.upper()+": link de arquivo inválido")
+    item=api.files().get(fileId=fid,fields="id,name,size,md5Checksum,parents,trashed,capabilities(canDownload)",supportsAllDrives=True).execute(num_retries=5)
+    ext=Path(item.get("name","")).suffix.lower()
+    if item.get("trashed") or not item.get("capabilities",{}).get("canDownload") or ext not in (".rar",".nsp") or int(item.get("size",0))<=0 or not item.get("md5Checksum"):
+        raise ValueError(kind.upper()+": arquivo RAR/NSP indisponível ou sem integridade verificável")
+    say(kind.upper()+" · origem do Drive autenticada · "+ext)
+    return item,ext
+
+def ingest(api,cred,root,links=None):
+    links=links or {}
     src=root/"sources";src.mkdir(parents=True,exist_ok=True)
     records={}
     for index,kind in enumerate(("base","update","dlc"),1):
@@ -54,6 +73,12 @@ def ingest(api,cred,root):
             remote_nsp=lookup(api,kind+".nsp")
             remote_rar=lookup(api,kind+".rar")
             archive=root/(kind+".rar")
+            if not remote_nsp and not remote_rar:
+                link=links.get(kind,"").strip()
+                if link:
+                    item,ext=linked_file(api,link,kind)
+                    if ext==".nsp":remote_nsp=item
+                    else:remote_rar=item
             if remote_nsp:
                 say("NSP disponível no Drive; não baixar ou extrair RAR novamente")
                 record=download_drive_file(api,remote_nsp,out,credentials=cred)
@@ -62,7 +87,7 @@ def ingest(api,cred,root):
                 archive.unlink(missing_ok=True)
                 continue
             if not remote_rar:
-                raise RuntimeError("Adicione seu backup autorizado "+kind+".rar ou "+kind+".nsp à pasta cup")
+                raise RuntimeError("Preencha o link de backup autorizado do Drive para "+kind.upper()+" ou disponibilize "+kind+".rar/.nsp na pasta cup")
             say("DOWNLOAD "+kind+".rar")
             download_drive_file(api,remote_rar,archive,credentials=cred)
             with archive.open("rb") as f:
