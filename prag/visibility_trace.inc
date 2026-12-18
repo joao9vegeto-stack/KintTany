@@ -197,6 +197,13 @@ static void pv_blit(id<MTL4ComputeCommandEncoder> ce,id<MTLTexture> t,id<MTLBuff
 static void pv_complete(volatile uint32_t *data,uint32_t kind) {
     const uint32_t *p=(const uint32_t *)data;
     const char *key=(const char *)(p+40);
+    if (kind==7) {
+        // Triplets: original pass, conservative admission, unchanged rejection.
+        // A refinement can examine a candidate admitted by the coarse scan.
+        MLOG("[prag-hiz] F%u P%u cs=%s pass/admit/reject=%u/%u/%u,%u/%u/%u,%u/%u/%u,%u/%u/%u vote_equal=%u vote_diff=%u",
+             p[5],p[6],key,p[12],p[13],p[14],p[15],p[16],p[17],p[18],p[19],p[20],p[21],p[22],p[23],p[24],p[25]);
+        return;
+    }
     if (kind==6) { pv_finish(p); pv_compare(p,key); return; }
     if (kind==5) {
         if(p[27])pv_outputs(p,key);

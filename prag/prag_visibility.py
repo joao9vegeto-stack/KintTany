@@ -276,6 +276,12 @@ int prag_indirect_stable(uint64_t seen, uint64_t addr) {
     id<MTLBuffer> pv_buf=nil;
     arena_at pv_at={0};
     uint32_t *pv_words=NULL;
+    if (!strcmp(cs->key,"251426e9d44fd558_b") || !strcmp(cs->key,"8c48c7ffd257c63d_b")) {
+        // Independent from the indirect dispatch snapshot and visibility image.
+        // Bind on every dispatch, including frames with telemetry disabled.
+        arena_at hz=pv_new(7,cs->key,0,&pv_buf);
+        enc_c_args(ce,hz.gpu,12);
+    }
     if (!strcmp(cs->key,"26166d37ed56d6bb_b")) {
         int valid=pv_image && pv_image.textureType==MTLTextureType2D && pv_image.sampleCount==1 &&
             pv_image.pixelFormat==MTLPixelFormatRG32Uint && pv_image.width>=PV_X+PV_W && pv_image.height>=PV_Y+PV_H;

@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-full-span-1",
+  "revision": "prag-conservative-hiz-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -13,6 +13,7 @@
     "1407398bf8cd8493",
     "194891fd5ee70b07",
     "1cc1cb1b68b2bc6c",
+    "251426e9d44fd558",
     "26166d37ed56d6bb",
     "26db20601ba745b6",
     "28ef097c07ceb429",
@@ -40,6 +41,7 @@
     "8529dc29d3642be2",
     "8b65e30b4c0be47c",
     "8c33eb55e15482b3",
+    "8c48c7ffd257c63d",
     "8c5c04d0a422924d",
     "8e5a3725ef8266cf",
     "8f4e586936dc7109",
@@ -127,5 +129,8 @@
   "tested_run40_commit": "fd9726ed5483b2a5859132938cdfe4b7f4a20a8c",
   "sparse_cache_metal_bounds": true,
   "uv_stream_comparison_only": true,
-  "vertex_material_capture": true
+  "vertex_material_capture": true,
+  "tested_run42_commit": "87a0754f7b22ab629599b3432af4c4d856812d22",
+  "conservative_hiz_scans": 6,
+  "visibility_queue_masks": 135
 }
