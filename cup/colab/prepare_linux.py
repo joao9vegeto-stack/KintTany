@@ -1,6 +1,7 @@
 """Registered Cuphead NSP family to verified offline shader boundary."""
 import hashlib, inspect, json, os, platform, shutil, subprocess, sys
 from pathlib import Path
+from progress import say,watch,digest_pair
 ROOT=Path(__file__).resolve().parents[1]
 C=json.loads((ROOT/"config.json").read_text())
 def require(ok,message):
@@ -52,13 +53,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
     print(f"[CH2iOS] Building real NXNative LibHac nx_extract as Linux NativeAOT "
           f"({runtime_id}, source {expected_sha}); keeping the macOS binary intact.", flush=True)
     log_file = target_dir / "dotnet-publish.log"
-    with log_file.open("w", encoding="utf-8") as log:
-        proc = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
-                              text=True, check=False)
-    if proc.returncode:
-        tail = log_file.read_text(encoding="utf-8", errors="replace")[-6500:]
-        require(False, f"Linux NativeAOT publish failed ({proc.returncode}), "
-                f"log {log_file}:\\n{tail}")
+    watch(command,"NativeAOT nx_extract",output_dir,log_file)
     built = output_dir / "nx_extract"
     require(check_extractor(built),
             f"Linux nx_extract did not run with the expected embedded source hash "
@@ -84,25 +79,36 @@ def run(engine,source,keys,work):
     b.NX_EXTRACT=str(ensure_linux_native_extractor(engine,work.parent/"native-cache",b))
     files=sorted(source.glob("*.nsp"))
     require(len(files)==3 and all(b.is_package(p) for p in files),"Exactly three valid NSP containers required")
+    say("Validando CNMT e chaves dos três NSPs")
     with b.package_reader(engine,keys,b.tool_env()) as reader:
         app,family=b.scan_nsps(source,reader.contents,int(C["title_id"],16))
         reader.check_keys(family)
     require(app==int(C["title_id"],16) and family["base"] is not None and family["base_version"]==0,"Wrong base")
     require([x[0] for x in family["updates"]]==[655360],"Required update v655360 missing or ambiguous")
     require(len(family["dlc"])==1,"Expected one DLC")
+    require(family["base"].name=="base.nsp" and family["updates"][0][1].name=="update.nsp" and family["dlc"][0][2].name=="dlc.nsp","Arquivos base/update/dlc trocados")
     require(int(family["dlc"][0][0])==int(C["title_id"],16)+0x1001,"DLC title ID mismatch")
     fingerprints={}
     for p in files:
-        with p.open("rb") as f:fingerprints[p.name]=hashlib.file_digest(f,"sha256").hexdigest()
+        fingerprints[p.name]=digest_pair(p)[0]
     source_sha=hashlib.sha256(json.dumps(fingerprints,sort_keys=True).encode()).hexdigest()
     os.environ.update(J="1",DMSH_PROCS="2",DM_REWRITE_J="1",DM_RENDER_SCALE="1.0",DM_SHOW_FPS="1")
     b.check_prereqs=lambda *a,**k:None
     b.check_metal=lambda *a,**k:None
+    say("Família Cuphead validada: base v0 + v655360 + DLC index 1")
     orig=b.rewrite
     def checked_rewrite(py,repo,exe_dir,*a,**k):
+        say("REWRITE · validando Build IDs dos módulos")
         require({m:b.build_id(exe_dir/m) for m in C["build_ids"]}==C["build_ids"],"Unregistered NSO build IDs")
         return orig(py,repo,exe_dir,*a,**k)
     b.rewrite=checked_rewrite
+    split=b.split_shaders
+    def checked_split(*a,**k):
+        say("SHADER SPLIT · iniciando leitura offline Unity/NVN")
+        result=split(*a,**k)
+        say("SHADER SPLIT · terminado pelo NXNative")
+        return result
+    b.split_shaders=checked_split
     def no_host(*a,**k):raise RuntimeError("Unexpected Apple host dependency before offline split")
     b.build_mac_host=no_host
     sig=inspect.signature(b.build_shaders)
@@ -117,6 +123,9 @@ def run(engine,source,keys,work):
     try:
         b.main(b.parse_args([str(source),"-k",str(keys),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package",C["package_version"],"--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language","pt-BR","--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(work/"not-built.ipa"),"--progress","lines"]))
     except MetalBoundary as e:
+        say(f"Limite Metal atingido · {int(e.args[0]):,} shader keys · validando saídas")
+        try:b.PROG.close(ok=True)
+        except Exception:pass
         game=work/"extract/v655360"
         require((game/"RomFS.img").is_file() and (work/"aoc/1.img").is_file(),"Missing RomFS or DLC image")
         require((b.rfs.source(game)/"Data/globalgamemanagers").is_file(),"Incorrect RomFS marker")
