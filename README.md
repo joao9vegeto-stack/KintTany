@@ -15,3 +15,6 @@ The single Colab cell exposes Base, DLC and Update fields for authenticated Goog
 
 ### Direct HTTPS sources
 The same three runtime fields also accept direct HTTPS file URLs for authorized personal backups. The notebook streams data into Colab, validates RAR/PFS0 signatures, retries interrupted transfers (Range/If-Range when supported by the source), records hashes, and follows the same verified publication and cleanup pipeline. No URLs or tokens are committed. HTML landing pages and expired links are not supported.
+
+### Existing local/Drive keys
+The Colab reuses an existing personal prod.keys from the runtime or the cup/shared parent Drive folder (same source-key discovery as Nier2iOS). It never opens a manual upload dialog and never publishes keys to GitHub. NSP requires this input; Pragmata's NUP path does not. Existing NSPs and handoff are retained.

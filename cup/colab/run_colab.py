@@ -6,6 +6,7 @@ from googleapiclient.discovery import build
 from ingest_publish import ingest,publish,restore_ready,C
 from prepare_linux import run
 from progress import stage,say
+from source_keys import resolve_keys
 root=Path("/content/cup");root.mkdir(exist_ok=True)
 engine=root/"engine";work=root/"work"
 with stage(1,6,"Autenticar Google Drive"):
@@ -23,12 +24,7 @@ else:
         if not (engine/".git").is_dir():subprocess.run(["git","init",str(engine)],check=True)
         subprocess.run(["git","-C",str(engine),"fetch","--depth","1",C["engine_repo"],C["engine_pin"]],check=True)
         subprocess.run(["git","-C",str(engine),"checkout","--detach","FETCH_HEAD"],check=True)
-        keys=Path("/content/prod.keys")
-        if not keys.is_file():
-            from google.colab import files
-            uploaded=files.upload()
-            if "prod.keys" not in uploaded:raise RuntimeError("Supply your own prod.keys")
-            keys.write_bytes(uploaded["prod.keys"]);keys.chmod(0o600);uploaded.clear()
+        keys=resolve_keys(api,cred,root,C['drive_folder_id'])
     with stage(5,6,"Linux pesado: metadados, RomFS/AOC, rewrite e shader split"):
         run(engine,source,keys,work)
     with stage(6,6,"Publicar resultados validados e handoff no Drive"):
