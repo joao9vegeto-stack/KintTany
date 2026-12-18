@@ -30,5 +30,6 @@
     "size": 134881280,
     "sha256": "b9dcf0981a17ab01d0318fe50d686782807763435d9b8cbdf81006469ae4b781",
     "md5": "d83adad00c9283713ac0297ee1e19274"
-  }
+  },
+  "build_revision": "cup-disk-budget-v2"
 }

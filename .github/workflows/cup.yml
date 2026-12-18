@@ -47,6 +47,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m py_compile cup/*.py cup/colab/*.py
           python cup/mac_build.py --validate-only
+          python cup/mac_parallel.py
           python cup/mac_shards.py
           echo "run=$(python -c 'import json; print(json.load(open("cup/handoff.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
       - name: Restore checkpoint from previous run
@@ -129,6 +130,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m py_compile cup/*.py cup/colab/*.py
           python cup/mac_build.py --validate-only
+          python cup/mac_parallel.py
           echo "run=$(python -c 'import json; print(json.load(open("cup/handoff.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
       - name: Restore checkpoint from previous run
         if: steps.verify.outputs.run != ''

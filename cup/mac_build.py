@@ -41,9 +41,33 @@ def save_cache(work,checkpoint,h):
         except Exception as e:
             dest.unlink(missing_ok=True); print("Cannot preserve",p.name,type(e).__name__,flush=True)
     (checkpoint/"identity.json").write_text(json.dumps(identity(h),indent=2))
+GIB=2**30
+def disk_budget(h,shard_mode):
+    # Workspace tar and its extracted copy briefly coexist. RomFS and AOC
+    # are renamed on the same volume, not duplicated in a thin IPA.
+    inputs=sum(int(h[k]["size"]) for k in ("romfs","aoc","work"))
+    extraction=int(h["work"]["size"])
+    # Reserve 12 GiB for engine/compiler/cache per shard, 20 GiB for final
+    # merge, Xcode intermediates and IPA. These are conservative estimates
+    # for this 3,131-key Cuphead profile, not a fixed 40 GiB large-game tax.
+    reserve=(12 if shard_mode else 20)*GIB
+    return inputs+extraction+reserve
+
+def check_disk(temp,required,label):
+    free=shutil.disk_usage(temp).free
+    print(f"[CH2iOS] Disk {label}: {free/GIB:.2f} GiB free / {required/GIB:.2f} GiB required",flush=True)
+    if free<required:
+        raise RuntimeError(f"Insufficient Mac free space ({label}): {free/GIB:.2f} GiB available, {required/GIB:.2f} GiB needed")
+
 def main():
     h=validate()
-    if "--validate-only" in sys.argv:return
+    if "--validate-only" in sys.argv:
+        # Regression: all four run-2 runners reported 42 GiB available.
+        # Both budgets must fit the verified Cuphead handoff.
+        if disk_budget(h,True)>=42*GIB or disk_budget(h,False)>=42*GIB:
+            raise RuntimeError("Cuphead disk budget regression")
+        print(f"Verified handoff: shard {disk_budget(h,True)/GIB:.2f} GiB; final {disk_budget(h,False)/GIB:.2f} GiB",flush=True)
+        return
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
     from drive_chunks import download_drive_file
@@ -51,8 +75,8 @@ def main():
     api=build("drive","v3",credentials=cred,cache_discovery=False)
     temp=Path(os.environ["RUNNER_TEMP"]);work=temp/"cup-work";out=temp/"cup-output";engine=temp/"cup-engine"
     work.mkdir();out.mkdir()
-    required=int(h["romfs"]["size"])+int(h["work"]["size"])+int(h["aoc"]["size"])+40*2**30
-    if shutil.disk_usage(temp).free<required:raise RuntimeError("Insufficient Mac free space; need "+str(required/2**30)+" GiB")
+    shard_mode=os.environ.get("CUP_SHARD_INDEX") is not None
+    check_disk(temp,disk_budget(h,shard_mode),"before restoring verified handoff")
     for key,dest in (("work",temp/"cup-work.tar"),("romfs",temp/"RomFS.img"),("aoc",temp/"1.img")):
         item=h[key]
         meta=api.files().get(fileId=item["id"],fields="id,name,size,md5Checksum,parents,trashed",supportsAllDrives=True).execute()
@@ -73,12 +97,13 @@ def main():
     subprocess.run(["git","-C",str(engine),"checkout","--detach","FETCH_HEAD"],check=True)
     if subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()!=C["engine_pin"]:raise RuntimeError("Engine mismatch")
     restore_cache(work,temp/"cup-resume",h)
-    shard_mode=os.environ.get("CUP_SHARD_INDEX") is not None
+    check_disk(temp,(8 if shard_mode else 12)*GIB,"after restore and engine checkout")
     merged=temp/"cup-shards"
     if not shard_mode:
         if not merged.is_dir():raise RuntimeError("Missing verified shards; refusing duplicate full compile")
         from mac_shards import merge_shards
         merge_shards(engine,work,merged,identity(h),h["shader_count"],int(os.environ["CUP_SHARD_COUNT"]))
+    check_disk(temp,(6 if shard_mode else 10)*GIB,"before Metal compilation")
     ipa=out/("CH2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     # Absolute budget measured from the first workflow step; leave time for
     # cache/log/IPA artifact transfer even when 75k Metal compiles exceed one job.
