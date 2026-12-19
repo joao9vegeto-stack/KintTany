@@ -40,18 +40,23 @@ extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
   return true;
 }
 extern "C" void xowue2ios_display_set_paint_rate(double fps) {
-  paint_rate.store(fps >= 1.0 ? std::min(60.0, fps) : 60.0, std::memory_order_relaxed);
+  paint_rate.store(fps >= 1.0 ? std::min(120.0, fps) : 60.0, std::memory_order_relaxed);
 }
 @interface WolverineDisplayClock : NSObject
 - (void)tick:(CADisplayLink*)sender;
 @end
 @implementation WolverineDisplayClock
 - (void)tick:(CADisplayLink*)sender {
+  const float requested = paint_rate.load(std::memory_order_relaxed) > 60 ? 120.f : 60.f;
+  if (sender.preferredFrameRateRange.maximum != requested) {
+    sender.preferredFrameRateRange = CAFrameRateRangeMake(60,requested,requested);
+    REXLOG_INFO("Logan display: preferred={} Hz", int(requested));
+  }
   const double p = sender.targetTimestamp - sender.timestamp;
   if (p <= 0.0) return;
   period.store(p, std::memory_order_relaxed);
   stamp.store(sender.timestamp, std::memory_order_release);
-  // Keep the display phase clock at 60 Hz, but submit UI/FSR work at the
+  // Limit UI and FSR work to the
   // actual effective frame target. Do not redraw the same scene at 60 Hz
   // while the guest is capped at 30. Keep HUD responsive even if guest stalls.
   if (paint_clock_active.load(std::memory_order_acquire)) {

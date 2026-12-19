@@ -46,6 +46,8 @@ def main() -> int:
     )
     if tiling.returncode:
         return tiling.returncode
+    from patch_logan import patch_aot
+    patch_aot(generated)
     import os
     leaf_args=[sys.executable,str(ROOT/"tools/patch_wolverine_leaf_args.py")]
     if os.environ.get("XOWUE2IOS_LEAF_ARGS","0")=="1":

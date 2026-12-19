@@ -71,6 +71,8 @@ def preflight_host_fps_cap(sdk: Path) -> None:
 
 
 OPTIONAL_SETTINGS_EXTRAS = (
+    "xowue2ios_scene_percent",
+    "xowue2ios_cooperative_wait",
     "xowue2ios_guest_fps_cap",
     "video_mode_width",
     "video_mode_height",

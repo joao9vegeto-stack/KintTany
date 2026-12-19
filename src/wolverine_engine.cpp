@@ -1,0 +1,136 @@
+// Title-specific game-thread integration. Keep the translated code, its clocks
+// and the real GPU completion checks intact. See docs/XEX_INPUT.json.
+#include "xowue2ios_init.h"
+#include <rex/hook.h>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <string_view>
+#include "wolverine_policy.h"
+
+static_assert(std::string_view(XOWUE2IOS_EXPECTED_XEX_SHA256) ==
+    "b5afa6ff191194e5cc0a29302878b154baccfa7073868108c5e7416d08b3aa9a");
+
+extern "C" std::atomic<uint64_t> rex_diag_cp_draws;
+namespace {
+using Clock = std::chrono::steady_clock;
+std::atomic<int> mode{100}, automatic{100}, effective{30};
+std::atomic<bool> cooperative{true};
+std::atomic<uint64_t> completed{0}, naps{0}, wakes{0};
+std::atomic<unsigned> waiting{0};
+std::mutex wait_mutex;
+std::condition_variable progress;
+constexpr uint32_t settings = 0x836015DCu;
+}
+
+extern "C" void xowue2ios_engine_preferences(int percentage, bool nap, int fps) {
+  mode.store(logan::Scene(percentage));
+  cooperative.store(nap);
+  if (fps > 0) effective.store(fps);
+}
+extern "C" int xowue2ios_swap_interval() {
+  return logan::Interval(effective.load(std::memory_order_relaxed));
+}
+extern "C" void xowue2ios_frame_sample(int fps, int heat) {
+  static thread_local logan::Governor governor;
+  static thread_local auto previous = Clock::now(), report = previous;
+  static thread_local uint64_t before = 0;
+  const auto now = Clock::now();
+  const auto count = rex_diag_cp_draws.load(std::memory_order_relaxed);
+  const auto draws = count >= before ? count - before : 0;
+  before = count;
+  effective.store(fps, std::memory_order_relaxed);
+  if (mode.load() == 0) {
+    automatic.store(governor.Sample(std::chrono::duration<double,std::milli>(
+        now-previous).count(), fps, heat, draws));
+  } else {
+    governor = {};
+    automatic.store(100);
+  }
+  previous = now;
+  if (now-report >= std::chrono::seconds(10)) {
+    report = now;
+    REXLOG_INFO("Logan pacing: limit={} interval={} scene_option={} auto={} poll_sleeps={} early_wakes={}",
+        fps, xowue2ios_swap_interval(), mode.load(), automatic.load(), naps.exchange(0), wakes.exchange(0));
+  }
+}
+
+// Events only wake waiters. The next original poll decides if its fence is done.
+extern "C" void xowue2ios_gpu_progress() {
+  completed.fetch_add(1, std::memory_order_release);
+  if (waiting.load(std::memory_order_acquire)) {
+    std::lock_guard<std::mutex> guard(wait_mutex);
+    progress.notify_all();
+  }
+}
+REX_EXTERN(__imp__sub_82B45838);
+REX_HOOK_RAW(sub_82B45838) {
+  static thread_local unsigned spins = 0;
+  const auto epoch = completed.load(std::memory_order_acquire);
+  __imp__sub_82B45838(ctx, base);
+  if (ctx.r3.u32 != 1 || !cooperative.load(std::memory_order_relaxed)) {
+    spins = 0;
+    return;
+  }
+  if (++spins < 12) return;
+  spins = 0;
+  std::unique_lock<std::mutex> lock(wait_mutex);
+  if (epoch != completed.load(std::memory_order_acquire)) return;
+  waiting.fetch_add(1);
+  naps.fetch_add(1, std::memory_order_relaxed);
+  if (progress.wait_for(lock, std::chrono::microseconds(100), [epoch] {
+        return completed.load(std::memory_order_acquire) != epoch;
+      })) wakes.fetch_add(1, std::memory_order_relaxed);
+  waiting.fetch_sub(1);
+}
+
+REX_EXTERN(__imp__sub_82424940);
+REX_HOOK_RAW(sub_82424940) {
+  __imp__sub_82424940(ctx, base);
+  const auto value = ctx.f1.f64;
+  ctx.f1.f64 = logan::Rate(value, effective.load(std::memory_order_relaxed));
+  static std::atomic<int> last{-1};
+  if (value != ctx.f1.f64 && last.exchange(int(ctx.f1.f64)) != int(ctx.f1.f64))
+    REXLOG_INFO("Logan UE3 rate: {} -> {}", value, ctx.f1.f64);
+}
+
+REX_EXTERN(sub_824E7B50);
+REX_EXTERN(__imp__sub_831EE170);
+REX_HOOK_RAW(sub_831EE170) {
+  // Only change ScreenPercentage between frames on the engine thread.
+  // Never force the upscale flag, dimensions or a disabled engine path.
+  static thread_local int applied = 100;
+  static thread_local int frames = 0;
+  const auto supported = [&] {
+    return REX_LOAD_U32(settings + 408) == 1280 && REX_LOAD_U32(settings + 412) == 720 &&
+           REX_LOAD_U32(settings + 544) == 0 && REX_LOAD_U32(settings + 404) == 1;
+  };
+  const int option = mode.load();
+  const int want = option ? option : automatic.load();
+  const uint32_t old = REX_LOAD_U32(settings + 400);
+  const uint32_t full = std::bit_cast<uint32_t>(100.f);
+  const uint32_t goal = std::bit_cast<uint32_t>(float(want));
+  if (frames < 180 && ++frames == 180) {
+    REXLOG_INFO("Logan scene: supported={} original_or_current={} target={} width={} height={} upscale={} lock={}",
+        supported(), std::bit_cast<float>(old), want, REX_LOAD_U32(settings + 408),
+        REX_LOAD_U32(settings + 412), REX_LOAD_U32(settings + 404), REX_LOAD_U32(settings + 544));
+  }
+  if (frames >= 2 && old != goal && supported() &&
+      (old == full || old == std::bit_cast<uint32_t>(float(applied)))) {
+    // Drain the render thread with the game's own barrier. Do not clobber
+    // the upcoming tick's arguments, registers or floating-point state.
+    PPCContext scratch = ctx;
+    const auto control = ctx.fpscr.getcsr();
+    sub_824E7B50(scratch, base);
+    ctx.fpscr.setcsr(control);
+    if (supported() && REX_LOAD_U32(settings + 400) == old) {
+      REX_STORE_U32(settings + 400, goal);
+      applied = want;
+      REXLOG_INFO("Logan scene: UE3 percentage {} -> {} readback={}",
+          std::bit_cast<float>(old), want, std::bit_cast<float>(REX_LOAD_U32(settings + 400)));
+    }
+  }
+  __imp__sub_831EE170(ctx, base);
+}

@@ -72,6 +72,11 @@ xcrun clang++ -std=c++23 -O2 -I"$ROOT/src" "$ROOT/tests/pass_access_test.cpp" -o
 "$PASS_TEST"
 rm -f "$PASS_TEST"
 echo "Preflight: pass dependency tests passed"
+SCENE_TEST="$(mktemp -t xowue2ios-scene)"
+xcrun clang++ -std=c++23 -O2 -I"$ROOT/src" "$ROOT/tests/scene_policy_test.cpp" -o "$SCENE_TEST"
+"$SCENE_TEST"
+rm -f "$SCENE_TEST"
+echo "Preflight: scene policy passed"
 python3 "$ROOT/tools/patch_wolverine_leaf_args.py"
 echo "Preflight: native display and haptics syntax (iPhoneOS arm64)"
 IOS_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
@@ -118,6 +123,7 @@ python3 "$ROOT/tools/patch_wolverine_preferences.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_sustained.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_energy.py" --sdk "$SDK_DIR"
 python3 "$ROOT/tools/patch_wolverine_draw_cost.py" --sdk "$SDK_DIR"
+python3 "$ROOT/tools/patch_logan.py" --sdk "$SDK_DIR"
 
 if [[ ! -f "$MVK_LIB" ]]; then
   mkdir -p "$MVK_DIR"
@@ -164,6 +170,7 @@ APP="$BUILD_DIR/xowue2ios.app"
   echo "Bundle .app ausente após link: $APP" >&2
   exit 1
 }
+cp "$ROOT/ios/Logan.jpg" "$APP/Logan.jpg"
 mkdir -p "$IPA_DIR"
 python3 "$ROOT/tools/package_ipa.py" --app "$APP" --assets "$ROOT/ios/Assets.xcassets" --output "$IPA_DIR/XOWUE2iOS.ipa"
 echo "IPA unsigned criada: $IPA_DIR/XOWUE2iOS.ipa"

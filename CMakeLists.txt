@@ -52,6 +52,7 @@ endif()
 add_executable(xowue2ios
     src/main.cpp
     src/wolverine_app.mm
+    src/wolverine_engine.cpp
     src/wolverine_haptics.mm
     src/wolverine_display.mm
     src/wolverine_metal_spatial.mm
@@ -69,7 +70,7 @@ rexglue_configure_target(xowue2ios)
 # Preserve registration-only translation units in the static runtime archive.
 target_link_options(xowue2ios PRIVATE "LINKER:-force_load,$<TARGET_FILE:rexruntime>")
 set_source_files_properties(src/wolverine_haptics.mm src/wolverine_display.mm src/wolverine_metal_spatial.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-target_link_libraries(xowue2ios PRIVATE "-framework UIKit" "-framework Foundation" "-framework CoreHaptics" "-framework QuartzCore" "-framework Metal" "-framework MetalFX")
+target_link_libraries(xowue2ios PRIVATE "-framework CoreGraphics" "-framework UIKit" "-framework Foundation" "-framework CoreHaptics" "-framework QuartzCore" "-framework Metal" "-framework MetalFX")
 # Optional PGO training/use are mutually exclusive. Instrument only AOT
 # sources; normal release builds remain uninstrumented.
 option(XOWUE2IOS_PGO_GENERATE "Collect a real device PGO profile" OFF)

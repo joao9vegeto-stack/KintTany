@@ -58,6 +58,28 @@ REXCVAR_DECLARE(bool, menu_compact);
 // both the host AOT code generator and the native iOS build link its storage.
 REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 
+
+REXCVAR_DEFINE_INT32(xowue2ios_scene_percent, 0, "XOWUE2iOS",
+    "UE3 screen percentage, zero selects adaptive quality").range(0,100);
+REXCVAR_DEFINE_BOOL(xowue2ios_cooperative_wait, true, "XOWUE2iOS",
+    "Use bounded waits on sustained guest GPU polls");
+extern "C" void xowue2ios_engine_preferences(int, bool, int);
+extern "C" void xowue2ios_frame_sample(int, int);
+
+static bool HighRefreshAvailable() {
+  for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+    if ([scene isKindOfClass:[UIWindowScene class]] &&
+        scene.activationState == UISceneActivationStateForegroundActive)
+      return ((UIWindowScene*)scene).screen.maximumFramesPerSecond >= 120;
+  }
+  return UIScreen.mainScreen.maximumFramesPerSecond >= 120;
+}
+static void PublishEnginePreferences(bool update_limit) {
+  xowue2ios_engine_preferences(REXCVAR_GET(xowue2ios_scene_percent),
+      REXCVAR_GET(xowue2ios_cooperative_wait),
+      update_limit ? int(REXCVAR_GET(xowue2ios_guest_fps_cap)) : 0);
+}
+
 extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
 extern "C" void xowue2ios_haptics_active(bool);
 extern "C" void xowue2ios_haptics_prepare();
@@ -400,7 +422,7 @@ PayloadStats CountPayload(const std::filesystem::path& root,
       } else if (it->is_regular_file(entry_error) && !entry_error) {
         const auto filename = it->path().filename().string();
         if (filename != "default.xex" && filename != "default.xexp" &&
-            filename != "XOWUE2iOS.log" &&
+            filename != "XOWUE2iOS.log" && filename != "XOWUE2iOS-Launcher.log" &&
             filename != "XOWUE2iOS-stderr.log" && filename != ".DS_Store") {
           const auto size = it->file_size(entry_error);
           if (!entry_error) {
@@ -1085,201 +1107,203 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
   bool WantsContinuousRepaint() const override { return true; }
 
  protected:
+  void LoadCover() {
+    if (cover_ || attempted_) return;
+    auto* renderer = imgui_drawer()->WolverineDrawer();
+    if (!renderer) return;
+    attempted_ = true;
+    @autoreleasepool {
+      NSString* path = [[NSBundle mainBundle] pathForResource:@"Logan" ofType:@"jpg"];
+      if (!path) return;
+      UIImage* picture = [UIImage imageWithContentsOfFile:path];
+      CGImageRef image = picture.CGImage;
+      if (!image) return;
+      const size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+      if (!w || !h || w > 4096 || h > 4096) return;
+      std::vector<uint8_t> pixels(w * h * 4);
+      auto rgb = CGColorSpaceCreateDeviceRGB();
+      CGContextRef bitmap = CGBitmapContextCreate(pixels.data(), w, h, 8,
+          4*w, rgb, uint32_t(kCGImageAlphaPremultipliedLast) | uint32_t(kCGBitmapByteOrder32Big));
+      CGColorSpaceRelease(rgb);
+      if (!bitmap) return;
+      CGContextDrawImage(bitmap, CGRectMake(0,0,w,h), image);
+      CGContextRelease(bitmap);
+      cover_ = renderer->CreateTexture(uint32_t(w), uint32_t(h),
+          rex::ui::ImmediateTextureFilter::kLinear, false, pixels.data());
+      REXLOG_INFO("Logan launcher: cover={} {}x{}", bool(cover_), w, h);
+    }
+  }
+
   void OnDraw(ImGuiIO& io) override {
+    if (starting_) {
+      starting_ = false;
+      StartGame();
+      return;
+    }
+    if (settings_open_ && settings_open_()) return;
     RefreshWhenDue();
-    const ImVec2 screen=io.DisplaySize;
-    if(screen.x<1.0f||screen.y<1.0f)return;
-    const float u=WolverineUiScale(screen);
-    const bool portrait=screen.y>screen.x;
-    const float w=screen.x,h=screen.y;
-    const float margin=(portrait?20.0f:24.0f)*u;
-    const float x0=margin,x1=w-margin,span=x1-x0;
-    const ImU32 white=HudColor(.93f,.95f,.95f,1);
-    const ImU32 muted=HudColor(.61f,.68f,.72f,1);
-    const ImU32 red=HudColor(.91f,.18f,.09f,1);
-    const ImU32 metal=HudColor(.75f,.83f,.89f,1);
-    const ImU32 gold=HudColor(1,.66f,.30f,1);
-    const ImU32 border=HudColor(.32f,.38f,.41f,.65f);
-    const bool ready=entrypoint_valid_&&entrypoint_matches_build_&&payload_ready_;
-    const ImU32 status=ready?HudColor(.39f,.88f,.55f,1):red;
-    static bool logged=false;
-    if(!logged){
-      logged=true;
-      REXLOG_INFO("XOWUE2iOS cinematic launcher reboot v37, viewport {}x{}, scale {}",
-                  w,h,u);
+    const ImVec2 screen = io.DisplaySize;
+    const float w = screen.x, h = screen.y;
+    if (w < 1 || h < 1) return;
+    LoadCover();
+    const bool wide = w > h * 1.15f;
+    const float u = std::min(WolverineUiScale(screen), h/(wide ? 385.f : 740.f));
+    const float cx = wide ? w*.715f : w*.5f;
+    const float span = std::min((wide ? w*.40f : w*.88f), 390*u);
+    const float x = cx - span*.5f;
+    const float title = wide ? h*.10f : std::min(h*.533f, h-361*u);
+    const float playY = wide ? h*.475f : h-242*u;
+    const bool ready = entrypoint_valid_ && entrypoint_matches_build_ && payload_ready_;
+    constexpr ImU32 ink = IM_COL32(7,14,22,255), mist = IM_COL32(173,191,207,255);
+    constexpr ImU32 white = IM_COL32(245,248,250,255), gold = IM_COL32(255,193,97,255);
+    constexpr ImU32 clear = IM_COL32(7,14,22,0);
+    ImGui::SetNextWindowPos(ImVec2(0,0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(screen, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
+    ImGui::Begin("##logan_home", nullptr, ImGuiWindowFlags_NoDecoration |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse);
+    auto* d = ImGui::GetWindowDrawList();
+    auto* regular = imgui_drawer()->ui_font();
+    auto* medium = imgui_drawer()->ui_font_semibold();
+    auto* bold = imgui_drawer()->ui_font_bold();
+    if (!regular) regular = ImGui::GetFont();
+    if (!medium) medium = regular;
+    if (!bold) bold = medium;
+    d->AddRectFilled({0,0}, screen, ink);
+    const float artH = wide ? h : title + 63*u;
+    const float artW = wide ? w*.525f : w;
+    if (cover_) {
+      const float aspect = (float(cover_->width)*artH)/(float(cover_->height)*artW);
+      const float du = .5f*std::min(1.f,1.f/aspect), dv = .5f*std::min(1.f,aspect);
+      d->AddImage(reinterpret_cast<ImTextureID>(cover_.get()), {0,0}, {artW,artH},
+                  {.5f-du,.5f-dv}, {.5f+du,.5f+dv});
+    } else {
+      d->AddRectFilledMultiColor({0,0},{artW,artH},IM_COL32(132,85,40,255),
+          IM_COL32(31,51,78,255),ink,ink);
     }
-    ImGui::SetNextWindowPos(ImVec2(0,0),ImGuiCond_Always);
-    ImGui::SetNextWindowSize(screen,ImGuiCond_Always);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(0,0,0,0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
-    ImGui::Begin("##xowue_cinematic_home",nullptr,
-                 ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|
-                 ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoBackground);
-    ImDrawList* d=ImGui::GetWindowDrawList();
-    const auto regular=imgui_drawer()->ui_font();
-    const auto semibold=imgui_drawer()->ui_font_semibold();
-    const auto bold=imgui_drawer()->ui_font_bold();
-    auto label=[&](ImFont* f,float pt,float x,float y,ImU32 c,const char* t){
-      DrawLabel(d,f,pt*u,ImVec2(x,y),c,t);
+    if (wide) {
+      d->AddRectFilledMultiColor({artW*.64f,0},{artW,h},clear,ink,ink,clear);
+    } else {
+      d->AddRectFilledMultiColor({0,artH*.676f},{w,artH},clear,clear,ink,ink);
+    }
+    auto centered = [&](ImFont* f, float pt, float mx, float my, float limit,
+                        ImU32 color, const char* s) {
+      float size = pt*u;
+      const float width = f->CalcTextSizeA(size,FLT_MAX,0,s).x;
+      size *= std::min(1.f,limit/std::max(width,1.f));
+      const auto box = f->CalcTextSizeA(size,FLT_MAX,0,s);
+      d->AddText(f,size,{mx-box.x*.5f,my-box.y*.5f},color,s);
     };
-    d->AddRectFilledMultiColor(ImVec2(0,0),screen,
-        HudColor(.17f,.027f,.026f,1),HudColor(.044f,.048f,.058f,1),
-        HudColor(.013f,.020f,.030f,1),HudColor(.038f,.025f,.030f,1));
-    // Full-screen metal grain and hairline red streaks.
-    for(int i=0;i<42;++i){
-      const float xx=w*float((i*37)%97)/97.f;
-      d->AddLine(ImVec2(xx,0),ImVec2(xx+w*.052f,h),
-          HudColor(.96f,.39f,.20f,i%7==0?.095f:.021f),.4f*u);
+    auto rule = [&](float a, float b) {
+      d->AddLine({a,title},{b,title},IM_COL32(225,173,97,193),.78f*u);
+    };
+    rule(x+span*.04f,cx-span*.249f);
+    rule(cx+span*.249f,x+span*.96f);
+    centered(bold,13,cx,title,span*.455f,gold,"X - M E N   O R I G I N S");
+    // Set the wordmark by its actual ink bounds, independent of system font.
+    const int first = d->VtxBuffer.Size;
+    DrawLabel(d,bold,std::min(44*u,span*.132f),{x,title+6*u},white,"WOLVERINE");
+    ImVec2 lo(FLT_MAX,FLT_MAX), hi(-FLT_MAX,-FLT_MAX);
+    for (int i=first; i<d->VtxBuffer.Size; ++i) {
+      const auto v = d->VtxBuffer[i].pos;
+      lo.x=std::min(lo.x,v.x); lo.y=std::min(lo.y,v.y);
+      hi.x=std::max(hi.x,v.x); hi.y=std::max(hi.y,v.y);
     }
-    const float top=(portrait?40.0f:21.0f)*u;
-    DrawClawMark(d,ImVec2(x0,top),34*u,gold,2.2f*u);
-    label(semibold,11,x0+59*u,top+1*u,white,"MARVEL  /  X-MEN ORIGINS");
-    label(regular,9,x0+59*u,top+22*u,muted,"THE WOLVERINE  /  2009");
-    NSString* v=[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
-    const std::string build=std::string("NATIVE ARM64 / ")+(v?[v UTF8String]:"37");
-    const ImVec2 ext=semibold->CalcTextSizeA(9*u,FLT_MAX,0,build.c_str());
-    label(semibold,9,x1-ext.x,top+4*u,metal,build.c_str());
-    const float topLine=top+54*u;
-    d->AddLine(ImVec2(x0,topLine),ImVec2(x1,topLine),border,u);
-    d->AddLine(ImVec2(x0,topLine),ImVec2(x0+66*u,topLine),red,3*u);
-    const float heroY=topLine+14*u;
-    const float sideX=portrait?x0:(x0+span*.59f);
-    const float sideW=portrait?span:(x1-sideX);
-    const float heroW=portrait?span:(sideX-x0-24*u);
-    const float playH=(portrait?66.0f:65.0f)*u;
-    const float settingsH=(portrait?52.0f:51.0f)*u;
-    const float lastY=h-(portrait?26.0f:23.0f)*u-playH;
-    const float settingsY=lastY-11*u-settingsH;
-    const float infoY=portrait?settingsY-180*u:heroY+12*u;
-    const float heroH=portrait?(infoY-heroY-13*u):(h-heroY-27*u);
-    ImVec2 heroA(x0,heroY),heroB(x0+heroW,heroY+heroH);
-    d->AddRectFilledMultiColor(heroA,heroB,
-        HudColor(.24f,.04f,.032f,1),HudColor(.06f,.054f,.06f,1),
-        HudColor(.018f,.023f,.03f,1),HudColor(.10f,.027f,.03f,1));
-    d->PushClipRect(heroA,heroB,true);
-    const float cx=x0+heroW*.61f, cy=heroY+heroH*.43f;
-    ImVec2 figure[5] = {
-      ImVec2(cx-heroW*.26f,cy+heroH*.26f),
-      ImVec2(cx-heroW*.11f,cy-heroH*.22f),
-      ImVec2(cx+heroW*.09f,cy-heroH*.26f),
-      ImVec2(cx+heroW*.22f,cy+heroH*.12f),
-      ImVec2(cx+heroW*.29f,cy+heroH*.48f)};
-    d->AddConvexPolyFilled(figure,5,HudColor(.018f,.023f,.028f,.78f));
-    for(int k=0;k<3;++k) {
-      const float sx=cx+heroW*(k-1)*.126f;
-      const ImVec2 a(sx,heroY+heroH*.05f);
-      const ImVec2 z(sx+heroW*.36f,heroY+heroH*.78f);
-      d->AddLine(ImVec2(a.x+5*u,a.y+3*u),ImVec2(z.x+5*u,z.y+3*u),
-                 HudColor(0,0,0,.68f),13*u);
-      d->AddLine(a,z,HudColor(.42f,.49f,.55f,.82f),9*u);
-      d->AddLine(ImVec2(a.x-2*u,a.y),ImVec2(z.x-2*u,z.y),
-                 HudColor(.85f,.91f,.96f,1),2.3f*u);
-      d->AddLine(ImVec2(a.x+2.5f*u,a.y),ImVec2(z.x+2.5f*u,z.y),
-                 HudColor(1,.37f,.18f,.56f),1.2f*u);
+    const float titleH=std::min(span*.163f,55*u);
+    for (int i=first; i<d->VtxBuffer.Size; ++i) {
+      auto& v = d->VtxBuffer[i];
+      const float t = (v.pos.y-lo.y)/std::max(1.f,hi.y-lo.y);
+      v.pos = {x+span*(v.pos.x-lo.x)/std::max(1.f,hi.x-lo.x),title+17*u+titleH*t};
+      v.col = IM_COL32(255-int(57*t),255-int(44*t),255-int(32*t),255);
     }
-    for(int k=0;k<34;++k){
-      float px=x0+heroW*float((k*43)%97)/97.f;
-      float py=heroY+heroH*float((k*29)%91)/91.f;
-      d->AddCircleFilled(ImVec2(px,py),(1+k%3)*.42f*u,
-             HudColor(1,.44f,.22f,k%4==0?.42f:.14f),8);
+    const float statusY = (title+17*u+titleH+playY)*.5f;
+    const char* status = ready ? "Pronto para jogar" :
+        !entrypoint_present_ ? "Adicione default.xex à pasta game" :
+        !entrypoint_matches_build_ ? "Versão do jogo incompatível" : "Dados incompletos na pasta game";
+    if (!launch_error_.empty()) status = launch_error_.c_str();
+    if (files_) status = RelativePathText();
+    if (ready && !files_ && launch_error_.empty()) {
+      const float sw = medium->CalcTextSizeA(14*u,FLT_MAX,0,status).x;
+      d->AddCircleFilled({cx-sw*.5f-7*u,statusY},3.6f*u,IM_COL32(100,215,169,255),24);
+      centered(medium,14,cx+7*u,statusY,span-25*u,mist,status);
+    } else {
+      centered(medium,13,cx,statusY,span,ready ? mist : gold,status);
     }
-    d->AddRectFilledMultiColor(ImVec2(x0,heroY+heroH*.46f),heroB,
-        HudColor(.014f,.019f,.024f,.01f),HudColor(.014f,.019f,.024f,.01f),
-        HudColor(.009f,.014f,.022f,1),HudColor(.009f,.014f,.022f,1));
-    label(semibold,12,x0+19*u,heroY+18*u,gold,"A ORIGEM DE LOGAN");
-    const float titleY=heroY+heroH-(portrait?135.f:135.f)*u;
-    label(bold,portrait?39:48,x0+18*u+2*u,titleY+3*u,
-          HudColor(0,0,0,.8f),"WOLVERINE");
-    label(bold,portrait?39:48,x0+18*u,titleY,white,"WOLVERINE");
-    d->AddLine(ImVec2(x0+24*u,titleY+(portrait?57:70)*u),
-               ImVec2(x0+164*u,titleY+(portrait?57:70)*u),red,3*u);
-    label(semibold,10,x0+19*u,heroY+heroH-47*u,metal,
-          "RECOMPILAÇÃO ESTÁTICA  /  iOS 26");
-    label(regular,9,x0+19*u,heroY+heroH-25*u,muted,
-          "XBOX 360  /  NÚCLEO ARM64 NATIVO");
-    d->PopClipRect();
-    d->AddRect(heroA,heroB,HudColor(.54f,.25f,.18f,.60f),7*u,0,u);
-    // Precise state and content, not a wall of statistic cards.
-    const float iy=portrait?infoY:(heroY+17*u);
-    const float ix=sideX,iw=sideW;
-    const float statusH=(portrait?54:78)*u;
-    d->AddRectFilled(ImVec2(ix,iy),ImVec2(ix+iw,iy+statusH),
-                     HudColor(.035f,.050f,.056f,.95f),9*u);
-    d->AddRect(ImVec2(ix,iy),ImVec2(ix+iw,iy+statusH),border,9*u,0,u);
-    d->AddCircleFilled(ImVec2(ix+21*u,iy+19*u),4*u,status,18);
-    label(semibold,9,ix+33*u,iy+11*u,status,"ESTADO  /  VERIFICAÇÃO");
-    const char* state=!entrypoint_present_?"JOGO NÃO ENCONTRADO":
-                      !entrypoint_valid_?"XEX INVÁLIDO":
-                      !entrypoint_matches_build_?"XEX INCOMPATÍVEL":
-                      !payload_ready_?"DADOS INCOMPLETOS":"PRONTO PARA JOGAR";
-    label(bold,portrait?18:21,ix+17*u,iy+(portrait?30:41)*u,white,state);
-    const float pathY=iy+statusH+12*u;
-    label(semibold,9,ix+2*u,pathY,muted,"ARQUIVOS DETECTADOS");
-    d->PushClipRect(ImVec2(ix,pathY+19*u),ImVec2(ix+iw,pathY+47*u),true);
-    const std::string root=RelativeGamePath();
-    label(semibold,11,ix+2*u,pathY+20*u,white,root.c_str());
-    d->PopClipRect();
-    d->AddLine(ImVec2(ix,pathY+48*u),ImVec2(ix+iw,pathY+48*u),border,.8f*u);
-    const std::string files=std::to_string(location_.payload.files);
-    const std::string total=HumanSize(location_.payload.bytes);
-    const char* vals[]={files.c_str(),total.c_str(),HasXexp()?"UPDATE":"BASE"};
-    const char* keys[]={"ARQUIVOS","TAMANHO","PACOTE"};
-    const float metricsY=pathY+57*u;
-    for(int k=0;k<3;++k){
-      const float cx=ix+iw*k/3;
-      if(k)d->AddLine(ImVec2(cx,metricsY),ImVec2(cx,metricsY+39*u),
-                      border,.8f*u);
-      label(semibold,8,cx+7*u,metricsY,muted,keys[k]);
-      label(bold,portrait?12:15,cx+7*u,metricsY+20*u,white,vals[k]);
-    }
-    auto button=[&](const char* id,float y,float bh,bool primary,bool enabled,
-                    const char* headline,const char* secondary)->bool{
-      ImGui::SetCursorScreenPos(ImVec2(sideX,y));
-      ImGui::InvisibleButton(id,ImVec2(sideW,bh));
-      const bool hovered=ImGui::IsItemHovered();
-      const bool held=ImGui::IsItemActive();
-      const bool click=enabled&&ImGui::IsItemClicked();
-      ImVec2 lo(sideX,y),hi(sideX+sideW,y+bh);
-      ImU32 fill=primary?
-          (held?HudColor(.57f,.12f,.06f,1):
-           hovered?HudColor(1,.38f,.14f,1):HudColor(.85f,.19f,.075f,1)):
-          (held?HudColor(.12f,.17f,.20f,1):
-           hovered?HudColor(.095f,.12f,.14f,1):HudColor(.056f,.074f,.083f,1));
-      d->AddRectFilled(lo,hi,fill,10*u);
-      d->AddRect(lo,hi,primary?HudColor(1,.63f,.42f,.68f):border,
-                 10*u,0,u);
-      if(primary)for(int k=0;k<3;++k){
-        float cx=hi.x-(36+k*11)*u;
-        d->AddLine(ImVec2(cx,y+11*u),ImVec2(cx+19*u,hi.y-11*u),
-                   HudColor(1,.88f,.73f,.20f),2*u);
+    auto button = [&](const char* id,float left,float top,float width,float height,
+                      const char* label,int icon,bool primary,bool enabled) {
+      ImGui::SetCursorScreenPos({left,top});
+      const bool click=ImGui::InvisibleButton(id,{width,height});
+      const bool down=ImGui::IsItemActive();
+      const ImVec2 a(left,top), b(left+width,top+height);
+      const ImU32 fill = primary && enabled ? (down ? IM_COL32(222,156,66,255) : gold)
+          : down ? IM_COL32(38,53,68,255) : IM_COL32(18,30,43,255);
+      const ImU32 color = enabled ? (primary ? ink : white) : mist;
+      d->AddRectFilled(a,b,fill,15*u);
+      if (!primary) d->AddRect(a,b,IM_COL32(51,69,84,255),15*u,0,.85f*u);
+      const float my=top+.5f*height, mx=left+.5f*width;
+      const float pt = primary ? 19 : 15;
+      auto* font = primary ? bold : medium;
+      const float textW = std::min(width-44*u,font->CalcTextSizeA(pt*u,FLT_MAX,0,label).x);
+      const float ix = mx - textW*.5f - 9*u;
+      if (icon==0) {
+        d->AddTriangleFilled({ix-5*u,my-8*u},{ix+8*u,my},{ix-5*u,my+8*u},color);
+      } else if (icon==1) {
+        for (int k=-1;k<=1;++k) {
+          const float y=my+k*6*u;
+          d->AddLine({ix-8*u,y},{ix+8*u,y},color,1.45f*u);
+          d->AddCircleFilled({ix+(k ? -3 : 3)*u,y},2.4f*u,color,16);
+        }
+      } else {
+        d->AddRect({ix-9*u,my-5*u},{ix+9*u,my+7*u},color,2*u,0,1.5f*u);
+        d->AddLine({ix-8*u,my-7.5f*u},{ix-u,my-7.5f*u},color,1.6f*u);
       }
-      label(bold,primary?18:15,sideX+18*u,
-            y+(primary?10:8)*u,enabled?white:muted,headline);
-      label(semibold,primary?9:10,sideX+18*u,
-            y+(primary?39:30)*u,muted,secondary);
-      return click;
+      centered(font,pt,mx+13*u,my,width-44*u,color,label);
+      return enabled && click;
     };
-    const float sy=portrait?settingsY:(h-180*u);
-    const float py=portrait?lastY:(h-110*u);
-    const bool settingsClicked=button("##xowue_settings",sy,settingsH,
-        false,true,"CONFIGURAÇÕES","GRÁFICOS / FPS / HUD / CONTROLES / ÁUDIO");
-    const bool playClicked=button("##xowue_start",py,playH,true,
-        ready&&!(settings_open_&&settings_open_()),
-        ready?"INICIAR WOLVERINE":"ARQUIVOS INCOMPLETOS",
-        ready?"SHADERS EM CACHE SERÃO PREPARADOS ANTES DE JOGAR":
-              "CONFIRA O DIRETÓRIO ANTES DE INICIAR");
-    if(!launch_error_.empty()){
-      label(semibold,10,sideX,sy-17*u,red,launch_error_.c_str());
+    const bool play=button("##start",x,playY,span,59*u,ready?"JOGAR":"ATUALIZAR PASTA",
+                           ready?0:2,true,true);
+    const float half=(span-12*u)*.5f;
+    const bool settings=button("##settings",x,playY+71*u,half,51*u,"Ajustes",1,false,true);
+    const bool scan=button("##files",cx+6*u,playY+71*u,half,51*u,
+                           files_ ? "Atualizar" : "Arquivos",2,false,true);
+    const auto limit = int(REXCVAR_GET(xowue2ios_guest_fps_cap));
+    const auto scene = rex::cvar::Query<int32_t>("xowue2ios_scene_percent");
+    const auto drawScale = REXCVAR_GET(resolution_scale);
+    const auto effect = rex::cvar::Query<std::string>("present_effect");
+    NSString* version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
+    const std::string info = files_
+        ? std::to_string(location_.payload.files)+" arquivos    ·    "+HumanSize(location_.payload.bytes)
+          +(HasXexp() ? "    ·    Atualizado" : "    ·    Base")
+        : (scene ? std::to_string((scene*720*drawScale+50)/100)+"p" : std::string("Auto"))
+          +"    ·    "+std::to_string(limit)+" FPS    ·    "+
+          (effect=="fsr"?"FSR 1":effect=="cas"?"CAS":"Bilinear");
+    centered(medium,12.5f,cx,playY+151*u,span,mist,info.c_str());
+    if (playY+181*u < h-34*u) {
+      const auto build=std::string("BUILD  ")+(version ? version.UTF8String : "—");
+      centered(medium,10,cx,playY+178*u,span,IM_COL32(117,140,160,255),build.c_str());
     }
     ImGui::End();
     ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    if(settingsClicked&&open_settings_&&!(settings_open_&&settings_open_())){
-      REXLOG_INFO("XOWUE2iOS launcher: settings opened before game");
-      open_settings_();
-      return;
+    if (settings && open_settings_) { open_settings_(); return; }
+    if (scan || (play && !ready)) {
+      files_=!files_;
+      Refresh(true);
+      launch_error_.clear();
     }
-    if(playClicked){
+    if (play && ready) starting_=true;
+  }
+
+ private:
+  std::unique_ptr<rex::ui::ImmediateTexture> cover_;
+  bool attempted_=false, starting_=false, files_=false;
+  std::string path_text_;
+  const char* RelativePathText() {
+    path_text_=RelativeGamePath();
+    return path_text_.c_str();
+  }
+
+  void StartGame() {
       Refresh(true);
       launch_error_.clear();
       if(!entrypoint_valid_||!entrypoint_matches_build_||!payload_ready_){
@@ -1288,17 +1312,16 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
       }
       if(!PrepareEntrypointAtRoot(location_,&launch_error_))return;
       paths_.game_data_root=location_.root;
-      REXLOG_INFO("XOWUE2iOS launcher v37: game launch root={}, files={}, bytes={}, xex_sha256={}",
+      REXLOG_INFO("Logan launcher: game launch root={}, files={}, bytes={}, xex_sha256={}",
                   location_.root.string(),location_.payload.files,
                   location_.payload.bytes,actual_xex_sha256_);
-      auto cont=std::move(resume_);
-      auto p=std::move(paths_);
+      cover_.reset();
+      auto cont = std::move(resume_);
+      auto p = std::move(paths_);
       Close();
-      if(cont)cont(std::move(p));
-    }
+      if (cont) cont(std::move(p));
   }
 
- private:
   bool HasXexp() const {
     const auto xexp = location_.companion_xexp.empty()
                           ? location_.root / "default.xexp"
@@ -1320,7 +1343,7 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
   void RefreshWhenDue() {
     const auto now = std::chrono::steady_clock::now();
     if (last_scan_.time_since_epoch().count() == 0 ||
-        now - last_scan_ >= std::chrono::seconds(3)) {
+        now - last_scan_ >= std::chrono::seconds(payload_ready_ && entrypoint_matches_build_ ? 30 : 3)) {
       Refresh();
     }
   }
@@ -1448,20 +1471,19 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       return;
     }
 
-    const float shorter = std::min(screen.x, screen.y);
     const bool landscape = screen.x > screen.y;
-    const float scale = WolverineUiScale(screen);
-    const float margin = std::clamp(shorter * 0.042f,
-                                   14.0f * scale, 26.0f * scale);
-    const float header_h = 62.0f * scale;
-    const ImU32 panel = HudColor(0.035f, 0.040f, 0.046f, 0.965f);
-    const ImU32 card = HudColor(0.075f, 0.082f, 0.088f, 0.98f);
-    const ImU32 card_hover = HudColor(0.105f, 0.108f, 0.110f, 0.99f);
-    const ImU32 line = HudColor(0.25f, 0.27f, 0.28f, 0.90f);
-    const ImU32 muted = HudColor(0.65f, 0.68f, 0.69f, 1.0f);
-    const ImU32 white = HudColor(0.96f, 0.95f, 0.92f, 1.0f);
-    const ImU32 gold = HudColor(0.89f, 0.66f, 0.34f, 1.0f);
-    const ImU32 red = HudColor(0.80f, 0.20f, 0.13f, 1.0f);
+    const float scale = std::min(WolverineUiScale(screen),screen.y/(landscape?390.f:715.f));
+    const float margin = (landscape?48.f:18.f)*scale;
+    const float top = (landscape?8.f:57.f)*scale;
+    const float header_h = (landscape?42.f:50.f)*scale;
+    const ImU32 panel = IM_COL32(7,14,22,255);
+    const ImU32 card = IM_COL32(17,29,42,255);
+    const ImU32 card_hover = IM_COL32(27,43,59,255);
+    const ImU32 line = IM_COL32(46,63,80,255);
+    const ImU32 muted = IM_COL32(172,191,208,255);
+    const ImU32 white = IM_COL32(245,247,250,255);
+    const ImU32 gold = IM_COL32(255,193,97,255);
+    const ImU32 red = IM_COL32(241,116,99,255);
 
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(screen, ImGuiCond_Always);
@@ -1474,40 +1496,22 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                      ImGuiWindowFlags_NoBackground);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(ImVec2(0.0f, 0.0f), screen, panel);
-    draw->AddRectFilled(ImVec2(0.0f, 0.0f),
-                        ImVec2(5.0f * scale, screen.y), red);
-    draw->AddLine(ImVec2(margin, margin + header_h),
-                  ImVec2(screen.x - margin, margin + header_h), line,
-                  1.0f * scale);
-    DrawClawMark(draw,
-                 ImVec2(screen.x - margin - 46.0f * scale,
-                        margin + 8.0f * scale),
-                 38.0f * scale, HudColor(0.92f, 0.28f, 0.17f, 0.38f),
-                 2.0f * scale);
-    DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 10.0f * scale,
-              ImVec2(margin, margin + 1.0f * scale), gold,
-              "X-MEN ORIGINS  ·  WOLVERINE");
-    DrawLabel(draw, imgui_drawer()->ui_font_bold(), 22.0f * scale,
-              ImVec2(margin, margin + 20.0f * scale), white, "AJUSTES");
-
-    const ImVec2 close_pos(screen.x - margin - 88.0f * scale,
-                           margin + 13.0f * scale);
-    if (DrawButton(draw, "##wolverine_settings_close", "FECHAR", close_pos,
-                   ImVec2(78.0f * scale, 36.0f * scale), scale, false, false,
-                   true)) {
-      Toggle();
-    }
+    DrawLabel(draw,imgui_drawer()->ui_font_bold(),24*scale,
+              {margin,top+6*scale},white,"Ajustes");
+    const ImVec2 close_pos(screen.x-margin-88*scale,top);
+    if (DrawButton(draw,"##wolverine_settings_close","Concluir",close_pos,
+                   {88*scale,40*scale},scale,true,false,true)) Toggle();
 
     ImVec2 content_min;
     float content_width = 0.0f;
     if (landscape) {
       const float nav_width = std::clamp(screen.x * 0.18f, 116.0f * scale,
                                          158.0f * scale);
-      const float tabs_y = margin + header_h + 15.0f * scale;
+      const float tabs_y = top + header_h + 6.0f * scale;
       const float tab_h = std::max(24.0f * scale, std::min(46.0f * scale,
-          (screen.y - tabs_y - margin - 24.0f * scale) / 5.0f));
+          (screen.y - tabs_y - 58.0f * scale) / 5.0f));
       static constexpr const char* kTabs[] = {
-          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO", "AVANÇADO"};
+          "Vídeo", "Controles", "Áudio e tato", "Sessão", "Avançado"};
       for (int i = 0; i < 5; ++i) {
         const ImVec2 pos(margin, tabs_y + float(i) * (tab_h + 6.0f * scale));
         if (DrawButton(draw, TabId(i), kTabs[i], pos,
@@ -1517,16 +1521,16 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         }
       }
       content_min = ImVec2(margin + nav_width + 16.0f * scale,
-                           margin + header_h + 12.0f * scale);
+                           top + header_h + 6.0f * scale);
       content_width = screen.x - content_min.x - margin;
     } else {
-      const float tabs_y = margin + header_h + 11.0f * scale;
+      const float tabs_y = top + header_h + 8.0f * scale;
       const float tab_gap = 5.0f * scale;
       const float tab_width =
           (screen.x - margin * 2.0f - tab_gap * 2.0f) / 3.0f;
-      const float tab_height = 32.0f * scale;
+      const float tab_height = 40.0f * scale;
       static constexpr const char* kTabs[] = {
-          "VÍDEO", "CONTROLES", "ÁUDIO/HÁPTICA", "SESSÃO", "AVANÇADO"};
+          "Vídeo", "Controles", "Áudio e tato", "Sessão", "Avançado"};
       for (int i = 0; i < 5; ++i) {
         const bool lower = i >= 3;
         const float width = lower ? (screen.x - margin*2.0f-tab_gap)/2.0f : tab_width;
@@ -1546,8 +1550,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     const char* footer = notice_.empty()
                              ? "As alterações são salvas automaticamente."
                              : notice_.c_str();
-    DrawLabel(draw, imgui_drawer()->ui_font(), 10.0f * scale,
-              ImVec2(margin, screen.y - margin - 16.0f * scale), muted, footer);
+    Fit(draw,imgui_drawer()->ui_font(),11*scale,
+        {margin,screen.y-(landscape?29.f:49.f)*scale},screen.x-2*margin,muted,footer);
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -1587,6 +1591,22 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     return SetCvar(name, value ? "true" : "false");
   }
 
+  static void Fit(ImDrawList* draw, ImFont* font,float size,ImVec2 pos,float width,
+                  ImU32 color,const char* label) {
+    if (!font) font=ImGui::GetFont();
+    const float span=font->CalcTextSizeA(size,FLT_MAX,0,label).x;
+    DrawLabel(draw,font,size*std::min(1.f,width/std::max(span,1.f)),pos,color,label);
+  }
+
+  void RowText(ImDrawList* d,ImVec2 p,float area,float h,float u,ImU32 c,
+               ImU32 detail,const char* title,const char* description) {
+    const float y=p.y+h*.5f;
+    Fit(d,imgui_drawer()->ui_font_semibold(),14*u,{p.x+13*u,y-17*u},
+        area-23*u,c,title);
+    Fit(d,imgui_drawer()->ui_font(),11*u,{p.x+13*u,y+3*u},
+        area-23*u,detail,description);
+  }
+
   bool DrawButton(ImDrawList* draw, const char* id, const char* label,
                   const ImVec2& pos, const ImVec2& size, float scale,
                   bool selected, bool danger, bool enabled) {
@@ -1601,25 +1621,23 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                            ? (active ? HudColor(0.50f, 0.11f, 0.08f, 1.0f)
                                      : HudColor(0.31f, 0.08f, 0.07f, 1.0f))
                            : selected
-                                 ? HudColor(0.35f, 0.20f, 0.11f, 1.0f)
-                                 : active ? HudColor(0.23f, 0.15f, 0.11f, 1.0f)
+                                 ? IM_COL32(255,193,97,255)
+                                 : active ? IM_COL32(44,59,73,255)
                                  : hovered ? HudColor(0.15f, 0.16f, 0.17f, 1.0f)
-                                           : HudColor(0.075f, 0.082f, 0.088f,
-                                                      enabled ? 0.98f : 0.42f);
+                                           : IM_COL32(21,35,49,enabled ? 255 : 120);
     const ImU32 border = selected ? HudColor(0.89f, 0.66f, 0.34f, 0.95f)
-                                  : HudColor(0.28f, 0.29f, 0.30f,
-                                             enabled ? 0.90f : 0.35f);
+                                  : IM_COL32(48,65,83,enabled ? 255 : 120);
     draw->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), fill,
                         8.0f * scale);
     draw->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), border,
                   8.0f * scale, 0, 1.0f * scale);
-    const float font_size = 11.0f * scale;
+    const float font_size = (size.x < 50*scale ? 19.f : 13.f) * scale;
     const ImVec2 text = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
         font_size, FLT_MAX, size.x - 8.0f * scale, label);
     draw->AddText(imgui_drawer()->ui_font_semibold(), font_size,
                   ImVec2(pos.x + (size.x - text.x) * 0.5f,
                          pos.y + (size.y - text.y) * 0.5f),
-                  enabled ? HudColor(0.96f, 0.95f, 0.92f, 1.0f)
+                  selected ? IM_COL32(8,15,23,255) : enabled ? HudColor(0.96f, 0.95f, 0.92f, 1.0f)
                           : HudColor(0.55f, 0.57f, 0.58f, 0.70f),
                   label);
     return clicked;
@@ -1635,19 +1653,16 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     const ImVec2 max(pos.x + width, pos.y + height);
     draw->AddRectFilled(pos, max, card, 10.0f * scale);
     draw->AddRect(pos, max, line, 10.0f * scale, 0, 0.9f * scale);
-    DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 12.0f * scale), white,
-              title);
-    DrawLabel(draw, imgui_drawer()->ui_font(), 9.7f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 34.0f * scale), muted,
-              description);
-    const float button_w = 30.0f * scale;
-    const float button_h = std::min(36.0f * scale, height - 10.0f * scale);
-    const float gap = 5.0f * scale;
-    const float value_w = 74.0f * scale;
-    const float group_w = button_w * 2.0f + value_w + gap * 2.0f;
-    const float group_x = max.x - group_w - 12.0f * scale;
-    const float button_y = pos.y + (height - button_h) * 0.5f;
+    const bool stacked = height>=78*scale && width<505*scale;
+    const float button_w=41*scale;
+    const float button_h=std::min(42*scale, height-(stacked?46:6)*scale);
+    const float gap=6*scale;
+    const float group_w=stacked ? width-24*scale : std::min(width*.55f,236*scale);
+    const float group_x=max.x-group_w-12*scale;
+    const float value_w=group_w-2*(button_w+gap);
+    const float button_y=stacked ? max.y-button_h-7*scale : pos.y+(height-button_h)*.5f;
+    RowText(draw,pos,stacked ? width : group_x-pos.x,stacked ? button_y-pos.y : height,
+            scale,white,muted,title,description);
     const std::string left_id = std::string("##") + id + "_left";
     const std::string right_id = std::string("##") + id + "_right";
     if (DrawButton(draw, left_id.c_str(), "-", ImVec2(group_x, button_y),
@@ -1656,18 +1671,13 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     }
     const ImVec2 value_min(group_x + button_w + gap, button_y);
     const ImVec2 value_max(value_min.x + value_w, button_y + button_h);
-    draw->AddRectFilled(value_min, value_max,
-                        HudColor(0.035f, 0.040f, 0.045f, 1.0f),
-                        6.0f * scale);
-    draw->AddRect(value_min, value_max, HudColor(0.44f, 0.36f, 0.25f, 0.8f),
-                  6.0f * scale, 0, 0.8f * scale);
-    const ImVec2 value_size =
-        imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
-            10.0f * scale, FLT_MAX, value_w - 6.0f * scale, value.c_str());
-    draw->AddText(imgui_drawer()->ui_font_semibold(), 10.0f * scale,
-                  ImVec2(value_min.x + (value_w - value_size.x) * 0.5f,
-                         value_min.y + (button_h - value_size.y) * 0.5f),
-                  gold, value.c_str());
+    auto* font=imgui_drawer()->ui_font_semibold();
+    if (!font) font=ImGui::GetFont();
+    float size=14*scale;
+    size*=std::min(1.f,(value_w-2*scale)/std::max(1.f,font->CalcTextSizeA(size,FLT_MAX,0,value.c_str()).x));
+    const auto box=font->CalcTextSizeA(size,FLT_MAX,0,value.c_str());
+    draw->AddText(font,size,{value_min.x+(value_w-box.x)*.5f,
+                  value_min.y+(button_h-box.y)*.5f},gold,value.c_str());
     if (DrawButton(draw, right_id.c_str(), "+",
                    ImVec2(value_max.x + gap, button_y),
                    ImVec2(button_w, button_h), scale, false, false, enabled)) {
@@ -1684,29 +1694,27 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     const ImVec2 max(pos.x + width, pos.y + height);
     draw->AddRectFilled(pos, max, card, 10.0f * scale);
     draw->AddRect(pos, max, line, 10.0f * scale, 0, 0.9f * scale);
-    DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 12.0f * scale), white, title);
-    DrawLabel(draw, imgui_drawer()->ui_font(), 9.7f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 34.0f * scale), muted, description);
+    RowText(draw,pos,width-75*scale,height,scale,white,muted,title,description);
     // Only the actual switch is interactive; no whole-card hit target.
     const ImVec2 track_size(58.0f * scale, std::min(30.0f * scale, height - 8.0f * scale));
     const ImVec2 track_pos(max.x - track_size.x - 14.0f * scale,
                            pos.y + (height - track_size.y) * 0.5f);
-    ImGui::SetCursorScreenPos(track_pos);
-    const bool released = ImGui::InvisibleButton(id, track_size);
+    const float hit=std::min(46.f*scale,height);
+    ImGui::SetCursorScreenPos({track_pos.x,pos.y+(height-hit)*.5f});
+    const bool released = ImGui::InvisibleButton(id,{track_size.x,hit});
     const ImVec2 motion = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
     const bool clicked = released && enabled &&
         motion.x * motion.x + motion.y * motion.y <= 64.0f * scale * scale;
     const float radius = track_size.y * 0.5f;
     draw->AddRectFilled(track_pos, ImVec2(track_pos.x + track_size.x,
                        track_pos.y + track_size.y),
-                       enabled && value ? HudColor(0.27f, 0.48f, 0.23f, 1.0f)
+                       enabled && value ? gold
                                         : HudColor(0.16f, 0.17f, 0.18f, 1.0f), radius);
     draw->AddRect(track_pos, ImVec2(track_pos.x + track_size.x, track_pos.y + track_size.y),
                   enabled && value ? gold : line, radius);
     draw->AddCircleFilled(ImVec2(track_pos.x + (value ? track_size.x - radius : radius),
                          track_pos.y + radius), std::max(1.0f, radius - 3.0f * scale),
-                         enabled ? white : muted, 32);
+                         enabled ? (value ? IM_COL32(18,26,35,255) : white) : muted, 32);
     if (clicked && toggle) toggle();
   }
 
@@ -1734,12 +1742,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     draw->AddRect(pos, max, danger ? HudColor(0.67f, 0.24f, 0.17f, 0.9f)
                                    : line,
                   10.0f * scale, 0, 0.9f * scale);
-    DrawLabel(draw, imgui_drawer()->ui_font_semibold(), 13.0f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 12.0f * scale),
-              danger ? HudColor(0.98f, 0.72f, 0.65f, 1.0f) : white, title);
-    DrawLabel(draw, imgui_drawer()->ui_font(), 9.7f * scale,
-              ImVec2(pos.x + 15.0f * scale, pos.y + 34.0f * scale), muted,
-              description);
+    RowText(draw,pos,width-38*scale,height,scale,danger?red:white,muted,title,description);
     DrawLabel(draw, imgui_drawer()->ui_font_bold(), 18.0f * scale,
               ImVec2(max.x - 31.0f * scale, pos.y + (height - 23.0f * scale) * 0.5f),
               danger ? red : gold, ">");
@@ -1752,27 +1755,10 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                 float content_width, float margin, float scale, bool landscape,
                 ImU32 card, ImU32 card_hover, ImU32 line, ImU32 muted,
                 ImU32 white, ImU32 gold, ImU32 red) {
-    static constexpr const char* kTitles[] = {
-        "IMAGEM E DESEMPENHO", "CONTROLES TÁTEIS", "ÁUDIO E VIBRAÇÃO", "SESSÃO",
-        "OTIMIZAÇÕES AVANÇADAS"};
-    static constexpr const char* kDescriptions[] = {
-        "Ajuste a resolução interna e o limite de quadros.",
-        "Configure os controles que aparecem sobre o jogo.",
-        "Configure áudio, vibração e destino dos efeitos.",
-        "Salve as preferências, continue ou encerre o jogo.",
-        "Teste individualmente. Nenhuma opção altera seus saves."};
-    DrawLabel(draw, imgui_drawer()->ui_font_bold(), 15.0f * scale,
-              content_min, white, kTitles[page_]);
-    DrawLabel(draw, imgui_drawer()->ui_font(), 9.5f * scale,
-              ImVec2(content_min.x, content_min.y + 22.0f * scale), muted,
-              kDescriptions[page_]);
-
-    const int row_count = page_ == 0 ? 5 : page_ == 1 ? 4 : page_ == 2 ? 5 : page_ == 4 ? 5 : 3;
-    const float rows_y = content_min.y + 45.0f * scale;
-    const float footer_space = 30.0f * scale;
-    const float available =
-        screen.y - margin - footer_space - rows_y;
-    const float gap = 9.0f * scale;
+    const int row_count = page_==1 ? 4 : page_==3 ? 3 : page_==4 ? 6 : 5;
+    const float rows_y = content_min.y;
+    const float available = screen.y-(landscape?34.f:58.f)*scale-rows_y;
+    const float gap=(landscape?5.f:8.f)*scale;
     const float raw_height =
         (available - gap * float(row_count - 1)) / float(row_count);
     const float max_height =
@@ -1781,13 +1767,65 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         : row_count == 3 ? 184.0f * scale
                          : 152.0f * scale;
     const float row_height =
-        std::clamp(raw_height, 43.0f * scale, max_height);
+        std::min(raw_height,max_height);
     const auto row_pos = [&](int row) {
       return ImVec2(content_min.x,
                     rows_y + float(row) * (row_height + gap));
     };
 
     if (page_ == 0) {
+      // Scene size is distinct from both VdQueryVideoMode and the output filter.
+      struct Profile { int percent, scale; const char* label; };
+      static constexpr Profile profiles[] = {
+          {0,1,"Auto · 540–720p"}, {67,1,"SD · ~480p"}, {75,1,"540p"},
+          {85,1,"612p"}, {100,1,"HD · 720p"}, {75,2,"Full HD · ~1080p"},
+          {100,2,"QHD · 1440p"}, {100,3,"4K · 2160p"}};
+      const int scene = REXCVAR_GET(xowue2ios_scene_percent);
+      const int draw_factor = REXCVAR_GET(resolution_scale);
+      int selection = 4;
+      for (int i=0; i<int(std::size(profiles)); ++i)
+        if (profiles[i].percent==scene && profiles[i].scale==draw_factor) selection=i;
+      const char* detail = selection==0 ? "Varia entre 75 e 100% conforme o tempo de quadro." :
+          draw_factor>1 ? "Experimental. Até 9x mais pixels. Reabra o app." :
+          "Alvo da cena sobre base 720p. Trocar escala exige reinício.";
+      DrawStepper(draw,row_pos(0),content_width,row_height,scale,"scene",
+          "Resolução da cena",detail,profiles[selection].label,
+          [this,selection](int delta) {
+            int index=std::clamp(selection+delta,0,int(std::size(profiles))-1);
+            if (index==selection) return;
+            const auto profile=profiles[index];
+            const auto value=std::to_string(profile.scale);
+            const int was=REXCVAR_GET(resolution_scale);
+            if (g_wolverine_guest_started && profile.scale!=was) {
+              notice_="Troque a escala no launcher e reabra o app.";
+              return;
+            }
+            if (!rex::cvar::SetFlagByName("resolution_scale",value) ||
+                !rex::cvar::SetFlagByName("draw_resolution_scale_x",value) ||
+                !rex::cvar::SetFlagByName("draw_resolution_scale_y",value)) {
+              const auto rollback=std::to_string(was);
+              for (const char* key : {"resolution_scale","draw_resolution_scale_x","draw_resolution_scale_y"})
+                rex::cvar::SetFlagByName(key,rollback);
+              notice_="Esta escala não está disponível.";
+              return;
+            }
+            if (SetCvar("xowue2ios_scene_percent",std::to_string(profile.percent))) {
+              PublishEnginePreferences(false);
+              notice_=was==profile.scale ? "Resolução da cena salva." :
+                  "Escala salva. Reabra o app para ativar.";
+            }
+          },card,line,muted,white,gold);
+      const int cap=int(REXCVAR_GET(xowue2ios_guest_fps_cap));
+      const int cap_index=cap >= 120 ? 2 : cap >= 60 ? 1 : 0;
+      static constexpr const char* rates[]={"30 FPS","60 FPS","120 FPS · Teste"};
+      DrawStepper(draw,row_pos(1),content_width,row_height,scale,"fps",
+          "Meta de quadros",cap_index==2 ? "ProMotion experimental. Sem interpolação." :
+          "A proteção térmica pode reduzir a meta.",rates[cap_index],
+          [this,cap_index](int dir) {
+            const int chosen=std::clamp(cap_index+dir,0,HighRefreshAvailable()?2:1);
+            if (SetCvar("xowue2ios_guest_fps_cap",std::to_string(30 << chosen)))
+              PublishEnginePreferences(!g_wolverine_guest_started);
+          },card,line,muted,white,gold);
       // Real Xbox guest video mode through the pinned VdQueryVideoMode;
       // independent from internal draw resolution. UE3 can still use 720p.
       struct GuestMode { int32_t w,h; const char* text; };
@@ -1801,8 +1839,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       for(int i=0;i<int(std::size(kModes));++i) {
         if(kModes[i].w==gw && kModes[i].h==gh){mode_index=i;break;}
       }
-      DrawStepper(draw,row_pos(0),content_width,row_height,scale,"video_mode",
-          "Modo de vídeo Xbox","480p a 1080p. Alguns jogos mantêm 3D em 720p.",
+      DrawStepper(draw,row_pos(3),content_width,row_height,scale,"video_mode",
+          "Vídeo do Xbox","Modo informado ao jogo. Use 720p como base.",
           kModes[mode_index].text,
           [this,mode_index](int dir){
             int i=std::clamp(mode_index+dir,0,int(std::size(kModes))-1);
@@ -1815,53 +1853,6 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                           kModes[i].w,kModes[i].h);
             }
           },card,line,muted,white,gold);
-      static constexpr int32_t kScales[] = {1, 2};
-      static constexpr const char* kScaleLabels[] = {
-          "1x: 720p 3D nativo", "2x: 1440p (experimental)"};
-      int32_t current_scale = rex::cvar::Query<int32_t>("resolution_scale");
-      int scale_index = current_scale <= 1 ? 0 : 1;
-      DrawStepper(
-          draw, row_pos(1), content_width, row_height, scale, "resolution",
-          "Escala 3D interna",
-          "1x recomendado. 2x aumenta uso da GPU e pode causar artefatos.",
-          kScaleLabels[scale_index],
-          [this](int direction) {
-            static constexpr int32_t values[] = {1, 2};
-            const int32_t current =
-                rex::cvar::Query<int32_t>("resolution_scale");
-            const int old_index = current <= 1 ? 0 : 1;
-            const int index = std::clamp(old_index + direction, 0, 1);
-            const std::string value = std::to_string(values[index]);
-            rex::cvar::SetFlagByName("resolution_scale", value);
-            rex::cvar::SetFlagByName("draw_resolution_scale_x", value);
-            rex::cvar::SetFlagByName("draw_resolution_scale_y", value);
-            rex::ui::SaveSimpleSettingsConfig(config_path_);
-            notice_ = "Escala 3D salva; reinicie a sessão para aplicar.";
-          },
-          card, line, muted, white, gold);
-
-      const double cap =
-          rex::cvar::Query<double>("xowue2ios_guest_fps_cap");
-      const int cap_index = cap < 1.0 ? 0 : cap < 45.0 ? 1 : 2;
-      static constexpr const char* kCapLabels[] = {
-          "Sem limite", "30 FPS", "60 FPS"};
-      DrawStepper(
-          draw, row_pos(2), content_width, row_height, scale, "fps",
-          "Limite de FPS",
-          "30 estável; 60 quando possível. Calor sério limita a 30.",
-          kCapLabels[cap_index],
-          [this](int direction) {
-            const double current =
-                rex::cvar::Query<double>("xowue2ios_guest_fps_cap");
-            const int old_index = current < 1.0 ? 0 : current < 45.0 ? 1 : 2;
-            const int index = std::clamp(old_index + direction, 0, 2);
-            static constexpr double values[] = {0.0, 30.0, 60.0};
-            SetCvar("xowue2ios_guest_fps_cap",
-                    std::to_string(values[index]));
-          },
-          card, line, muted, white, gold);
-
-
       static constexpr const char* kUpscaleLabels[] = {
           "Bilinear | Rápido", "CAS | Nitidez", "FSR 1 | 1080p", "FSR 1 | Tela nativa"};
       const auto upscale = rex::cvar::Query<std::string>("present_effect");
@@ -1873,8 +1864,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           (g_wolverine_startup_present_effect == "fsr" ?
             (g_wolverine_startup_fsr_limit ? " 1080p" : " tela nativa") : "") +
           (pending ? " | Reinicie o app." : " | Saída, não resolução 3D.");
-      DrawStepper(draw, row_pos(3), content_width, row_height, scale, "upscaling",
-          "Upscaling da imagem", effect_desc.c_str(),
+      DrawStepper(draw, row_pos(2), content_width, row_height, scale, "upscaling",
+          "Filtro de saída", effect_desc.c_str(),
           kUpscaleLabels[upscale_index],
           [this, upscale_index](int direction) {
             static constexpr const char* values[] = {"bilinear", "cas", "fsr", "fsr"};
@@ -1898,8 +1889,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::cvar::Query<bool>("vulkan_skip_inert_no_pixel_draws");
       DrawToggle(
           draw, row_pos(4), content_width, row_height, scale,
-          "##wolverine_vulkan_optimization", "Aceleração Vulkan (experimental)",
-          "Modo rápido. Desligado evita descritores potencialmente obsoletos.",
+          "##wolverine_vulkan_optimization", "Aceleração Vulkan",
+          "Experimental. Desative se houver falhas gráficas.",
           optimized, cache_available,
           [this, cache_available, optimized] {
             if (!cache_available) return;
@@ -1913,6 +1904,12 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     }
 
     if (page_ == 4) {
+      const bool pause = REXCVAR_GET(xowue2ios_cooperative_wait);
+      DrawToggle(draw,row_pos(4),content_width,row_height,scale,
+          "##cooperative","Espera da GPU","Pausa curta quando o jogo consulta a mesma fila.",
+          pause,true,[this,pause]{
+            if (SetBool("xowue2ios_cooperative_wait",!pause)) PublishEnginePreferences(false);
+          },card,line,muted,white,gold);
       constexpr const char* kBatch = "xowue2ios_batch_pass_uploads";
       const bool available = HasCvar(kBatch);
       const bool enabled = available && rex::cvar::Query<bool>(kBatch);
@@ -1976,9 +1973,9 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             if (!g_wolverine_guest_started)
               SetBool("vulkan_push_constants_descriptors",!push_enabled);
           },card,line,muted,white,gold);
-      DrawAction(draw,row_pos(4),content_width,row_height,scale,
+      DrawAction(draw,row_pos(5),content_width,row_height,scale,
           "##wolverine_advanced_safe","Restaurar modo seguro",
-          "Desativa uploads, limpezas agrupadas e descritores diretos.",false,
+          "Restaura 720p, 30 FPS e desativa atalhos experimentais.",false,
           [this]{
             if(g_wolverine_guest_started){
               notice_="Encerre e reabra o app antes de restaurar.";
@@ -1990,7 +1987,13 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             ok=SetBool("vulkan_reuse_transient_texture_descriptors",false)&&ok;
             ok=SetBool("vulkan_reuse_unchanged_draw_bindings",false)&&ok;
             ok=SetBool("vulkan_skip_inert_no_pixel_draws",false)&&ok;
-            if(ok)notice_="Modo seguro salvo. Pode iniciar o jogo.";
+            ok=SetBool("xowue2ios_cooperative_wait",false)&&ok;
+            for (const char* key : {"resolution_scale","draw_resolution_scale_x","draw_resolution_scale_y"})
+              ok=SetCvar(key,"1")&&ok;
+            ok=SetCvar("xowue2ios_scene_percent","100")&&ok;
+            ok=SetCvar("xowue2ios_guest_fps_cap","30")&&ok;
+            PublishEnginePreferences(true);
+            if(ok)notice_="720p e 30 FPS salvos. Reabra o app.";
           },card,line,muted,white,gold,red);
       return;
     }
@@ -2417,6 +2420,7 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
   }
   const double effective = thermal_cap > 0.0 ?
       (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap) : requested;
+  xowue2ios_frame_sample(int(effective), state);
   xowue2ios_display_set_paint_rate(effective);
   return effective;
 }
@@ -2482,9 +2486,9 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
     if (it->is_regular_file(remove_error) && !remove_error)
       std::filesystem::remove(it->path(), remove_error);
   }
-  // The new non-rotating sink preserves the full current session.
+  // Keep the last play session until the user actually starts another.
   {
-    std::ofstream fresh_log(documents / "XOWUE2iOS.log",
+    std::ofstream fresh_log(documents / "XOWUE2iOS-Launcher.log",
                             std::ios::out | std::ios::trunc);
     if (!fresh_log) {
       std::fprintf(stderr, "XOWUE2iOS: could not truncate the previous log\n");
@@ -2506,6 +2510,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   error.clear();
   const bool fresh_config = !std::filesystem::exists(paths.config_path, error) || error;
   if (fresh_config) {
+    REXCVAR_SET(xowue2ios_guest_fps_cap, 30.0);
     REXCVAR_SET(resolution_scale, 1);
     REXCVAR_SET(draw_resolution_scale_x, 1);
     REXCVAR_SET(draw_resolution_scale_y, 1);
@@ -2531,7 +2536,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // The iOS SDK fork supplied a Skate 3 log path in its default argument list.
   // Override it before ReXGlue initializes logging so every session writes a
   // Wolverine-named log in the app's Files-visible Documents folder.
-  REXCVAR_SET(log_file, (documents / "XOWUE2iOS.log").string());
+  REXCVAR_SET(log_file, (documents / "XOWUE2iOS-Launcher.log").string());
 }
 
 std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
@@ -2547,6 +2552,18 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   // Phone-sized category navigation makes the real resolution, FPS, touch,
   // audio, and exit controls reachable from both the launcher and gameplay.
   REXCVAR_SET(menu_compact, true);
+  const double saved_limit = REXCVAR_GET(xowue2ios_guest_fps_cap);
+  if (saved_limit != 30. && saved_limit != 60. && saved_limit != 120.)
+    REXCVAR_SET(xowue2ios_guest_fps_cap, 30.);
+  if (saved_limit == 120. && !HighRefreshAvailable())
+    REXCVAR_SET(xowue2ios_guest_fps_cap, 60.);
+  if (REXCVAR_GET(resolution_scale)>1 && REXCVAR_GET(xowue2ios_scene_percent)==0)
+    REXCVAR_SET(xowue2ios_scene_percent,100);
+  PublishEnginePreferences(true);
+  NSString* revision = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"LoganRevision"];
+  NSString* build = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
+  REXLOG_INFO("Logan build={} commit={} high_refresh={}", build ? build.UTF8String : "?",
+              revision ? revision.UTF8String : "?", HighRefreshAvailable());
   StartWolverineSessionReport(defaults.config_path);
   REXLOG_INFO("Wolverine automatic diagnostics: enabled from launcher; GPU sampling starts with gameplay");
   REXLOG_INFO(
@@ -2566,6 +2583,15 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
 
   auto start_game =
       [this, resume = std::move(resume)](rex::PathConfig paths) mutable {
+        // The SDK uses a non-rotating file descriptor on iOS. POSIX rename
+        // keeps that descriptor open, including all startup diagnostics.
+        const auto docs = DocumentsDirectory();
+        std::error_code rename_error;
+        if (!docs.empty()) {
+          std::filesystem::rename(docs / "XOWUE2iOS-Launcher.log", docs / "XOWUE2iOS.log", rename_error);
+          if (rename_error) REXLOG_WARN("Logan session log rename: {}", rename_error.message());
+        }
+        PublishEnginePreferences(true);
         g_wolverine_guest_started = true;
         RequestSceneOrientation(
             UIInterfaceOrientationMaskLandscapeLeft,
