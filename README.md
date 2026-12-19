@@ -36,3 +36,6 @@ Runtime/UI changes now run only after the original shader build returns, immedia
 
 ### HDR and latency follow-up
 HDR on defaults to Apple system tone mapping of BT.2446 content mastered at 1000 nits with matching 203-nit optical scale; previous live-EDR mode remains selectable. Actual screen headroom is never fabricated. Experimental latch/drain controls are optional and default off. The original Unity binary is audited read-only for Screen/Display resolution entry points, with report in logs/unity-resolution-audit.json. Resolution presets are explicitly Metal output sizes until the guest internal render path is verified. No new shader translation or guest rewrite.
+
+### Native Unity resolution (build 11)
+Nine same-size ARM64 patches reviewed against the original 1.3.7 binary and exact Linux rewrite SHA-256 cover display query, ScreenManager defaults/setter, color/depth sizing before allocation, swapchain and backbuffer. A reserved non-executable slot carries the selected resolution. Changes are limited to final packaging, original cache is restored, and signed Mach-O bytes are checked. Native default; compatibility FHD internal. Optional 120 FPS priority bypasses 4K MetalFX upscaling, and ready-allocator policy uses another GPU-completed slot when available. HDR1000 and safe quit preserved. Device validation pending.

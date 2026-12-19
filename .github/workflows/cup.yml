@@ -33,6 +33,7 @@ jobs:
           python cup/launcher_patch.py
           python cup/drive_location.py
           python cup/player_features.py
+          python cup/native_resolution.py
           echo "reuse=$(python -c 'import json; print(json.load(open("cup/handoff.json")).get("reuse_shards_run_id",""))')" >> "$GITHUB_OUTPUT"
   shader:
     needs: plan

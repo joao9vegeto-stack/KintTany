@@ -72,7 +72,8 @@ def guarded_run(cmd,*a,**k):
         if not isinstance(env,dict):raise RuntimeError("Missing IPA packing environment")
         from unity_resolution_audit import audit
         audit(engine,work)
-        with packing_profile(engine,work,env,C["title_id"]):
+        from native_resolution import native_resolution
+        with packing_profile(engine,work,env,C["title_id"]), native_resolution(work,env):
             apply(engine)
             return original_run(cmd,*a,**k)
     return original_run(cmd,*a,**k)
