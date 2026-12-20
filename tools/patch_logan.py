@@ -228,10 +228,88 @@ extern "C" void xowue2ios_replay_item(bool, bool);
         ("  // Ensure vertex buffers are resident.", "buffers_and_draw")]:
         replace(vk, anchor, '    logan_draw.Next("' + name + '");\n' + anchor)
 
+def patch_geometry(root):
+    """Keep SDK edits additive so all preceding cached SDK patches still match."""
+    dst = root / 'include/rex/graphics/wolverine_geometry.h'
+    header = Path(__file__).resolve().parents[1] / 'src/wolverine_geometry.h'
+    if not dst.exists() or dst.read_bytes() != header.read_bytes():
+        dst.write_bytes(header.read_bytes())
+
+    def after(name, anchor, addition):
+        path = root / name
+        data = path.read_text()
+        if data.count(anchor) != 1:
+            raise RuntimeError(f"Geometry anchor drift: {name} {anchor[:64]}")
+        if anchor + addition not in data:
+            path.write_text(data.replace(anchor, anchor + addition))
+
+    h = 'include/rex/graphics/shared_memory.h'
+    sm = 'src/graphics/shared_memory.cpp'
+    vk = 'src/graphics/vulkan/command_processor.cpp'
+    after(h, '#include <rex/thread/mutex.h>', '\n#include <rex/graphics/wolverine_geometry.h>')
+    after(h, '  void InvalidateAllPages();', '''
+  void LoganValidateGeometry(uint32_t start, uint32_t length, bool index);
+  void LoganGeometryFrame();
+  wolverine::GeometryPages logan_geometry_;
+  uint64_t logan_fixed_indices_ = 0, logan_geometry_frames_ = 0;''')
+    after(sm, '#include <rex/math.h>', '\n#include <rex/hash.h>\n#include <rex/logging.h>')
+    after(sm, 'void SharedMemory::InitializeCommon() {',
+          '\n  logan_geometry_.Reset(kBufferSize, page_size_log2_);')
+    after(sm, 'namespace rex::graphics {', '''
+void SharedMemory::LoganGeometryFrame() {
+  logan_geometry_.BeginFrame();
+  if (++logan_geometry_frames_ % 240 == 0) {
+    REXGPU_INFO("Logan geometry: frame={} checked_pages={} stale_vertex_pages={} stale_index_pages={}",
+                logan_geometry_frames_, logan_geometry_.checked,
+                logan_geometry_.repaired - logan_fixed_indices_, logan_fixed_indices_);
+    logan_geometry_.checked = logan_geometry_.repaired = logan_fixed_indices_ = 0;
+  }
+}
+
+void SharedMemory::LoganValidateGeometry(uint32_t start, uint32_t length, bool index) {
+  const auto cpu_mask = [this](uint32_t word) -> uint64_t {
+    auto lock = global_critical_region_.Acquire();
+    const auto* valid = active_valid_flags_.load(std::memory_order_relaxed);
+    return valid ? valid[word] & ~system_page_flags_valid_and_gpu_written_[word] : 0;
+  };
+  logan_geometry_.Check(start, length, cpu_mask,
+      [this](uint32_t address, uint32_t size) {
+        return XXH3_64bits(DebugTranslatePhysical(address), size);
+      },
+      [&](uint32_t page) {
+        // A write watch may already have invalidated this page. Never upload
+        // CPU bytes over a GPU-owned resolve or invalidate neighbouring pages.
+        auto lock = global_critical_region_.Acquire();
+        if (!(cpu_mask(page >> 6) & (uint64_t(1) << (page & 63)))) return false;
+        MemoryInvalidationCallback(page << page_size_log2_, 1u << page_size_log2_, true);
+        if (index) ++logan_fixed_indices_;
+        return true;
+      });
+}
+''')
+    after('src/graphics/vulkan/shared_memory.cpp', '#include <rex/logging.h>',
+          '\n#include <rex/hash.h>')
+    after('src/graphics/vulkan/shared_memory.cpp',
+          '''      std::memcpy(upload_buffer_mapping,
+                  memory().TranslatePhysical(upload_range_start << page_size_log2()),
+                  upload_buffer_size);''', '''
+      logan_geometry_.Staged(upload_range_start, upload_buffer_mapping,
+                             uint32_t(upload_buffer_size), XXH3_64bits);''')
+    after('src/graphics/primitive_processor.cpp', '    // Request the index buffer memory.',
+          '\n    shared_memory_.LoganValidateGeometry(guest_index_base, guest_index_buffer_needed_bytes, true);')
+    after(vk, '            {vfetch_constant.address << 2, vfetch_constant.size << 2};', '''
+        shared_memory_->LoganValidateGeometry(vfetch_constant.address << 2,
+                                              vfetch_constant.size << 2, false);''')
+    after(vk, '    if (REXCVAR_GET(clear_memory_page_state) && shared_memory_) {\n      shared_memory_->SetSystemPageBlocksValidWithGpuDataWritten();\n    }',
+          '\n    if (shared_memory_) shared_memory_->LoganGeometryFrame();')
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path, required=True)
     sdk = parser.parse_args().sdk
     patch_sdk(sdk)
     patch_sdk(sdk)
+    patch_geometry(sdk)
+    patch_geometry(sdk)
     print("Logan presentation telemetry, event-driven waits and artwork API verified")
