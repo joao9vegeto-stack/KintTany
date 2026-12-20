@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <dispatch/dispatch.h>
 #include <rex/logging.h>
+#include "wolverine_fps.h"
 
 extern "C" bool xowue2ios_post_paint_event(uint32_t window_id);
 namespace {
@@ -28,9 +29,8 @@ extern "C" void xowue2ios_new_output() {
 // is retained, and a stale/background clock falls back to SDL immediately.
 extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
   if (!window_id || !paint_clock_active.load(std::memory_order_acquire)) return false;
-  // Bound HUD-only requests even during 60 FPS gameplay. New images
-  // always have priority on the next display tick.
-  if (paint_rate.load(std::memory_order_relaxed) > 60.0) return false;
+  // ProMotion also coalesces redundant requests. New mailbox images are
+  // eligible on every display tick, including at 120 Hz.
   const double age = CACurrentMediaTime() - stamp.load(std::memory_order_acquire);
   if (age < 0.0 || age > 0.15) return false;
   uint32_t expected = 0;
@@ -270,4 +270,17 @@ extern "C" void xowue2ios_loading_end() {
     phase_label = count_label = percent_label = nil;
     bar = nil;
   });
+}
+
+// Vulkan publishes one increment after a successful present of a new mailbox
+// serial. The HUD reads on the UI thread independently of the display rate.
+namespace {
+std::atomic<uint64_t> presented_images{0};
+}
+extern "C" void xowue2ios_presented() {
+  presented_images.fetch_add(1, std::memory_order_relaxed);
+}
+extern "C" int xowue2ios_display_fps() {
+  static logan::PresentationRate rate;
+  return rate.Read(CACurrentMediaTime(), presented_images.load(std::memory_order_relaxed));
 }

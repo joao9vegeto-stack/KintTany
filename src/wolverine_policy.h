@@ -21,7 +21,8 @@ constexpr double Rate(double engine, int limit) {
 // pacing wait. Reject movies and loading. Avoid responding to a single hitch.
 struct Governor {
   int percent = 100, target = 0, samples = 0, late = 0, good = 0;
-  void ClearWindow() { samples = late = 0; }
+  double window_ms = 0;
+  void ClearWindow() { samples = late = 0; window_ms = 0; }
   int Sample(double ms, int fps, int heat, uint64_t draws) {
     if (target != fps || ms > 150 || ms < 1 || draws < 40 || fps < 20) {
       target = fps;
@@ -30,8 +31,12 @@ struct Governor {
       return percent;
     }
     if (ms > 1100. / fps) ++late;
-    if (++samples < std::max(30, fps * 2)) return percent;
-    // One decision per >=2 s. Require three clean windows before a raise.
+    // Time the actual scene. Counting target frames alone delayed a decision
+    // by 10s at 24 fps with a requested 120. Keep the minimum sample count
+    // and reject movies, pauses and isolated hitches as before.
+    window_ms += ms;
+    if (++samples < 30 || (window_ms < 2000. && samples < fps * 2)) return percent;
+    // Require three clean windows before a raise.
     const int ceiling = heat >= 2 ? 85 : 100;
     if (late * 5 >= samples || percent > ceiling) {
       percent = std::max(75, percent - 5);

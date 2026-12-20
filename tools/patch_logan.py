@@ -67,6 +67,18 @@ static inline void xowue2ios_gpu_progress() {}
     vk = "src/graphics/vulkan/command_processor.cpp"
     after(vk, "      TextureCache::GetConfigDrawResolutionScale(draw_resolution_scale_x, draw_resolution_scale_y);",
           '\n  REXGPU_INFO("Logan draw scale: {}x{} accepted={}", draw_resolution_scale_x, draw_resolution_scale_y, draw_resolution_scale_not_clamped);')
+    # SDK caches can include last build's generated sampling blocks.
+    for rel, begin, end in (
+        (vk, "  struct LoganDrawTime {", "  } logan_draw;"),
+        ("src/ui/vulkan/vulkan_presenter.cpp",
+         "  if (guest_output_image && (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR)) {\n    using Clock = std::chrono::steady_clock;",
+         "      skipped = 0;\n    }\n  }")):
+        path = root / rel
+        data = path.read_text()
+        if begin in data and not ("logan_draw{!frame_open_};" in data or "if (id) xowue2ios_presented();" in data):
+            pos = data.index(begin)
+            stop = data.index(end,pos) + len(end)
+            path.write_text(data[:pos-1] + data[stop:])
     # Keep phase on small scheduling jitter but never catch up after a hitch.
     replace(vk, "  auto target = next_frame + period;\n  if (target > now) {\n    std::this_thread::sleep_until(target);\n  } else {\n    target = now;\n  }\n  next_frame = target;",
             """  auto target = next_frame + period;
@@ -83,6 +95,10 @@ static inline void xowue2ios_gpu_progress() {}
     // mailbox release/acquire, so a reused slot is not a repeated frame.
     static thread_local uint64_t logan_sequence = 0;
     writable_properties.logan_serial = ++logan_sequence;""")
+    after("src/ui/vulkan/vulkan_presenter.cpp", "namespace rex {\nnamespace ui {\nnamespace vulkan {", """
+#if REX_PLATFORM_IOS
+extern "C" void xowue2ios_presented();
+#endif""")
     after("src/ui/vulkan/vulkan_presenter.cpp",
           "  const auto timing_present_end = TimingNow(timing_on);", """
   if (guest_output_image && (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR)) {
@@ -96,6 +112,9 @@ static inline void xowue2ios_gpu_progress() {}
     if (id != last_serial) {
       if (last_serial && id > last_serial) skipped += id - last_serial - 1;
       last_serial = id;
+#if REX_PLATFORM_IOS
+      if (id) xowue2ios_presented();
+#endif
       intervals[fresh++] = std::chrono::duration<double, std::milli>(t-last_unique).count();
       last_unique = t;
     } else {
@@ -200,11 +219,18 @@ extern "C" void xowue2ios_replay_item(bool, bool);
     after(vk, "      rex::perf::CounterId::kDrawStageTotalUs);", """
   struct LoganDrawTime {
     using Clock = std::chrono::steady_clock;
-    Clock::time_point start = Clock::now(), mark = start;
+    bool sample;
+    Clock::time_point start, mark;
+    explicit LoganDrawTime(bool first) {
+      static thread_local unsigned draw_index = 0;
+      sample = first || (++draw_index % 64 == 0);
+      if (sample) start = mark = Clock::now();
+    }
     double largest = 0;
     const char* stage = "setup";
     const char* longest = "setup";
     void Next(const char* name) {
+      if (!sample) return;
       const auto now = Clock::now();
       const double ms = std::chrono::duration<double, std::milli>(now - mark).count();
       if (ms > largest) { largest = ms; longest = stage; }
@@ -212,13 +238,16 @@ extern "C" void xowue2ios_replay_item(bool, bool);
       stage = name;
     }
     ~LoganDrawTime() {
+      if (!sample) return;
       Next("done");
       const double total = std::chrono::duration<double, std::milli>(mark - start).count();
       if (total >= 40.0)
         REXGPU_INFO("Logan slow draw: total_ms={:.2f} longest={} stage_ms={:.2f}", total, longest, largest);
     }
-  } logan_draw;""")
+  } logan_draw{!frame_open_};""")
     for anchor, name in [
+        ('    if (!BeginSubmission(true)) {\n      return draw_fail("begin_submission");', "submission"),
+        ("      if (!primitive_processor_->Process(primitive_processing_result)) {", "indices"),
         ("    rex::perf::ScopedCounterTimer translate_stage_timer(", "translation"),
         ("    translate_stage_timer.Stop();", "samplers"),
         ("    texture_cache_->RequestTextures(used_texture_mask);", "textures"),
@@ -312,4 +341,7 @@ if __name__ == "__main__":
     patch_sdk(sdk)
     patch_geometry(sdk)
     patch_geometry(sdk)
+    from patch_wolverine_hud import apply as patch_hud
+    patch_hud(sdk)
+    patch_hud(sdk)
     print("Logan presentation telemetry, event-driven waits and artwork API verified")

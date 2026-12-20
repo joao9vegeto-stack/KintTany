@@ -59,6 +59,10 @@ REXCVAR_DECLARE(bool, menu_compact);
 REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 
 
+REXCVAR_DEFINE_BOOL(xowue2ios_simple_fps, true, "XOWUE2iOS",
+    "Show only the number of unique presented frames per second")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+extern "C" int xowue2ios_display_fps();
 REXCVAR_DEFINE_INT32(xowue2ios_scene_percent, 100, "XOWUE2iOS",
     "UE3 screen percentage, zero selects adaptive quality").range(0,100);
 REXCVAR_DEFINE_BOOL(xowue2ios_cooperative_wait, false, "XOWUE2iOS",
@@ -747,351 +751,7 @@ std::string HumanSize(std::uintmax_t bytes) {
   return buffer;
 }
 
-struct WolverineViewport {
-  float x0 = 0.0f;
-  float y0 = 0.0f;
-  float x1 = 1.0f;
-  float y1 = 1.0f;
-};
-
-WolverineViewport GameViewport(ImVec2 size) {
-  constexpr float kGameAspect = 16.0f / 9.0f;
-  if (size.x <= 0.0f || size.y <= 0.0f) return {};
-  const float aspect = size.x / size.y;
-  if (aspect > kGameAspect) {
-    const float width_fraction = kGameAspect / aspect;
-    const float side = (1.0f - width_fraction) * 0.5f;
-    return {side, 0.0f, 1.0f - side, 1.0f};
-  }
-  const float height_fraction = aspect / kGameAspect;
-  const float top = (1.0f - height_fraction) * 0.5f;
-  return {0.0f, top, 1.0f, 1.0f - top};
-}
-
-void FitTouchLayoutToGameViewport(ImVec2 screen) {
-  if (screen.x <= 0.0f || screen.y <= 0.0f) return;
-  const WolverineViewport viewport = GameViewport(screen);
-  const float viewport_width = (viewport.x1 - viewport.x0) * screen.x;
-  const float viewport_height = (viewport.y1 - viewport.y0) * screen.y;
-  const float radius_scale =
-      std::min(viewport_width, viewport_height) / std::min(screen.x, screen.y);
-
-  size_t count = 0;
-  const auto* controls = rex::input::touch::TouchLayout(&count);
-  if (!controls || count == 0) return;
-  const std::vector<rex::input::touch::TouchControl> original(controls,
-                                                               controls + count);
-  // HUD v5: floating sticks plus larger and compact four-way controls.
-  for (const auto& c : original) {
-    using Id = rex::input::touch::TouchControlId;
-    float x=c.centre_x, y=c.centre_y, r=c.radius;
-    switch(c.id) {
-      case Id::kLeftStick: x=.120f; y=.760f; r=.145f; break;
-      case Id::kRightStick: x=.880f; y=.760f; r=.145f; break;
-      case Id::kY: x=.883f; y=.243f; r=.059f; break;
-      case Id::kB: x=.944f; y=.356f; r=.059f; break;
-      case Id::kA: x=.883f; y=.471f; r=.059f; break;
-      case Id::kX: x=.822f; y=.356f; r=.059f; break;
-      case Id::kLeftShoulder: x=.052f; y=.082f; r=.042f; break;
-      case Id::kLeftTrigger: x=.169f; y=.082f; r=.042f; break;
-      case Id::kRightShoulder: x=.947f; y=.082f; r=.042f; break;
-      case Id::kRightTrigger: x=.829f; y=.082f; r=.042f; break;
-      case Id::kBack: x=.414f; y=.082f; r=.040f; break;
-      case Id::kMenu: x=.501f; y=.082f; r=.040f; break;
-      case Id::kStart: x=.586f; y=.082f; r=.049f; break;
-      case Id::kDPadUp: x=.304f; y=.630f; r=.058f; break;
-      case Id::kDPadDown: x=.304f; y=.806f; r=.058f; break;
-      case Id::kDPadLeft: x=.268f; y=.718f; r=.058f; break;
-      case Id::kDPadRight: x=.340f; y=.718f; r=.058f; break;
-      default: break;
-    }
-    rex::input::touch::SetTouchControlPlacement(c.id,x,y,r*radius_scale);
-  }
-  rex::input::touch::SaveTouchLayout();
-}
-
-class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
- public:
-  WolverineTouchHudDialog(rex::ui::ImGuiDrawer* drawer,
-                          bool fit_default_layout,
-                          std::function<bool()> settings_visible)
-      : ImGuiDialog(drawer),
-        fit_default_layout_(fit_default_layout),
-        settings_visible_(std::move(settings_visible)) {}
-
-  bool WantsContinuousRepaint() const override { return true; }
-
- protected:
-  void OnDraw(ImGuiIO& io) override {
-    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f ||
-        (settings_visible_ && settings_visible_()) ||
-        !REXCVAR_GET(touch_controls)) {
-      return;
-    }
-    if (fit_default_layout_ && io.DisplaySize.x > io.DisplaySize.y) {
-      FitTouchLayoutToGameViewport(io.DisplaySize);
-      fit_default_layout_ = false;
-    }
-    size_t count = 0;
-    const auto* controls = rex::input::touch::TouchLayout(&count);
-    if (!controls || count == 0) return;
-    const float shorter = std::min(io.DisplaySize.x, io.DisplaySize.y);
-    const float ui_scale = WolverineUiScale(io.DisplaySize);
-    const float opacity = std::clamp(float(REXCVAR_GET(touch_opacity)), 0.0f, 1.5f);
-    if (opacity <= 0.0f) return;
-    const auto state = rex::input::touch::GetTouchVisualState();
-    // Inactive touch input means the physical gamepad owns guest input.
-    // Keep the gear visible and clickable through the SDK finger event watch.
-    const bool gear_only = !state.active && !state.editing;
-
-    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::Begin("##wolverine_touch_hud", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus |
-                      (state.editing ? ImGuiWindowFlags_None
-                                     : ImGuiWindowFlags_NoInputs));
-
-    // Draw at the same size and position used by the touch hit tests.
-    const float line = std::max(1.8f, shorter * 0.0032f);
-    const ImU32 ivory = HudColor(0.98f, 0.98f, 0.95f,
-                                  std::clamp(0.96f * opacity, 0.0f, 1.0f));
-    const ImU32 steel = HudColor(0.76f, 0.80f, 0.81f,
-                                  std::clamp(0.94f * opacity, 0.0f, 1.0f));
-    const ImU32 gold = HudColor(1.00f, 0.68f, 0.32f,
-                                 std::clamp(0.98f * opacity, 0.0f, 1.0f));
-    const ImU32 idle = HudColor(0.035f, 0.044f, 0.050f,
-                                 std::clamp(0.64f * opacity, 0.0f, 0.82f));
-    const ImU32 pressed_fill = HudColor(0.62f, 0.17f, 0.08f,
-                                         std::clamp(0.78f * opacity, 0.0f, 0.94f));
-
-    ImDrawList* draw = ImGui::GetForegroundDrawList();
-    for (size_t i = 0; i < count; ++i) {
-      const auto& control = controls[i];
-      if (gear_only && control.id != rex::input::touch::TouchControlId::kMenu) continue;
-      const float radius = control.radius * shorter;
-      const ImVec2 center(control.centre_x * io.DisplaySize.x,
-                          control.centre_y * io.DisplaySize.y);
-      const size_t id = size_t(control.id);
-      const bool pressed = state.active && id < state.pressed.size() &&
-                           state.pressed[id];
-      const bool selected = state.editing && state.held == control.id;
-      const ImU32 outline = (pressed || selected) ? ivory : steel;
-      const ImU32 icon = (pressed || selected) ? gold : ivory;
-      const ImU32 fill = pressed ? pressed_fill : idle;
-      const char* label = control.label ? control.label : "";
-
-      if (control.is_stick) {
-        draw->AddCircleFilled(center, radius, fill, 48);
-        draw->AddCircle(center, radius, HudColor(0.0f, 0.0f, 0.0f, 0.58f),
-                        48, line * 2.8f);
-        draw->AddCircle(center, radius, outline, 48, line * 1.20f);
-        draw->AddCircle(center, radius * 0.66f,
-                        HudColor(0.72f, 0.76f, 0.78f,
-                                 std::clamp(0.27f * opacity, 0.0f, 0.40f)),
-                        40, line * 0.85f);
-        const float x = control.id == rex::input::touch::TouchControlId::kLeftStick
-                            ? state.left_x : state.right_x;
-        const float y = control.id == rex::input::touch::TouchControlId::kLeftStick
-                            ? state.left_y : state.right_y;
-        const ImVec2 thumb(center.x + x * radius * 0.61f,
-                           center.y - y * radius * 0.61f);
-        const float thumb_radius = radius * 0.27f;
-        draw->AddCircleFilled(thumb, thumb_radius,
-                              HudColor(0.10f, 0.12f, 0.13f,
-                                       std::clamp(0.75f * opacity, 0.0f, 0.92f)),
-                              36);
-        draw->AddCircle(thumb, thumb_radius, icon, 36, line);
-        draw->AddCircleFilled(thumb, std::max(1.5f, thumb_radius * 0.07f),
-                              icon, 16);
-        continue;
-      }
-
-      const bool shoulder =
-          control.id == rex::input::touch::TouchControlId::kLeftShoulder ||
-          control.id == rex::input::touch::TouchControlId::kRightShoulder ||
-          control.id == rex::input::touch::TouchControlId::kLeftTrigger ||
-          control.id == rex::input::touch::TouchControlId::kRightTrigger;
-      if (shoulder) {
-        const ImVec2 half(radius * 1.43f, radius * 0.67f);
-        const ImVec2 lo(center.x - half.x, center.y - half.y);
-        const ImVec2 hi(center.x + half.x, center.y + half.y);
-        draw->AddRectFilled(lo, hi, fill, half.y);
-        draw->AddRect(lo, hi, HudColor(0.0f, 0.0f, 0.0f, 0.58f),
-                      half.y, 0, line * 2.8f);
-        draw->AddRect(lo, hi, outline, half.y, 0, line * 1.15f);
-        const float font_size = std::clamp(radius * 0.63f,
-                                           10.0f * ui_scale, 16.0f * ui_scale);
-        const ImVec2 text_size = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
-            font_size, FLT_MAX, 0.0f, label);
-        draw->AddText(imgui_drawer()->ui_font_semibold(), font_size,
-                      ImVec2(center.x - text_size.x * 0.5f,
-                             center.y - text_size.y * 0.5f),
-                      ivory, label);
-        continue;
-      }
-
-      const bool direction =
-          control.glyph == rex::input::touch::TouchGlyph::kUp ||
-          control.glyph == rex::input::touch::TouchGlyph::kDown ||
-          control.glyph == rex::input::touch::TouchGlyph::kLeft ||
-          control.glyph == rex::input::touch::TouchGlyph::kRight;
-      if (direction) {
-        const float half = radius * 0.73f;
-        const ImVec2 lo(center.x - half, center.y - half);
-        const ImVec2 hi(center.x + half, center.y + half);
-        draw->AddRectFilled(lo, hi, fill, half * 0.23f);
-        draw->AddRect(lo, hi, HudColor(0.0f, 0.0f, 0.0f, 0.58f),
-                      half * 0.23f, 0, line * 2.8f);
-        draw->AddRect(lo, hi, outline, half * 0.23f, 0, line * 1.15f);
-        const float tip = radius * 0.37f;
-        ImVec2 a(center.x, center.y - tip);
-        ImVec2 b(center.x - tip, center.y + tip);
-        ImVec2 c(center.x + tip, center.y + tip);
-        if (control.glyph == rex::input::touch::TouchGlyph::kDown) {
-          a.y = center.y + tip; b.y = center.y - tip; c.y = center.y - tip;
-        } else if (control.glyph == rex::input::touch::TouchGlyph::kLeft) {
-          a = ImVec2(center.x - tip, center.y);
-          b = ImVec2(center.x + tip, center.y - tip);
-          c = ImVec2(center.x + tip, center.y + tip);
-        } else if (control.glyph == rex::input::touch::TouchGlyph::kRight) {
-          a = ImVec2(center.x + tip, center.y);
-          b = ImVec2(center.x - tip, center.y - tip);
-          c = ImVec2(center.x - tip, center.y + tip);
-        }
-        draw->AddTriangleFilled(a, b, c, ivory);
-        continue;
-      }
-
-      const float button_radius = radius * 0.91f;
-      draw->AddCircleFilled(center, button_radius, fill, 40);
-      draw->AddCircle(center, button_radius,
-                      HudColor(0.0f, 0.0f, 0.0f, 0.58f), 40, line * 2.8f);
-      draw->AddCircle(center, button_radius, outline, 40, line * 1.15f);
-      if (control.glyph == rex::input::touch::TouchGlyph::kBack) {
-        draw->AddLine(ImVec2(center.x + radius * 0.19f, center.y - radius * 0.27f),
-                      ImVec2(center.x - radius * 0.18f, center.y), ivory, line * 1.5f);
-        draw->AddLine(ImVec2(center.x - radius * 0.18f, center.y),
-                      ImVec2(center.x + radius * 0.19f, center.y + radius * 0.27f),
-                      ivory, line * 1.5f);
-      } else if (control.glyph == rex::input::touch::TouchGlyph::kStart) {
-        // The game's title screen asks for START, not a generic hamburger.
-        const char* text = "START";
-        const float font = 10.0f * ui_scale;
-        const ImVec2 size = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
-            font, FLT_MAX, 0.0f, text);
-        draw->AddText(imgui_drawer()->ui_font_bold(), font,
-                      ImVec2(center.x - size.x * 0.5f,
-                             center.y - size.y * 0.5f), ivory, text);
-      } else if (control.glyph == rex::input::touch::TouchGlyph::kMenu) {
-        draw->AddCircle(center, radius * 0.23f, gold, 24, line * 1.2f);
-        for (int tooth = 0; tooth < 8; ++tooth) {
-          const float angle = float(tooth) * 0.78539816339f;
-          draw->AddLine(
-              ImVec2(center.x + std::cos(angle) * radius * 0.31f,
-                     center.y + std::sin(angle) * radius * 0.31f),
-              ImVec2(center.x + std::cos(angle) * radius * 0.42f,
-                     center.y + std::sin(angle) * radius * 0.42f),
-              gold, line * 1.1f);
-        }
-      } else if (*label) {
-        const float font_size = std::clamp(radius * 0.80f,
-                                           13.0f * ui_scale,
-                                           26.0f * ui_scale);
-        const ImVec2 text_size = imgui_drawer()->ui_font_bold()->CalcTextSizeA(
-            font_size, FLT_MAX, 0.0f, label);
-        draw->AddText(imgui_drawer()->ui_font_bold(), font_size,
-                      ImVec2(center.x - text_size.x * 0.5f,
-                             center.y - text_size.y * 0.5f),
-                      ivory, label);
-      }
-    }
-
-    if (state.editing) {
-      const WolverineViewport viewport = GameViewport(io.DisplaySize);
-      const float viewport_width = (viewport.x1 - viewport.x0) * io.DisplaySize.x;
-      const float panel_w = std::min(viewport_width * 0.56f,
-                                     std::max(250.0f * ui_scale, shorter * 0.82f));
-      const float panel_h = std::clamp(shorter * 0.105f,
-                                       48.0f * ui_scale,
-                                       76.0f * ui_scale);
-      const float panel_x = (io.DisplaySize.x - panel_w) * 0.5f;
-      const float panel_y = shorter * 0.16f;
-      const float gap = std::max(6.0f * ui_scale, panel_h * 0.08f);
-      const float button_w = (panel_w - gap * 4.0f) / 3.0f;
-      const ImVec2 panel_min(panel_x, panel_y);
-      const ImVec2 panel_max(panel_x + panel_w, panel_y + panel_h);
-      draw->AddRectFilled(panel_min, panel_max,
-                          HudColor(0.035f, 0.043f, 0.048f, 0.94f), panel_h * 0.22f);
-      draw->AddRect(panel_min, panel_max, gold, panel_h * 0.22f, 0, line * 1.25f);
-      DrawLabel(draw, imgui_drawer()->ui_font_semibold(),
-                std::clamp(panel_h * 0.20f, 10.0f * ui_scale,
-                           14.0f * ui_scale),
-                ImVec2(panel_min.x + gap, panel_min.y + panel_h * 0.10f),
-                steel, "AJUSTAR HUD TÁTIL");
-
-      const float action_y = panel_min.y + panel_h * 0.43f;
-      const float action_h = panel_h * 0.45f;
-      const char* action_labels[3] = {"−", "CONCLUÍDO", "+"};
-      for (int action = 0; action < 3; ++action) {
-        const float x = panel_min.x + gap + float(action) * (button_w + gap);
-        const ImVec2 lo(x, action_y);
-        const ImVec2 hi(x + button_w, action_y + action_h);
-        ImGui::SetCursorScreenPos(lo);
-        ImGui::InvisibleButton(action == 0 ? "##hud_smaller"
-                                : action == 1 ? "##hud_done" : "##hud_bigger",
-                               ImVec2(button_w, action_h));
-        const bool hovered = ImGui::IsItemHovered();
-        const bool active = ImGui::IsItemActive();
-        const bool clicked = ImGui::IsItemClicked();
-        draw->AddRectFilled(lo, hi,
-                            active ? HudColor(0.44f, 0.18f, 0.10f, 0.96f)
-                                   : hovered ? HudColor(0.20f, 0.11f, 0.08f, 0.96f)
-                                             : HudColor(0.075f, 0.085f, 0.090f, 0.96f),
-                            action_h * 0.24f);
-        draw->AddRect(lo, hi, action == 1 ? gold : steel,
-                      action_h * 0.24f, 0, line);
-        const float font = action == 1
-                               ? std::clamp(action_h * 0.40f,
-                                            11.0f * ui_scale,
-                                            16.0f * ui_scale)
-                               : std::clamp(action_h * 0.58f,
-                                            14.0f * ui_scale,
-                                            22.0f * ui_scale);
-        const ImVec2 text = imgui_drawer()->ui_font_semibold()->CalcTextSizeA(
-            font, FLT_MAX, button_w - 4.0f, action_labels[action]);
-        draw->AddText(imgui_drawer()->ui_font_semibold(), font,
-                      ImVec2(x + (button_w - text.x) * 0.5f,
-                             action_y + (action_h - text.y) * 0.5f),
-                      ivory, action_labels[action]);
-        if (clicked) {
-          if (action == 0) {
-            rex::input::touch::NudgeTouchControlSize(0.90f);
-          } else if (action == 1) {
-            rex::input::touch::SetTouchLayoutEditing(false);
-            rex::input::touch::SaveTouchLayout();
-            rex::input::touch::SetTouchLayoutReservedRect(0.0f, 0.0f, 0.0f, 0.0f);
-          } else {
-            rex::input::touch::NudgeTouchControlSize(1.10f);
-          }
-        }
-      }
-      rex::input::touch::SetTouchLayoutReservedRect(
-          panel_min.x / io.DisplaySize.x, panel_min.y / io.DisplaySize.y,
-          panel_max.x / io.DisplaySize.x, panel_max.y / io.DisplaySize.y);
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-  }
-
- private:
-  bool fit_default_layout_ = false;
-  std::function<bool()> settings_visible_;
-};
+#include "wolverine_hud.inc"
 
 class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
  public:
@@ -1795,7 +1455,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       for (int i=0; i<int(std::size(profiles)); ++i)
         if (profiles[i].percent==scene && profiles[i].scale==draw_factor && (!profiles[i].fsr || fsr_hd)) selection=i;
       const char* detail = selection==0 ? "Varia entre 75 e 100% conforme o tempo de quadro." :
-          profiles[selection].fsr ? "Cena 720p ampliada para 1080p. Menor carga na GPU." :
+          profiles[selection].fsr ? "Base 720p ampliada para 1080p pelo FSR 1." :
           draw_factor>1 ? "Custo alto. A escala 2× usa buffers 1440p." :
           "Alvo da cena sobre base 720p. Trocar escala exige reinício.";
       DrawStepper(draw,row_pos(0),content_width,row_height,scale,"scene",
@@ -2022,14 +1682,14 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       DrawToggle(
           draw, row_pos(0), content_width, row_height, scale,
           "##wolverine_touch_enabled", "HUD tátil",
-          "Exibe e ativa os controles na tela.",
+          "A engrenagem de ajustes continua disponível.",
           touch_enabled, true,
           [this, touch_enabled] { SetBool("touch_controls", !touch_enabled); },
           card, line, muted, white, gold);
 
-      static constexpr double kOpacity[] = {0.60, 0.85, 1.00, 1.25, 1.50};
+      static constexpr double kOpacity[] = {0.35, 0.55, 0.75, 0.90, 1.00};
       static constexpr const char* kOpacityLabels[] = {
-          "60%", "85%", "100%", "125%", "150%"};
+          "35%", "55%", "75%", "90%", "100%"};
       const double opacity = rex::cvar::Query<double>("touch_opacity");
       int opacity_index = 2;
       double opacity_delta = std::abs(opacity - kOpacity[0]);
@@ -2045,7 +1705,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           "Opacidade dos controles", "Ajusta a visibilidade do HUD sobre a imagem.",
           kOpacityLabels[opacity_index],
           [this](int direction) {
-            static constexpr double values[] = {0.60, 0.85, 1.00, 1.25, 1.50};
+            static constexpr double values[] = {0.35, 0.55, 0.75, 0.90, 1.00};
             const double current = rex::cvar::Query<double>("touch_opacity");
             int old_index = 0;
             for (int i = 1; i < 5; ++i) {
@@ -2061,9 +1721,15 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
 
       DrawAction(
           draw, row_pos(2), content_width, row_height, scale,
-          "##wolverine_edit_hud", "Editar posição dos controles",
-          "Arraste os botões; use Concluído para voltar ao jogo.", false,
+          "##wolverine_edit_hud", "Personalizar HUD",
+          g_wolverine_guest_started ? "Arraste, ajuste o tamanho ou oculte cada botão." :
+            "Disponível pela engrenagem durante o jogo.", false,
           [this] {
+            if (!g_wolverine_guest_started) {
+              notice_="Inicie o jogo e abra a engrenagem para editar.";
+              return;
+            }
+            if (!REXCVAR_GET(touch_controls)) SetBool("touch_controls",true);
             rex::input::touch::SetTouchLayoutEditing(true);
             Toggle();
           },
@@ -2073,9 +1739,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           "##wolverine_reset_hud", "Restaurar HUD padrão",
           "Reposiciona os controles e salva o layout original.", false,
           [] {
-            rex::input::touch::ResetTouchLayout();
             FitTouchLayoutToGameViewport(ImGui::GetIO().DisplaySize);
-            rex::input::touch::SaveTouchLayout();
           },
           card, line, muted, white, gold, red);
       return;
@@ -2151,19 +1815,18 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       return;
     }
 
-      const bool has_counter = HasCvar("show_fps_counter");
-      DrawToggle(
-          draw, row_pos(0), content_width, row_height, scale, "##wolverine_fps",
-          "Contador de FPS", "Mostra a taxa de quadros durante o jogo.",
-          has_counter && rex::cvar::Query<bool>("show_fps_counter"),
-          has_counter,
-          [this, has_counter] {
-            if (has_counter) {
-              SetBool("show_fps_counter",
-                      !rex::cvar::Query<bool>("show_fps_counter"));
-            }
-          },
-          card, line, muted, white, gold);
+      const bool detail = rex::cvar::Query<bool>("show_fps_counter");
+      const int meter = detail ? 2 : REXCVAR_GET(xowue2ios_simple_fps) ? 1 : 0;
+      static constexpr const char* meters[] = {"Desligado", "Simples", "Técnico"};
+      DrawStepper(draw,row_pos(0),content_width,row_height,scale,"fps_style",
+          "Contador de FPS", meter==1 ? "Quadros únicos enviados à tela por segundo." :
+          meter==2 ? "Inclui tempos de quadro e esperas da GPU." : "Oculta os dois contadores.",
+          meters[meter], [this,meter](int dir) {
+            const int next=std::clamp(meter+dir,0,2);
+            if (next == meter) return;
+            if (SetBool("show_fps_counter",next==2))
+              SetBool("xowue2ios_simple_fps",next==1);
+          },card,line,muted,white,gold);
     DrawAction(
         draw, row_pos(1), content_width, row_height, scale,
         "##wolverine_continue", "Continuar jogando",
@@ -2555,7 +2218,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   paths.user_data_root = user_root;
   paths.cache_root = cache_root;
 
-  const auto touch_layout_path = user_root / "wolverine_touch_layout_v5.txt";
+  const auto touch_layout_path = user_root / "wolverine_touch_layout_v6.txt";
   error.clear();
   touch_layout_needs_viewport_fit_ =
       !std::filesystem::is_regular_file(touch_layout_path, error) || error;
@@ -2588,7 +2251,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
       REXCVAR_SET(xowue2ios_guest_fps_cap, 30.0);
       REXCVAR_SET(video_mode_width,1280);
       REXCVAR_SET(video_mode_height,720);
-      REXCVAR_SET(touch_opacity, 0.90);
+      REXCVAR_SET(touch_opacity, 0.75);
       REXCVAR_SET(xowue2ios_cooperative_wait, false);
       for (auto key : {"xowue2ios_batch_pass_uploads", "vulkan_deferred_resolve_clears",
                        "vulkan_push_constants_descriptors", "vulkan_reuse_transient_texture_descriptors",
@@ -2601,7 +2264,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
     rex::ui::SaveSimpleSettingsConfig(paths.config_path);
   }
 
-  REXCVAR_SET(touch_controls, true);
+  if (fresh_config) REXCVAR_SET(touch_controls, true);
 
   // Build 34 showed full-screen rainbow texture corruption on Apple A19 Pro.
   // The pinned SDK defaults this experimental direct 32bpp resolve to OFF.
