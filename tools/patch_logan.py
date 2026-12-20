@@ -115,6 +115,66 @@ static inline void xowue2ios_gpu_progress() {}
     }
   }""")
 
+    # Publish only after the mailbox release. Allow next-vsync dispatch of
+    # new content without increasing the rate of HUD-only redraws.
+    presenter = "src/ui/presenter.cpp"
+    after(presenter, "namespace rex {\nnamespace ui {", """
+#if REX_PLATFORM_IOS
+extern "C" void xowue2ios_new_output();
+#endif""")
+    after(presenter, "  // Trigger the presentation on the host.", """
+#if REX_PLATFORM_IOS
+  if (is_active) xowue2ios_new_output();
+#endif""")
+    pc = "src/graphics/vulkan/pipeline_cache.cpp"
+    after(pc, "void VulkanPipelineCache::EndSubmission() {", """
+#if REX_PLATFORM_IOS
+  // A quiet sequence may have no new shader writes to wake the storage
+  // thread. Reuse its existing flush notification, never serialize here.
+  static thread_local unsigned quiet_submissions = 0;
+  if (pipeline_storage_file_ && wolverine_driver_cache_dirty_.load(std::memory_order_relaxed) &&
+      xowue2ios_light_stream()) {
+    if (++quiet_submissions >= 60) {
+      quiet_submissions = 0;
+      pipeline_storage_file_flush_needed_ = true;
+    }
+  } else {
+    quiet_submissions = 0;
+  }
+#endif""")
+    # Measure only the draw path. Keep shader translation, descriptors,
+    # render targets and draw completion semantics unchanged.
+    after(vk, "      rex::perf::CounterId::kDrawStageTotalUs);", """
+  struct LoganDrawTime {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start = Clock::now(), mark = start;
+    double largest = 0;
+    const char* stage = "setup";
+    const char* longest = "setup";
+    void Next(const char* name) {
+      const auto now = Clock::now();
+      const double ms = std::chrono::duration<double, std::milli>(now - mark).count();
+      if (ms > largest) { largest = ms; longest = stage; }
+      mark = now;
+      stage = name;
+    }
+    ~LoganDrawTime() {
+      Next("done");
+      const double total = std::chrono::duration<double, std::milli>(mark - start).count();
+      if (total >= 40.0)
+        REXGPU_INFO("Logan slow draw: total_ms={:.2f} longest={} stage_ms={:.2f}", total, longest, largest);
+    }
+  } logan_draw;""")
+    for anchor, name in [
+        ("    rex::perf::ScopedCounterTimer translate_stage_timer(", "translation"),
+        ("    translate_stage_timer.Stop();", "samplers"),
+        ("    texture_cache_->RequestTextures(used_texture_mask);", "textures"),
+        ("    if (!render_target_cache_->Update(is_rasterization_done, normalized_depth_control,", "targets"),
+        ("    if (!pipeline_cache_->ConfigurePipeline(vertex_shader_translation, pixel_shader_translation,", "pipeline"),
+        ("    bool pipeline_is_placeholder = false;", "bind"),
+        ("  // Ensure vertex buffers are resident.", "buffers_and_draw")]:
+        replace(vk, anchor, '    logan_draw.Next("' + name + '");\n' + anchor)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path, required=True)

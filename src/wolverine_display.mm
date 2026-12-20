@@ -17,6 +17,11 @@ std::atomic<uint32_t> pending_window{0};
 CADisplayLink* g_wolverine_display_link = nil;
 // Only accessed on the main thread.
 double last_paint_tick = 0.0;
+std::atomic<uint64_t> published{0};
+uint64_t dispatched = 0;
+}
+extern "C" void xowue2ios_new_output() {
+  published.fetch_add(1, std::memory_order_release);
 }
 // Called by the SDL window's original paint request path, from any thread.
 // Coalesce only while the native clock is demonstrably alive. No Window*
@@ -63,10 +68,15 @@ extern "C" void xowue2ios_display_set_paint_rate(double fps) {
   if (paint_clock_active.load(std::memory_order_acquire)) {
     const double target = sender.targetTimestamp;
     const double interval = 1.0 / paint_rate.load(std::memory_order_relaxed);
-    if (last_paint_tick == 0.0 || target - last_paint_tick >= interval - p * 0.25) {
+    // The guest already has a cap. A new mailbox image must be eligible
+    // on the very next refresh, even if a HUD-only paint just happened.
+    const uint64_t serial = published.load(std::memory_order_acquire);
+    if (serial != dispatched || last_paint_tick == 0.0 ||
+        target - last_paint_tick >= interval - p * 0.25) {
       const uint32_t window = pending_window.exchange(0, std::memory_order_acq_rel);
       if (window) {
         if (xowue2ios_post_paint_event(window)) {
+          dispatched = serial;
           last_paint_tick = target;
         } else {
           uint32_t expected = 0;

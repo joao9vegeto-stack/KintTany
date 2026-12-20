@@ -25,7 +25,38 @@ def edit(root, relative, old, new):
     s = p.read_text(encoding="utf-8")
     legacy = new
     new = upgrade_driver_cache_block(relative, new)
+    prior = new
+    if relative == "src/graphics/vulkan/pipeline_cache.cpp":
+        new = new.replace("void VulkanPipelineCache::SaveWolverineDriverCache(bool force) {",
+            """extern "C" bool xowue2ios_light_stream();
+void VulkanPipelineCache::SaveWolverineDriverCache(bool force) {
+#if REX_PLATFORM_IOS
+  if (!force && !xowue2ios_light_stream()) return;
+#endif
+  const auto snapshot_start = std::chrono::steady_clock::now();""")
+        new = new.replace("    wolverine_driver_cache_saved_ms_ = now;",
+            """    REXGPU_INFO("Logan driver snapshot: forced={} serialization_ms={:.2f}", force,
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - snapshot_start).count());
+    wolverine_driver_cache_saved_ms_ = now;""")
+        new = new.replace("now - wolverine_driver_cache_saved_ms_ < 300000",
+                          "now - wolverine_driver_cache_saved_ms_ < 90000")
+        new = new.replace("    std::shared_lock lock(wolverine_driver_cache_mutex_);",
+            """    const auto lock_start = std::chrono::steady_clock::now();
+    std::shared_lock lock(wolverine_driver_cache_mutex_);
+    const auto create_start = std::chrono::steady_clock::now();""")
+        new = new.replace("    if (create_result == VK_SUCCESS && wolverine_driver_cache_)",
+            """    const auto create_end = std::chrono::steady_clock::now();
+    if (create_end - lock_start >= std::chrono::milliseconds(25))
+      REXGPU_INFO("Logan slow pipeline: lock_ms={:.2f} create_ms={:.2f} result={}",
+          std::chrono::duration<double, std::milli>(create_start - lock_start).count(),
+          std::chrono::duration<double, std::milli>(create_end - create_start).count(),
+          int32_t(create_result));
+    if (create_result == VK_SUCCESS && wolverine_driver_cache_)""")
     if new in s:
+        return
+    if prior != new and s.count(prior) == 1:
+        p.write_text(s.replace(prior, new, 1), encoding="utf-8")
         return
     if new != legacy and legacy in s:
         if s.count(legacy) != 1:

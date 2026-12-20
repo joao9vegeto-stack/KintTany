@@ -20,6 +20,13 @@ std::atomic<int> mode{100}, automatic{100}, effective{30};
 std::atomic<bool> cooperative{false}, boot_complete{false};
 std::atomic<uint64_t> completed{0}, naps{0}, wakes{0};
 std::atomic<unsigned> waiting{0};
+// Only allow a driver snapshot during a sustained low-draw sequence.
+// Expire immediately on a new heavy frame or if frames stop arriving.
+std::atomic<int64_t> light_until_ms{0};
+int64_t SteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      Clock::now().time_since_epoch()).count();
+}
 std::mutex wait_mutex;
 std::condition_variable progress;
 constexpr uint32_t settings = 0x836015DCu;
@@ -34,6 +41,9 @@ extern "C" int xowue2ios_swap_interval() {
   if (!boot_complete.load()) return 2;
   return logan::Interval(effective.load(std::memory_order_relaxed));
 }
+extern "C" bool xowue2ios_light_stream() {
+  return light_until_ms.load(std::memory_order_acquire) > SteadyMs();
+}
 extern "C" void xowue2ios_frame_sample(int fps, int heat) {
   static thread_local logan::Governor governor;
   static thread_local auto previous = Clock::now(), report = previous;
@@ -41,6 +51,15 @@ extern "C" void xowue2ios_frame_sample(int fps, int heat) {
   const auto now = Clock::now();
   const auto count = rex_diag_cp_draws.load(std::memory_order_relaxed);
   const auto draws = count >= before ? count - before : 0;
+  // The diagnostic counter is exchanged with zero every 30s.
+  static thread_local unsigned light_frames = 0;
+  if (count >= before && draws >= 1 && draws <= 4 &&
+      now - previous < std::chrono::milliseconds(65) && heat < 2) {
+    if (light_frames < 90) ++light_frames;
+  } else {
+    light_frames = 0;
+  }
+  light_until_ms.store(light_frames >= 90 ? SteadyMs() + 65 : 0, std::memory_order_release);
   before = count;
   static thread_local unsigned rendered = 0;
   if (draws >= 40 && rendered < 8 && ++rendered == 8) {
