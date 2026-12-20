@@ -103,3 +103,55 @@ void LoganRestoreSaved() {
       g_held_control.store(uint32_t(TouchControlId::kCount));
 """ + source[end:]
         d.write_text(source.replace("constexpr float kTapRadius = 0.02f;", ""))
+
+    # Use the original grab offset for the whole gesture. The grid is visual.
+    # Clamp only the centre to screen bounds, at the same point for move/up/load.
+    edit(d, '''  cx = std::clamp(cx, 0.02f, 0.98f);
+  cy = std::clamp(cy, 0.04f, 0.96f);''', '''  cx = std::clamp(cx, 0.0f, 1.0f);
+  cy = std::clamp(cy, 0.0f, 1.0f);''')
+    after(d, 'struct Finger {', '\n  float grab_x = 0.0f, grab_y = 0.0f;')
+    after(d, '        f.control = control;', '''
+        if (control >= 0) {
+          const auto c = TouchLayout(nullptr)[control];
+          f.grab_x = c.centre_x - f.x;
+          f.grab_y = c.centre_y - f.y;
+        }''')
+    edit(d, '''      SetTouchControlPlacement(c.id, c.centre_x + (moved->x - prev_x),
+                               c.centre_y + (moved->y - prev_y), c.radius);''',
+         '''      SetTouchControlPlacement(c.id, moved->x + moved->grab_x,
+                               moved->y + moved->grab_y, c.radius);''')
+    edit(d, '''      // Logan editor release. Only the toolbar exits edit mode.
+      for (Finger& f : g_fingers) {
+        if (f.down && f.id == e.tfinger.fingerID) {
+          f = {};
+          break;
+        }
+      }
+      g_held_control.store(uint32_t(TouchControlId::kCount));''',
+         '''      // Logan editor release. Only the toolbar exits edit mode.
+      for (Finger& f : g_fingers) {
+        if (!f.down || f.id != e.tfinger.fingerID) continue;
+        if (f.control >= 0) {
+          const auto c = TouchLayout(nullptr)[f.control];
+          bool resizing = false;
+          for (Finger& peer : g_fingers) {
+            if (&peer == &f || !peer.down || peer.control != f.control) continue;
+            // Resume dragging from the current centre after a pinch.
+            peer.grab_x = c.centre_x - peer.x;
+            peer.grab_y = c.centre_y - peer.y;
+            resizing = true;
+          }
+          if (!resizing && e.type == SDL_EVENT_FINGER_UP &&
+              std::isfinite(e.tfinger.x) && std::isfinite(e.tfinger.y)) {
+            SetTouchControlPlacement(c.id, e.tfinger.x + f.grab_x,
+                                     e.tfinger.y + f.grab_y, c.radius);
+          }
+        }
+        f = {};
+        break;
+      }
+      auto held = TouchControlId::kCount;
+      for (const Finger& f : g_fingers) {
+        if (f.down && f.control >= 0) held = TouchLayout(nullptr)[f.control].id;
+      }
+      g_held_control.store(uint32_t(held));''')

@@ -53,4 +53,15 @@ struct Governor {
     return percent;
   }
 };
+
+// Binary filter policy. One overloaded window switches to CAS. Recover
+// after three clean windows even at fair (1), never at serious/critical.
+struct FilterGovernor {
+  Governor timing;
+  bool Sample(double ms, int fps, int heat, uint64_t draws) {
+    const bool reduce = timing.Sample(ms, fps, heat >= 2 ? heat : 0, draws) < 100;
+    timing.percent = reduce ? 95 : 100;
+    return reduce;
+  }
+};
 }  // namespace logan

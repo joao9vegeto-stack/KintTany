@@ -75,7 +75,9 @@ static inline void xowue2ios_gpu_progress() {}
          "      skipped = 0;\n    }\n  }")):
         path = root / rel
         data = path.read_text()
-        if begin in data and not ("logan_draw{!frame_open_};" in data or "if (id) xowue2ios_presented();" in data):
+        if rel == vk and "logan_draw{!frame_open_};" in data:
+            end = "  } logan_draw{!frame_open_};"
+        if begin in data and not ("logan_slow_samples" in data or "logan_editor_gap" in data):
             pos = data.index(begin)
             stop = data.index(end,pos) + len(end)
             path.write_text(data[:pos-1] + data[stop:])
@@ -99,8 +101,33 @@ static inline void xowue2ios_gpu_progress() {}
 #if REX_PLATFORM_IOS
 extern "C" void xowue2ios_presented();
 #endif""")
+    after("src/ui/vulkan/vulkan_presenter.cpp", 'extern "C" void xowue2ios_presented();\n#endif', """
+#if REX_PLATFORM_IOS
+extern "C" bool xowue2ios_editing_layout();
+extern "C" bool xowue2ios_use_cas();
+#endif""")
+    # Consume the mailbox as usual so producer ownership and synchronization
+    # stay intact. The opaque layout editor needs only the existing UI pass.
+    after("src/ui/vulkan/vulkan_presenter.cpp", "  bool swapchain_image_pass_begun = false;", """
+#if REX_PLATFORM_IOS
+  const bool logan_editor = execute_ui_drawers && xowue2ios_editing_layout();
+#else
+  constexpr bool logan_editor = false;
+#endif""")
+    after("src/ui/vulkan/vulkan_presenter.cpp",
+          "    // multiple threads can't paint the main target at the same time).\n  }", """
+  if (logan_editor) guest_output_image.reset();
+#if REX_PLATFORM_IOS && defined(REX_HAS_FIDELITYFX_SDK)
+  if (guest_output_image &&
+      guest_output_paint_config.GetEffect() == GuestOutputPaintConfig::Effect::kFsr &&
+      xowue2ios_use_cas()) {
+    guest_output_paint_config.SetEffect(GuestOutputPaintConfig::Effect::kCas);
+  }
+#endif""")
     after("src/ui/vulkan/vulkan_presenter.cpp",
           "  const auto timing_present_end = TimingNow(timing_on);", """
+  static thread_local bool logan_editor_gap = false;
+  if (logan_editor) logan_editor_gap = true;
   if (guest_output_image && (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR)) {
     using Clock = std::chrono::steady_clock;
     const auto t = Clock::now();
@@ -108,6 +135,11 @@ extern "C" void xowue2ios_presented();
     static thread_local uint64_t last_serial = 0, skipped = 0;
     static thread_local uint32_t fresh = 0, repeats = 0;
     static thread_local double intervals[1024]{};
+    if (logan_editor_gap) {
+      start = last_unique = t;
+      last_serial = skipped = fresh = repeats = 0;
+      logan_editor_gap = false;
+    }
     const auto id = guest_output_properties.logan_serial;
     if (id != last_serial) {
       if (last_serial && id > last_serial) skipped += id - last_serial - 1;
@@ -241,8 +273,16 @@ extern "C" void xowue2ios_replay_item(bool, bool);
       if (!sample) return;
       Next("done");
       const double total = std::chrono::duration<double, std::milli>(mark - start).count();
-      if (total >= 40.0)
-        REXGPU_INFO("Logan slow draw: total_ms={:.2f} longest={} stage_ms={:.2f}", total, longest, largest);
+      if (total < 40.0) return;
+      static thread_local uint64_t logan_slow_samples = 0;
+      static thread_local auto next_report = mark;
+      ++logan_slow_samples;
+      if (mark >= next_report || total >= 120.0) {
+        REXGPU_INFO("Logan slow draw: total_ms={:.2f} longest={} stage_ms={:.2f} count={}",
+                    total, longest, largest, logan_slow_samples);
+        logan_slow_samples = 0;
+        next_report = mark + std::chrono::seconds(2);
+      }
     }
   } logan_draw{!frame_open_};""")
     for anchor, name in [

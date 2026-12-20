@@ -63,6 +63,16 @@ REXCVAR_DEFINE_BOOL(xowue2ios_simple_fps, true, "XOWUE2iOS",
     "Show only the number of unique presented frames per second")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 extern "C" int xowue2ios_display_fps();
+REXCVAR_DEFINE_BOOL(xowue2ios_auto_filter, false, "XOWUE2iOS",
+    "Adapt FSR 1 to single-pass CAS under sustained scene pressure")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+extern "C" bool xowue2ios_editing_layout() {
+  return rex::input::touch::TouchLayoutEditing();
+}
+extern "C" bool xowue2ios_filter_pressure();
+extern "C" bool xowue2ios_use_cas() {
+  return REXCVAR_GET(xowue2ios_auto_filter) && xowue2ios_filter_pressure();
+}
 REXCVAR_DEFINE_INT32(xowue2ios_scene_percent, 100, "XOWUE2iOS",
     "UE3 screen percentage, zero selects adaptive quality").range(0,100);
 REXCVAR_DEFINE_BOOL(xowue2ios_cooperative_wait, false, "XOWUE2iOS",
@@ -938,12 +948,12 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     const std::string info = files_
         ? std::to_string(location_.payload.files)+" arquivos    ·    "+HumanSize(location_.payload.bytes)
           +(HasXexp() ? "    ·    Atualizado" : "    ·    Base")
-        : (drawScale==1 && scene==100 && effect=="fsr" &&
+        : (drawScale==1 && scene==100 && effect=="fsr" && !REXCVAR_GET(xowue2ios_auto_filter) &&
              rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit")==1080 ?
              std::string("720p → 1080p") :
              (scene ? std::to_string((scene*720*drawScale+50)/100)+"p" : std::string("Auto")))
           +"    ·    "+std::to_string(limit)+" FPS    ·    "+
-          (effect=="fsr"?"FSR 1":effect=="cas"?"CAS":"Bilinear");
+          (effect=="fsr"?(REXCVAR_GET(xowue2ios_auto_filter)?"FSR / CAS":"FSR 1"):effect=="cas"?"CAS":"Bilinear");
     centered(medium,12.5f,cx,playY+151*u,span,mist,info.c_str());
     if (playY+181*u < h-34*u) {
       const auto build=std::string("BUILD  ")+(version ? version.UTF8String : "—");
@@ -1449,7 +1459,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           {100,2,"QHD · 1440p"}, {100,3,"4K · 2160p"}};
       const int scene = REXCVAR_GET(xowue2ios_scene_percent);
       const int draw_factor = REXCVAR_GET(resolution_scale);
-      const bool fsr_hd = rex::cvar::Query<std::string>("present_effect") == "fsr" &&
+      const bool fsr_hd = !REXCVAR_GET(xowue2ios_auto_filter) && rex::cvar::Query<std::string>("present_effect") == "fsr" &&
           rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit") == 1080;
       int selection = 4;
       for (int i=0; i<int(std::size(profiles)); ++i)
@@ -1480,7 +1490,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               return;
             }
             if (profile.fsr) {
-              if (!SetCvar("xowue2ios_fsr_output_limit","1080") ||
+              if (!SetBool("xowue2ios_auto_filter",false) ||
+                  !SetCvar("xowue2ios_fsr_output_limit","1080") ||
                   !SetCvar("present_effect","fsr")) return;
             } else if (profiles[selection].fsr && profile.scale==1 && profile.percent==100) {
               if (!SetCvar("present_effect","cas")) return;
@@ -1530,13 +1541,17 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             }
           },card,line,muted,white,gold);
       static constexpr const char* kUpscaleLabels[] = {
-          "Bilinear | Rápido", "CAS | Nitidez", "FSR 1 | 1080p", "FSR 1 | Tela nativa"};
+          "Bilinear | Rápido", "CAS | Nitidez", "FSR 1 | 1080p", "FSR 1 | Tela nativa", "Auto · FSR / CAS"};
       const auto upscale = rex::cvar::Query<std::string>("present_effect");
       const int32_t fsr_limit = rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit");
-      int upscale_index = upscale == "cas" ? 1 : upscale == "fsr" ? (fsr_limit ? 2 : 3) : 0;
+      int upscale_index = upscale == "cas" ? 1 : upscale == "fsr" ?
+          (REXCVAR_GET(xowue2ios_auto_filter) ? 4 : (fsr_limit ? 2 : 3)) : 0;
       const bool pending = upscale != g_wolverine_startup_present_effect ||
           (upscale == "fsr" && fsr_limit != g_wolverine_startup_fsr_limit);
-      const std::string effect_desc = "Ativo ao abrir: " + g_wolverine_startup_present_effect +
+      const std::string effect_desc = upscale_index == 4 && !pending ?
+          (xowue2ios_use_cas() ? "CAS ativo. Volta ao FSR quando estabilizar." :
+                                   "FSR ativo. Usa CAS em quedas prolongadas.") :
+          "Ativo ao abrir: " + g_wolverine_startup_present_effect +
           (g_wolverine_startup_present_effect == "fsr" ?
             (g_wolverine_startup_fsr_limit ? " 1080p" : " tela nativa") : "") +
           (pending ? " | Reinicie o app." : " | Saída, não resolução 3D.");
@@ -1544,10 +1559,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           "Filtro de saída", effect_desc.c_str(),
           kUpscaleLabels[upscale_index],
           [this, upscale_index](int direction) {
-            static constexpr const char* values[] = {"bilinear", "cas", "fsr", "fsr"};
-            int index = std::clamp(upscale_index + direction, 0, 3);
+            static constexpr const char* values[] = {"bilinear", "cas", "fsr", "fsr", "fsr"};
+            int index = std::clamp(upscale_index + direction, 0, 4);
             if (index == upscale_index) return;
             if (index >= 2 && !SetCvar("xowue2ios_fsr_output_limit", index == 3 ? "0" : "1080")) return;
+            if (!SetBool("xowue2ios_auto_filter",index == 4)) return;
             if (SetCvar("present_effect", values[index]))
               notice_ = "Upscaling salvo. Reinicie o app.";
           }, card, line, muted, white, gold);
@@ -1722,7 +1738,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       DrawAction(
           draw, row_pos(2), content_width, row_height, scale,
           "##wolverine_edit_hud", "Personalizar HUD",
-          g_wolverine_guest_started ? "Arraste, ajuste o tamanho ou oculte cada botão." :
+          g_wolverine_guest_started ? "Arraste livremente. Realinhar só restaura as posições." :
             "Disponível pela engrenagem durante o jogo.", false,
           [this] {
             if (!g_wolverine_guest_started) {
@@ -1737,7 +1753,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       DrawAction(
           draw, row_pos(3), content_width, row_height, scale,
           "##wolverine_reset_hud", "Restaurar HUD padrão",
-          "Reposiciona os controles e salva o layout original.", false,
+          "Restaura posições, tamanhos e visibilidade.", false,
           [] {
             FitTouchLayoutToGameViewport(ImGui::GetIO().DisplaySize);
           },

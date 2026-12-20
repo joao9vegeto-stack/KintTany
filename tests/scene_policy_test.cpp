@@ -15,6 +15,13 @@ int main() {
   assert(meter.Read(3,490)==60);
   assert(meter.Read(6,530)==-1);
   assert(meter.Read(7,650)==120);
+  FilterGovernor filter;
+  for (int i=0; i<100; ++i) assert(!filter.Sample(50,60,1,0));
+  for (int i=0; i<49; ++i) assert(!filter.Sample(40,60,1,200));
+  assert(filter.Sample(40,60,1,200));
+  for (int i=0; i<360; ++i) assert(filter.Sample(16.7,60,2,200));
+  for (int i=0; i<359; ++i) assert(filter.Sample(16.7,60,1,200));
+  assert(!filter.Sample(16.7,60,1,200));
   Governor overloaded;
   for (int i=0; i<52; ++i) overloaded.Sample(40,120,0,1100);
   assert(overloaded.percent==95);

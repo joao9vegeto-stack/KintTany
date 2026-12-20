@@ -3,12 +3,20 @@
 namespace pad = rex::input::touch;
 using PadId = pad::TouchControlId;
 
-void FitTouchLayoutToGameViewport(ImVec2 screen, bool save = true) {
+void FitTouchLayoutToGameViewport(ImVec2 screen, bool save = true, bool alignment_only = false) {
   const float aspect = std::max(screen.x, screen.y) / std::max(1.f, std::min(screen.x, screen.y));
   const float unit = 1.f / std::max(1.32f, aspect);
   const float side = std::max(.112f, .255f * unit);
-  auto at = [](PadId id, float x, float y, float r) {
-    pad::LoganHide(id, false);
+  // Snapshot before writing any placements. Realign only resets centres.
+  std::array<float, size_t(PadId::kCount)> radii{};
+  if (alignment_only) {
+    size_t count = 0;
+    const auto* layout = pad::TouchLayout(&count);
+    for (size_t i=0; i<count; ++i) radii[size_t(layout[i].id)] = layout[i].radius;
+  }
+  auto at = [&](PadId id, float x, float y, float r) {
+    if (alignment_only) r = radii[size_t(id)];
+    else pad::LoganHide(id, false);
     pad::SetTouchControlPlacement(id,x,y,r);
   };
   at(PadId::kLeftTrigger,side,.085f,.055f);
@@ -41,7 +49,9 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
                           std::function<bool()> settings_visible)
     : ImGuiDialog(drawer), fit_(fit), settings_visible_(std::move(settings_visible)) {}
 
-  bool WantsContinuousRepaint() const override { return true; }
+  // Fresh guest frames already schedule a paint. Don't re-run the upscaler
+  // for a static pad between them. The editor still needs its own refresh.
+  bool WantsContinuousRepaint() const override { return pad::TouchLayoutEditing(); }
 
  protected:
   void OnDraw(ImGuiIO& io) override {
@@ -63,8 +73,8 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     };
     const float step = s.y / 22.f;
     if (editing) {
-      draw->AddRectFilled({0,0},s,IM_COL32(6,11,19,206));
-      if (snap_) {
+      draw->AddRectFilled({0,0},s,IM_COL32(9,15,22,255));
+      if (grid_) {
         for(float x=s.x*.5f; x<s.x; x+=step) {
           draw->AddLine({x,0},{x,s.y},IM_COL32(195,216,237,30),u*.55f);
           draw->AddLine({s.x-x,0},{s.x-x,s.y},IM_COL32(195,216,237,30),u*.55f);
@@ -105,17 +115,6 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
                id==PadId::kDPadUp ? "Cima" : id==PadId::kDPadDown ? "Baixo" :
                id==PadId::kDPadLeft ? "Esquerda" : id==PadId::kDPadRight ? "Direita" :
                gear ? "Ajustes" : c.label;
-        if (held != id) {
-          const ImVec2 old=p;
-          if (snap_ && previous_==id) {
-            p.x=s.x*.5f+step*std::round((p.x-s.x*.5f)/step);
-            p.y=step*std::round(p.y/step);
-          }
-          p.x=std::clamp(p.x,rx+u,s.x-rx-u);
-          p.y=std::clamp(p.y,ry+u,s.y-ry-u);
-          if (std::abs(old.x-p.x)>.01f || std::abs(old.y-p.y)>.01f)
-            pad::SetTouchControlPlacement(id,p.x/s.x,p.y/s.y,c.radius);
-        }
       }
       const float a = hidden ? .37f : gear ? std::max(.64f,alpha) : alpha;
       auto tint = [a](int red,int green,int blue,int opacity) {
@@ -178,7 +177,6 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
       }
       if (hidden) draw->AddLine({p.x-r*.64f,p.y+r*.64f},{p.x+r*.64f,p.y-r*.64f},IM_COL32(255,169,126,240),u*2);
     }
-    previous_=held;
     if (!editing) return;
 
     const float v = std::min(u,s.x/715.f);
@@ -209,9 +207,10 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
     if (button("+",143,7,40,false,has)) pad::NudgeTouchControlSize(1.1f);
     if (button(pad::LoganHidden(selected)?"Mostrar":"Ocultar",187,7,76,false,has && selected!=PadId::kMenu))
       pad::LoganHide(selected,!pad::LoganHidden(selected));
-    if (button("Grade",267,7,82,snap_)) snap_=!snap_;
+    if (button("Grade",267,7,82,grid_)) grid_=!grid_;
     if (button(top_?"Descer":"Subir",7,51,74)) top_=!top_;
-    if (button("Padrão",85,51,74)) FitTouchLayoutToGameViewport(s,false);
+    if (button("Realinhar",85,51,74,false,held==PadId::kCount))
+      FitTouchLayoutToGameViewport(s,false,true);
     if (button("Cancelar",163,51,92)) {
       pad::LoganRestoreSaved();
       pad::SetTouchLayoutEditing(false);
@@ -222,7 +221,6 @@ class WolverineTouchHudDialog final : public rex::ui::ImGuiDialog {
   }
 
  private:
-  bool fit_, snap_=false, top_=true;
-  PadId previous_=PadId::kCount;
+  bool fit_, grid_=false, top_=true;
   std::function<bool()> settings_visible_;
 };

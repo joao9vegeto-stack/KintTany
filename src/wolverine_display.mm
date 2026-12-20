@@ -19,8 +19,9 @@ CADisplayLink* g_wolverine_display_link = nil;
 // Only accessed on the main thread.
 double last_paint_tick = 0.0;
 std::atomic<uint64_t> published{0};
-uint64_t dispatched = 0;
+std::atomic<uint64_t> dispatched{0};
 }
+extern "C" bool xowue2ios_editing_layout();
 extern "C" void xowue2ios_new_output() {
   published.fetch_add(1, std::memory_order_release);
 }
@@ -29,8 +30,11 @@ extern "C" void xowue2ios_new_output() {
 // is retained, and a stale/background clock falls back to SDL immediately.
 extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
   if (!window_id || !paint_clock_active.load(std::memory_order_acquire)) return false;
-  // ProMotion also coalesces redundant requests. New mailbox images are
-  // eligible on every display tick, including at 120 Hz.
+  // The presenter and SDL already coalesce queued events. A new game
+  // image need not wait for an extra display tick before it can reach FIFO.
+  const auto serial = published.load(std::memory_order_acquire);
+  if (!xowue2ios_editing_layout() &&
+      dispatched.exchange(serial, std::memory_order_acq_rel) != serial) return false;
   const double age = CACurrentMediaTime() - stamp.load(std::memory_order_acquire);
   if (age < 0.0 || age > 0.15) return false;
   uint32_t expected = 0;
@@ -66,11 +70,13 @@ extern "C" void xowue2ios_display_set_paint_rate(double fps) {
   // while the guest is capped at 30. Keep HUD responsive even if guest stalls.
   if (paint_clock_active.load(std::memory_order_acquire)) {
     const double target = sender.targetTimestamp;
-    const double interval = 1.0 / std::min(30.0, paint_rate.load(std::memory_order_relaxed));
+    const bool editing = xowue2ios_editing_layout();
+    const double interval = editing ? 1.0 / 60.0 :
+        1.0 / std::min(30.0, paint_rate.load(std::memory_order_relaxed));
     // The guest already has a cap. A new mailbox image must be eligible
     // on the very next refresh, even if a HUD-only paint just happened.
     const uint64_t serial = published.load(std::memory_order_acquire);
-    if (serial != dispatched || last_paint_tick == 0.0 ||
+    if ((!editing && serial != dispatched.load(std::memory_order_acquire)) || last_paint_tick == 0.0 ||
         target - last_paint_tick >= interval - p * 0.25) {
       const uint32_t window = pending_window.exchange(0, std::memory_order_acq_rel);
       if (window) {

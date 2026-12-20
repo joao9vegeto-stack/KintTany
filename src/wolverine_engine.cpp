@@ -44,7 +44,15 @@ extern "C" int xowue2ios_swap_interval() {
 extern "C" bool xowue2ios_light_stream() {
   return light_until_ms.load(std::memory_order_acquire) > SteadyMs();
 }
+namespace {
+std::atomic<bool> filter_pressure{false};
+}
+extern "C" bool xowue2ios_filter_pressure() {
+  return filter_pressure.load(std::memory_order_relaxed);
+}
+extern "C" bool xowue2ios_editing_layout();
 extern "C" void xowue2ios_frame_sample(int fps, int heat) {
+  static thread_local logan::FilterGovernor filter;
   static thread_local logan::Governor governor;
   static thread_local auto previous = Clock::now(), report = previous;
   static thread_local uint64_t before = 0;
@@ -67,9 +75,13 @@ extern "C" void xowue2ios_frame_sample(int fps, int heat) {
     REXLOG_INFO("Logan startup: eight scene submissions reached");
   }
   effective.store(fps, std::memory_order_relaxed);
+  // Filter and UE3 scene settings are independent. Ignore layout editing
+  // and use the same hitch rejection and three-window recovery for both.
+  const double ms = std::chrono::duration<double,std::milli>(now-previous).count();
+  const auto scene_draws = xowue2ios_editing_layout() ? 0 : draws;
+  filter_pressure.store(filter.Sample(ms, fps, heat, scene_draws), std::memory_order_relaxed);
   if (mode.load() == 0) {
-    automatic.store(governor.Sample(std::chrono::duration<double,std::milli>(
-        now-previous).count(), fps, heat, draws));
+    automatic.store(governor.Sample(ms, fps, heat, scene_draws));
   } else {
     governor = {};
     automatic.store(100);
