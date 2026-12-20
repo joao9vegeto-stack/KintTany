@@ -18,7 +18,8 @@ uint32_t last_queued = 0;
 bool last_queued_valid = false;
 bool scheduled = false;
 std::atomic<bool> foreground{true};
-std::atomic<bool> wanted{false};
+// Callbacks can invalidate players before their cleanup reaches Queue().
+std::atomic<uint64_t> invalidated{0};
 CHHapticEngine* engine = nil;
 id<CHHapticAdvancedPatternPlayer> continuous = nil;
 id<CHHapticPatternPlayer> impacts[6] = {nil,nil,nil,nil,nil,nil};
@@ -38,25 +39,45 @@ dispatch_queue_t Queue() {
       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
   return q;
 }
-void StopContinuous() {
-  if (playing && continuous) [continuous stopAtTime:CHHapticTimeImmediate error:nullptr];
+void Invalidate(uint64_t token) {
+  auto old = invalidated.load();
+  while (old < token && !invalidated.compare_exchange_weak(old,token)) {}
+}
+// Queue only. Detach stale players without sending stopAtTime to any of
+// them: CHHapticEngine asserts self.running even for an idle impact player.
+void Reset(bool stop_engine) {
+  const bool live = generation > invalidated.load();
+  ++generation;
   playing = false;
   applied = 0;
-}
-void Reset(bool stop_engine) {
-  ++generation;
+  last_impact_us = -1000000;
   {
     std::lock_guard lock(commands_mutex);
+    commands.clear();
     last_queued_valid = false;
   }
-  StopContinuous();
-  for (auto& p : impacts) {
-    if (p) [p stopAtTime:CHHapticTimeImmediate error:nullptr];
-    p = nil;
-  }
-  continuous = nil;
-  if (stop_engine && engine) [engine stopWithCompletionHandler:nil];
+  CHHapticEngine* retired = engine;
   engine = nil;
+  continuous = nil;
+  for (auto& player : impacts) player = nil;
+  if (stop_engine && live && retired) {
+    @try {
+      [retired stopWithCompletionHandler:nil];
+    } @catch (NSException* exception) {
+      REXLOG_WARN("Wolverine haptics: shutdown interrupted {}", exception.name.UTF8String);
+    }
+  }
+}
+void StopContinuous() {
+  if (playing && continuous && generation > invalidated.load()) {
+    NSError* error = nil;
+    if (![continuous stopAtTime:CHHapticTimeImmediate error:&error]) {
+      Reset(true);
+      return;
+    }
+  }
+  playing = false;
+  applied = 0;
 }
 void ReportError(const char* stage, NSError* error) {
   const auto now = NowUs();
@@ -81,6 +102,7 @@ CHHapticPattern* Pattern(bool transient, float intensity, float sharpness, NSErr
 }
 bool Prepare() {
   if (!foreground.load() || unsupported) return false;
+  if (engine && generation <= invalidated.load()) Reset(false);
   if (engine && continuous) return true;
   if (NowUs() - last_failure_us < 1000000) return false;
   if (![CHHapticEngine capabilitiesForHardware].supportsHaptics) {
@@ -95,11 +117,13 @@ bool Prepare() {
   engine.autoShutdownEnabled = NO;
   const auto token = ++generation;
   engine.resetHandler = ^{
+    Invalidate(token);
     dispatch_async(Queue(), ^{
       if (generation == token) Reset(false);
     });
   };
   engine.stoppedHandler = ^(CHHapticEngineStoppedReason reason) {
+    Invalidate(token);
     dispatch_async(Queue(), ^{
       if (generation == token) {
         REXLOG_INFO("Wolverine haptics: engine stopped reason={}", int(reason));
@@ -129,7 +153,11 @@ bool Prepare() {
 void Apply(Command command) {
   const uint32_t value = command.value;
   if (!foreground.load() || !value) { StopContinuous(); return; }
-  if (!Prepare()) return;
+  if (!Prepare() || generation <= invalidated.load()) {
+    std::lock_guard lock(commands_mutex);
+    if (value == last_queued) last_queued_valid = false;
+    return;
+  }
   const float low = float(value & 0xffffu) / 65535.0f;
   const float high = float(value >> 16) / 65535.0f;
   const float old_low = float(applied & 0xffffu) / 65535.0f;
@@ -189,14 +217,19 @@ void Drain() {
         if (commands.empty()) { scheduled = false; return; }
         c=commands.front(); commands.pop_front();
       }
-      if (foreground.load()) Apply(c);
+      if (!foreground.load()) continue;
+      // A system interruption can land between the generation check and
+      // the next Core Haptics message. Limit recovery to this optional path.
+      @try {
+        Apply(c);
+      } @catch (NSException* exception) {
+        REXLOG_WARN("Wolverine haptics: effect discarded {}", exception.name.UTF8String);
+        last_failure_us = NowUs();
+        Reset(true);
+      }
     }
   }
 }
-}
-extern "C" void xowue2ios_haptics_prepare() {
-  wanted.store(true);
-  dispatch_async(Queue(), ^{ @autoreleasepool { Prepare(); } });
 }
 extern "C" void xowue2ios_phone_rumble(uint16_t left, uint16_t right) {
   if (!foreground.load()) return;
@@ -221,7 +254,5 @@ extern "C" void xowue2ios_haptics_active(bool active) {
       commands.clear(); last_queued=0; last_queued_valid=false;
     }
     dispatch_async(Queue(), ^{ @autoreleasepool { Reset(true); } });
-  } else if (wanted.load()) {
-    dispatch_async(Queue(), ^{ @autoreleasepool { Prepare(); } });
   }
 }

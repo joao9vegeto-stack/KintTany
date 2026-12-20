@@ -82,7 +82,8 @@ static void PublishEnginePreferences(bool update_limit) {
 
 extern "C" void xowue2ios_phone_rumble(uint16_t, uint16_t);
 extern "C" void xowue2ios_haptics_active(bool);
-extern "C" void xowue2ios_haptics_prepare();
+extern "C" void xowue2ios_loading_begin();
+extern "C" void xowue2ios_loading_end();
 extern "C" void xowue2ios_display_start();
 extern "C" void xowue2ios_display_set_paint_rate(double fps);
 extern "C" void xowue2ios_metal_probe();
@@ -2420,6 +2421,7 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
   }
   const double effective = thermal_cap > 0.0 ?
       (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap) : requested;
+  xowue2ios_loading_end();
   xowue2ios_frame_sample(int(effective), state);
   xowue2ios_display_set_paint_rate(effective);
   return effective;
@@ -2593,6 +2595,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
         }
         PublishEnginePreferences(true);
         g_wolverine_guest_started = true;
+        xowue2ios_loading_begin();
         RequestSceneOrientation(
             UIInterfaceOrientationMaskLandscapeLeft,
             [this, resume = std::move(resume), paths = std::move(paths)](
@@ -2610,7 +2613,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
               __llvm_profile_set_filename(profile_path.c_str());
               REXLOG_INFO("Wolverine PGO training active: {}", profile_path);
 #endif
-              if (rex::cvar::Query<bool>("hid_rumble_enabled")) xowue2ios_haptics_prepare();
+              // Prepare phone haptics lazily on the first actual rumble.
               auto* hud = new WolverineTouchHudDialog(
                   imgui_drawer(), touch_layout_needs_viewport_fit_,
                   [this] { return settings_visible_; });

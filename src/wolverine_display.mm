@@ -1,5 +1,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -116,4 +117,59 @@ extern "C" double xowue2ios_display_phase(double guest_hz) {
   if (guest_hz <= 0 || p <= 0 || t <= 0 || age < 0 || age > 0.25 ||
       std::abs(p * guest_hz - 1.0) > 0.10) return -1.0;
   return p - std::fmod(age,p);
+}
+
+// UIKit remains visible while the runtime blocks guest startup for cached
+// shaders. No polling or graphics commands on the Vulkan worker.
+namespace {
+std::atomic<bool> awaiting_first_swap{false};
+UIView* startup_view = nil;
+}
+extern "C" void xowue2ios_loading_begin() {
+  awaiting_first_swap.store(true);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!awaiting_first_swap.load()) return;
+    UIWindow* window = nil;
+    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+      if (![scene isKindOfClass:[UIWindowScene class]] ||
+          scene.activationState != UISceneActivationStateForegroundActive) continue;
+      window = ((UIWindowScene*)scene).keyWindow;
+      if (window) break;
+    }
+    if (!window) return;
+    [startup_view removeFromSuperview];
+    UIView* cover = [[UIView alloc] initWithFrame:window.bounds];
+    startup_view = cover;
+    cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    cover.userInteractionEnabled = NO;
+    cover.backgroundColor = [UIColor colorWithRed:0.027 green:0.055 blue:0.086 alpha:1];
+    UILabel* label = [[UILabel alloc] initWithFrame:cover.bounds];
+    label.autoresizingMask = cover.autoresizingMask;
+    label.numberOfLines = 0;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.textColor = [UIColor colorWithRed:1 green:0.76 blue:0.38 alpha:1];
+    label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    label.text = @"W O L V E R I N E\n\nPreparando o jogo e os shaders…";
+    [cover addSubview:label];
+    [window addSubview:cover];
+    // Never let a missing swap leave a permanent overlay.
+    __weak UIView* marker = cover;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
+                   dispatch_get_main_queue(), ^{
+      if (startup_view && startup_view == marker) {
+        [startup_view removeFromSuperview];
+        startup_view = nil;
+        REXLOG_WARN("Logan startup: no first swap in 60s");
+      }
+    });
+  });
+}
+extern "C" void xowue2ios_loading_end() {
+  if (!awaiting_first_swap.load(std::memory_order_relaxed) ||
+      !awaiting_first_swap.exchange(false)) return;
+  REXLOG_INFO("Logan startup: first submitted swap");
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [startup_view removeFromSuperview];
+    startup_view = nil;
+  });
 }
