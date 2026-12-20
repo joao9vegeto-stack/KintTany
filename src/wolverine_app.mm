@@ -59,9 +59,9 @@ REXCVAR_DECLARE(bool, menu_compact);
 REXCVAR_DECLARE(double, xowue2ios_guest_fps_cap);
 
 
-REXCVAR_DEFINE_INT32(xowue2ios_scene_percent, 0, "XOWUE2iOS",
+REXCVAR_DEFINE_INT32(xowue2ios_scene_percent, 100, "XOWUE2iOS",
     "UE3 screen percentage, zero selects adaptive quality").range(0,100);
-REXCVAR_DEFINE_BOOL(xowue2ios_cooperative_wait, true, "XOWUE2iOS",
+REXCVAR_DEFINE_BOOL(xowue2ios_cooperative_wait, false, "XOWUE2iOS",
     "Use bounded waits on sustained guest GPU polls");
 extern "C" void xowue2ios_engine_preferences(int, bool, int);
 extern "C" void xowue2ios_frame_sample(int, int);
@@ -1991,6 +1991,8 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             ok=SetBool("xowue2ios_cooperative_wait",false)&&ok;
             for (const char* key : {"resolution_scale","draw_resolution_scale_x","draw_resolution_scale_y"})
               ok=SetCvar(key,"1")&&ok;
+            ok=SetCvar("video_mode_width","1280")&&ok;
+            ok=SetCvar("video_mode_height","720")&&ok;
             ok=SetCvar("xowue2ios_scene_percent","100")&&ok;
             ok=SetCvar("xowue2ios_guest_fps_cap","30")&&ok;
             PublishEnginePreferences(true);
@@ -2363,6 +2365,27 @@ static void InstallWolverineLifecycleObservers() {
         update(false);
         REXLOG_INFO("Wolverine lifecycle: GPU suspended before background");
       }];
+      // SDL resumes presentation at WILL_ENTER_FOREGROUND. Unpark the
+      // submission worker at the same boundary, keeping rumble off until active.
+      [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil
+                            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+        if (!g_wolverine_gpu_foreground.exchange(true, std::memory_order_acq_rel))
+          g_wolverine_lifecycle_epoch.fetch_add(1, std::memory_order_release);
+        rex::graphics::SetAppForeground(true);
+        REXLOG_INFO("Logan startup: GPU foreground transition");
+      }];
+      [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+        update(false);
+      }];
+      [center addObserverForName:UISceneDidActivateNotification object:nil
+                            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* n) {
+        UIScene* scene = (UIScene*)n.object;
+        if ([scene isKindOfClass:[UIWindowScene class]] &&
+            scene.activationState == UISceneActivationStateForegroundActive &&
+            UIApplication.sharedApplication.applicationState != UIApplicationStateBackground)
+          update(true);
+      }];
       [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
         update(true);
@@ -2511,14 +2534,30 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // resolution selected in Settings is loaded before this hook and is kept.
   error.clear();
   const bool fresh_config = !std::filesystem::exists(paths.config_path, error) || error;
-  if (fresh_config) {
+  // Back up the old preferences only once. Do not touch the user's game,
+  // saves, shader storage, input mapping or later manual quality choices.
+  auto backup = paths.config_path;
+  backup += ".pre73.bak";
+  error.clear();
+  const bool migrated = !fresh_config && std::filesystem::copy_file(
+      paths.config_path, backup, std::filesystem::copy_options::none, error);
+  if (fresh_config || migrated) {
     REXCVAR_SET(xowue2ios_guest_fps_cap, 30.0);
     REXCVAR_SET(resolution_scale, 1);
     REXCVAR_SET(draw_resolution_scale_x, 1);
     REXCVAR_SET(draw_resolution_scale_y, 1);
     REXCVAR_SET(video_mode_width,1280);
     REXCVAR_SET(video_mode_height,720);
-    REXCVAR_SET(touch_opacity, 0.90);
+    if (fresh_config) REXCVAR_SET(touch_opacity, 0.90);
+    REXCVAR_SET(xowue2ios_scene_percent, 100);
+    REXCVAR_SET(xowue2ios_cooperative_wait, false);
+    for (auto key : {"xowue2ios_batch_pass_uploads", "vulkan_deferred_resolve_clears",
+                     "vulkan_push_constants_descriptors", "vulkan_reuse_transient_texture_descriptors",
+                     "vulkan_reuse_unchanged_draw_bindings", "vulkan_skip_inert_no_pixel_draws"})
+      rex::cvar::SetFlagByName(key, "false");
+    rex::ui::SaveSimpleSettingsConfig(paths.config_path);
+    if (fresh_config)
+      std::filesystem::copy_file(paths.config_path, backup, std::filesystem::copy_options::none, error);
   }
 
   REXCVAR_SET(touch_controls, true);

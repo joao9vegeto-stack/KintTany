@@ -4,7 +4,7 @@
 ReXGlue stores per-title .xsh (Xenos bytecode) + FBO .xpso pipeline
 descriptions, discovering additional shaders during play. Unseen UE3 shader
 variants cannot be enumerated until the title generates them. This patch
-compiles everything known from *previous sessions*, blocking guest resume.
+compiles everything known from *previous sessions*, on the ordered GPU command queue.
 Data remains under Documents/user/shader_cache, not purgeable Library/Caches.
 """
 import argparse
@@ -58,7 +58,7 @@ constexpr bool kBlockShaderStorageStartup =
         """        REXLOG_INFO("Initializing shader storage for title {:08X}...", title_id);
 #if REX_PLATFORM_IOS
         const auto wolverine_shader_preload_start = std::chrono::steady_clock::now();
-        REXLOG_INFO("Wolverine: preparing all CACHED shader pipelines before guest start");
+        REXLOG_INFO("Wolverine: preparing all CACHED shader pipelines on GPU queue");
 #endif
         graphics_system->InitializeShaderStorage(runtime_->cache_root(), title_id,
                                                 kBlockShaderStorageStartup);
@@ -71,6 +71,17 @@ constexpr bool kBlockShaderStorageStartup =
         "Wolverine: preparing all CACHED shader pipelines",
     )
 
+    edit(app, "Wolverine: preparing all CACHED shader pipelines before guest start",
+         "Wolverine: preparing all CACHED shader pipelines on GPU queue",
+         "Wolverine: preparing all CACHED shader pipelines on GPU queue")
+    # Upgrade cached SDK trees as well. CallInThread owns the path by
+    # value and serializes preload with subsequent GPU commands.
+    edit(app, "constexpr bool kBlockShaderStorageStartup =\n#if REX_PLATFORM_WIN32 || REX_PLATFORM_IOS",
+         "constexpr bool kBlockShaderStorageStartup =\n#if REX_PLATFORM_WIN32 // Logan queued replay",
+         "Logan queued replay")
+    edit(app, "Wolverine: cached shader preload completed in {} ms; guest may start",
+         "Wolverine: cached shader preload queued in {} ms; GPU completion logged separately",
+         "Wolverine: cached shader preload queued")
     pipeline = sdk / "src/graphics/vulkan/pipeline_cache.cpp"
     edit(
         pipeline,
@@ -109,7 +120,7 @@ constexpr bool kBlockShaderStorageStartup =
   for (const std::pair<uint64_t, uint64_t>& translation_needed : shader_translations_needed) {""",
         "Wolverine shader preload inventory",
     )
-    print("Wolverine shaders: blocking replay of all KNOWN FBO pipelines enabled")
+    print("Wolverine shaders: queued replay of all KNOWN FBO pipelines enabled")
 
 if __name__ == "__main__":
     main()

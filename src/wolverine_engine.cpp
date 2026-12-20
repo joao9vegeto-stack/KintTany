@@ -17,7 +17,7 @@ extern "C" std::atomic<uint64_t> rex_diag_cp_draws;
 namespace {
 using Clock = std::chrono::steady_clock;
 std::atomic<int> mode{100}, automatic{100}, effective{30};
-std::atomic<bool> cooperative{true};
+std::atomic<bool> cooperative{false}, boot_complete{false};
 std::atomic<uint64_t> completed{0}, naps{0}, wakes{0};
 std::atomic<unsigned> waiting{0};
 std::mutex wait_mutex;
@@ -31,6 +31,7 @@ extern "C" void xowue2ios_engine_preferences(int percentage, bool nap, int fps) 
   if (fps > 0) effective.store(fps);
 }
 extern "C" int xowue2ios_swap_interval() {
+  if (!boot_complete.load()) return 2;
   return logan::Interval(effective.load(std::memory_order_relaxed));
 }
 extern "C" void xowue2ios_frame_sample(int fps, int heat) {
@@ -41,6 +42,11 @@ extern "C" void xowue2ios_frame_sample(int fps, int heat) {
   const auto count = rex_diag_cp_draws.load(std::memory_order_relaxed);
   const auto draws = count >= before ? count - before : 0;
   before = count;
+  static thread_local unsigned rendered = 0;
+  if (draws >= 40 && rendered < 8 && ++rendered == 8) {
+    boot_complete.store(true);
+    REXLOG_INFO("Logan startup: eight scene submissions reached");
+  }
   effective.store(fps, std::memory_order_relaxed);
   if (mode.load() == 0) {
     automatic.store(governor.Sample(std::chrono::duration<double,std::milli>(
@@ -67,6 +73,10 @@ extern "C" void xowue2ios_gpu_progress() {
 }
 REX_EXTERN(__imp__sub_82B45838);
 REX_HOOK_RAW(sub_82B45838) {
+  if (!cooperative.load() || !boot_complete.load()) {
+    __imp__sub_82B45838(ctx, base);
+    return;
+  }
   static thread_local unsigned spins = 0;
   const auto epoch = completed.load(std::memory_order_acquire);
   __imp__sub_82B45838(ctx, base);
@@ -89,6 +99,7 @@ REX_HOOK_RAW(sub_82B45838) {
 REX_EXTERN(__imp__sub_82424940);
 REX_HOOK_RAW(sub_82424940) {
   __imp__sub_82424940(ctx, base);
+  if (!boot_complete.load() || effective.load() <= 30) return;
   const auto value = ctx.f1.f64;
   ctx.f1.f64 = logan::Rate(value, effective.load(std::memory_order_relaxed));
   static std::atomic<int> last{-1};
@@ -102,6 +113,10 @@ REX_HOOK_RAW(sub_831EE170) {
   // Only change ScreenPercentage between frames on the engine thread.
   // Never force the upscale flag, dimensions or a disabled engine path.
   static thread_local int applied = 100;
+  if (!boot_complete.load() || (mode.load() == 100 && applied == 100)) {
+    __imp__sub_831EE170(ctx, base);
+    return;
+  }
   static thread_local int frames = 0;
   const auto supported = [&] {
     return REX_LOAD_U32(settings + 408) == 1280 && REX_LOAD_U32(settings + 412) == 720 &&
