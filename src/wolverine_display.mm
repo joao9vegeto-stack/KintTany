@@ -28,10 +28,9 @@ extern "C" void xowue2ios_new_output() {
 // is retained, and a stale/background clock falls back to SDL immediately.
 extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
   if (!window_id || !paint_clock_active.load(std::memory_order_acquire)) return false;
-  // Build69 forced 60-Hz paints through an additional display-link event.
-  // At 60 FPS use the original immediate SDL request path, avoiding a
-  // second timing gate on top of FIFO. Retain coalescing only at <=30 FPS.
-  if (paint_rate.load(std::memory_order_relaxed) > 30.0) return false;
+  // Bound HUD-only requests even during 60 FPS gameplay. New images
+  // always have priority on the next display tick.
+  if (paint_rate.load(std::memory_order_relaxed) > 60.0) return false;
   const double age = CACurrentMediaTime() - stamp.load(std::memory_order_acquire);
   if (age < 0.0 || age > 0.15) return false;
   uint32_t expected = 0;
@@ -67,7 +66,7 @@ extern "C" void xowue2ios_display_set_paint_rate(double fps) {
   // while the guest is capped at 30. Keep HUD responsive even if guest stalls.
   if (paint_clock_active.load(std::memory_order_acquire)) {
     const double target = sender.targetTimestamp;
-    const double interval = 1.0 / paint_rate.load(std::memory_order_relaxed);
+    const double interval = 1.0 / std::min(30.0, paint_rate.load(std::memory_order_relaxed));
     // The guest already has a cap. A new mailbox image must be eligible
     // on the very next refresh, even if a HUD-only paint just happened.
     const uint64_t serial = published.load(std::memory_order_acquire);
@@ -129,13 +128,50 @@ extern "C" double xowue2ios_display_phase(double guest_hz) {
   return p - std::fmod(age,p);
 }
 
-// UIKit remains visible while the runtime blocks guest startup for cached
-// shaders. No polling or graphics commands on the Vulkan worker.
+#include "wolverine_preload.h"
 namespace {
+logan::Preload replay;
 std::atomic<bool> awaiting_first_swap{false};
 UIView* startup_view = nil;
+UILabel *phase_label = nil, *count_label = nil, *percent_label = nil;
+UIProgressView* bar = nil;
+NSTimer* loading_timer = nil;
+
+void RefreshLoading() {
+  const auto phase = replay.phase.load();
+  const uint64_t total = replay.total.load(), done = replay.completed.load();
+  const uint64_t failed = replay.failed.load();
+  const unsigned pct = replay.Percent(done,total);
+  percent_label.text = [NSString stringWithFormat:@"%u%%",pct];
+  bar.progress = pct * .01f;
+  phase_label.text = @"Lendo o cache gráfico";
+  count_label.text = @"Verificando os arquivos da sessão";
+  if (phase == replay.Translating) {
+    phase_label.text = @"Preparando shaders";
+    count_label.text = [NSString stringWithFormat:@"%llu de %llu traduções",
+        (unsigned long long)replay.translated.load(),(unsigned long long)replay.shaders.load()];
+  } else if (phase >= replay.Creating) {
+    phase_label.text = phase == replay.Creating ? @"Preparando pipelines" :
+                       phase == replay.Saving ? @"Salvando o cache gráfico" :
+                       @"Aguardando o primeiro quadro";
+    count_label.text = total ? [NSString stringWithFormat:@"%llu de %llu pipelines processados",
+        (unsigned long long)done,(unsigned long long)total] : @"Primeira execução sem pipelines em cache";
+    if (failed) count_label.text = [count_label.text stringByAppendingFormat:@"  ·  %llu falhas",(unsigned long long)failed];
+    if (!total && phase >= replay.Creating) percent_label.text = @"—";
+  }
+}
+}
+extern "C" void xowue2ios_replay_stage(unsigned phase, uint64_t count) {
+  if (phase == replay.Translating) replay.shaders.store(count);
+  if (phase == replay.Creating) replay.total.store(count);
+  replay.phase.store(phase);
+}
+extern "C" void xowue2ios_replay_item(bool pipeline, bool success) {
+  if (pipeline) replay.FinishPipeline(success);
+  else replay.translated.fetch_add(1);
 }
 extern "C" void xowue2ios_loading_begin() {
+  replay.Begin();
   awaiting_first_swap.store(true);
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!awaiting_first_swap.load()) return;
@@ -147,39 +183,91 @@ extern "C" void xowue2ios_loading_begin() {
       if (window) break;
     }
     if (!window) return;
+    [loading_timer invalidate];
     [startup_view removeFromSuperview];
     UIView* cover = [[UIView alloc] initWithFrame:window.bounds];
     startup_view = cover;
     cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     cover.userInteractionEnabled = NO;
-    cover.backgroundColor = [UIColor colorWithRed:0.027 green:0.055 blue:0.086 alpha:1];
-    UILabel* label = [[UILabel alloc] initWithFrame:cover.bounds];
-    label.autoresizingMask = cover.autoresizingMask;
-    label.numberOfLines = 0;
-    label.textAlignment = NSTextAlignmentCenter;
-    label.textColor = [UIColor colorWithRed:1 green:0.76 blue:0.38 alpha:1];
-    label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    label.text = @"W O L V E R I N E\n\nPreparando o jogo e os shaders…";
-    [cover addSubview:label];
+    cover.backgroundColor = [UIColor colorWithRed:.027 green:.055 blue:.086 alpha:1];
+    UIImageView* art = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Logan.jpg"]];
+    art.frame = cover.bounds;
+    art.autoresizingMask = cover.autoresizingMask;
+    art.contentMode = UIViewContentModeScaleAspectFill;
+    art.clipsToBounds = YES;
+    art.alpha = .19;
+    [cover addSubview:art];
+    UIColor* gold = [UIColor colorWithRed:1 green:.76 blue:.38 alpha:1];
+    UILabel* title = [UILabel new];
+    title.text = @"W O L V E R I N E";
+    title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBlack];
+    title.textColor = gold;
+    phase_label = [UILabel new];
+    phase_label.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+    phase_label.textColor = UIColor.whiteColor;
+    count_label = [UILabel new];
+    count_label.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightMedium];
+    count_label.textColor = UIColor.whiteColor;
+    percent_label = [UILabel new];
+    percent_label.textColor = gold;
+    percent_label.font = [UIFont monospacedDigitSystemFontOfSize:36 weight:UIFontWeightBold];
+    bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    bar.progressTintColor = gold;
+    bar.trackTintColor = [UIColor colorWithWhite:1 alpha:.22];
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:
+        @[title,phase_label,percent_label,bar,count_label]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    for (UILabel* l in @[title,phase_label,percent_label,count_label]) {
+      l.textAlignment = NSTextAlignmentCenter;
+      l.adjustsFontSizeToFitWidth = YES;
+      l.minimumScaleFactor = .65;
+    }
+    [cover addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:cover.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:cover.centerYAnchor],
+        [stack.widthAnchor constraintEqualToAnchor:cover.safeAreaLayoutGuide.widthAnchor multiplier:.76],
+        [bar.heightAnchor constraintEqualToConstant:5]]];
     [window addSubview:cover];
-    // Never let a missing swap leave a permanent overlay.
-    __weak UIView* marker = cover;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
-                   dispatch_get_main_queue(), ^{
-      if (startup_view && startup_view == marker) {
+    RefreshLoading();
+    __block uint64_t last = 0;
+    __block double last_change = CACurrentMediaTime();
+    loading_timer = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer* timer) {
+      const uint64_t progress = replay.translated.load() + replay.completed.load() + replay.phase.load();
+      const double now = CACurrentMediaTime();
+      if (progress != last || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        last_change = now;
+        last = progress;
+      }
+      if (now - last_change > 90) {
+        REXLOG_WARN("Logan startup: no progress for 90 s, stage={} completed={} total={}",
+                    replay.phase.load(), replay.completed.load(), replay.total.load());
+        [timer invalidate];
         [startup_view removeFromSuperview];
         startup_view = nil;
-        REXLOG_WARN("Logan startup: no first swap in 60s");
+        return;
       }
-    });
+      RefreshLoading();
+    }];
+    [NSRunLoop.mainRunLoop addTimer:loading_timer forMode:NSRunLoopCommonModes];
   });
 }
 extern "C" void xowue2ios_loading_end() {
   if (!awaiting_first_swap.load(std::memory_order_relaxed) ||
       !awaiting_first_swap.exchange(false)) return;
-  REXLOG_INFO("Logan startup: first submitted swap");
+  REXLOG_INFO("Logan startup: first submitted swap; processed={} failed={}",
+              replay.completed.load(),replay.failed.load());
   dispatch_async(dispatch_get_main_queue(), ^{
-    [startup_view removeFromSuperview];
+    [loading_timer invalidate];
+    loading_timer = nil;
+    RefreshLoading();
+    UIView* view = startup_view;
     startup_view = nil;
+    [UIView animateWithDuration:.18 animations:^{ view.alpha = 0; }
+                     completion:^(BOOL){ [view removeFromSuperview]; }];
+    phase_label = count_label = percent_label = nil;
+    bar = nil;
   });
 }

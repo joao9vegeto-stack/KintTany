@@ -53,6 +53,14 @@ void VulkanPipelineCache::SaveWolverineDriverCache(bool force) {
           std::chrono::duration<double, std::milli>(create_end - create_start).count(),
           int32_t(create_result));
     if (create_result == VK_SUCCESS && wolverine_driver_cache_)""")
+    # Preserve cache files across the 64 MiB boundary as more variants
+    # accumulate. Change read and write limits together on restored SDKs.
+    v75 = new
+    if relative == "src/graphics/vulkan/pipeline_cache.cpp" and "OpenWolverineDriverCache(const " in new:
+        new = new.replace("64u * 1024u * 1024u", "128u * 1024u * 1024u")
+    if new != v75 and s.count(v75) == 1:
+        p.write_text(s.replace(v75, new, 1), encoding="utf-8")
+        return
     if new in s:
         return
     if prior != new and s.count(prior) == 1:

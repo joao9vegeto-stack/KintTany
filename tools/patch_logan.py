@@ -142,6 +142,59 @@ extern "C" void xowue2ios_new_output();
     quiet_submissions = 0;
   }
 #endif""")
+    # Count completed translations and actual work items (after filtering).
+    # Workers never touch UIKit. A failed attempt is counted separately.
+    after(pc, "namespace rex::graphics::vulkan {", """
+#if REX_PLATFORM_IOS
+extern "C" void xowue2ios_replay_stage(unsigned, uint64_t);
+extern "C" void xowue2ios_replay_item(bool, bool);
+#endif""")
+    replace(pc, "    auto shader_it = shaders_.find(translation_needed.first);", """#if REX_PLATFORM_IOS
+    struct TranslationDone {
+      ~TranslationDone() { xowue2ios_replay_item(false, true); }
+    } translation_done;
+#endif
+    auto shader_it = shaders_.find(translation_needed.first);""")
+    replace(pc, "  // Translate shader modifications needed for stored pipelines.", """#if REX_PLATFORM_IOS
+  xowue2ios_replay_stage(1, shader_translations_needed.size());
+#endif
+  // Translate shader modifications needed for stored pipelines.""")
+    replace(pc, "  if (!pipeline_creations.empty()) {", """#if REX_PLATFORM_IOS
+  xowue2ios_replay_stage(2, pipeline_creations.size());
+  const auto replay_begin = std::chrono::steady_clock::now();
+#endif
+  if (!pipeline_creations.empty()) {""")
+    replace(pc, "    creation_thread_count = std::min(creation_thread_count, pipeline_creations.size());", """#if REX_PLATFORM_IOS
+    // Only expand the launch pool on large inventories. Runtime policy is unchanged.
+    if (pipeline_creations.size() >= 256 && creation_thread_count == 2)
+      creation_thread_count = std::min<size_t>(4, logical_processor_count);
+#endif
+    creation_thread_count = std::min(creation_thread_count, pipeline_creations.size());""")
+    replace(pc, """        if (EnsurePipelineCreated(pipeline_creations[creation_index])) {
+          created_pipeline_count.fetch_add(1);
+        }""", """        const bool ok = EnsurePipelineCreated(pipeline_creations[creation_index]);
+        if (ok) created_pipeline_count.fetch_add(1);
+#if REX_PLATFORM_IOS
+        xowue2ios_replay_item(true, ok);
+#endif""")
+    after(pc, "    REXGPU_INFO(\"Created {} graphics pipelines from Vulkan storage ({} requested)\",\n                created_pipeline_count.load(), pipeline_creations.size());", """
+#if REX_PLATFORM_IOS
+    const auto cost = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - replay_begin).count();
+    REXGPU_INFO("Logan replay: workers={} elapsed_ms={} failed={}", creation_thread_count,
+                cost, pipeline_creations.size() - created_pipeline_count.load());
+    // A short session may never reach the quiet-scene checkpoint. Preserve
+    // expensive successful driver builds before the first interactive draw.
+    if (cost >= 3000 && created_pipeline_count.load() == pipeline_creations.size()) {
+      xowue2ios_replay_stage(3, pipeline_creations.size());
+      SaveWolverineDriverCache(true);
+    }
+#endif""")
+    replace(pc, "  // If any pipeline descriptions were corrupted (or the whole file has excess",
+            """#if REX_PLATFORM_IOS
+  xowue2ios_replay_stage(4, pipeline_creations.size());
+#endif
+  // If any pipeline descriptions were corrupted (or the whole file has excess""")
     # Measure only the draw path. Keep shader translation, descriptors,
     # render targets and draw completion semantics unchanged.
     after(vk, "      rex::perf::CounterId::kDrawStageTotalUs);", """

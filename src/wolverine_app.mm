@@ -254,6 +254,8 @@ const char* DocumentsDirectoryCString() {
 // normal session log. The timer runs on the UI thread, so offsets are serialized.
 static dispatch_source_t g_wolverine_report_timer = nullptr;
 static std::streamoff g_wolverine_stderr_offset = 0;
+static std::filesystem::path diagnostics_directory;
+static std::filesystem::path stderr_location;
 static std::string g_wolverine_last_config;
 static void UpdateWolverineSessionReport(const std::filesystem::path& config_path) {
   @autoreleasepool {
@@ -267,7 +269,7 @@ static void UpdateWolverineSessionReport(const std::filesystem::path& config_pat
         REXLOG_INFO("Wolverine configuration snapshot (max 16KiB):\n{}", snapshot);
       }
     }
-    std::ifstream stderr_file(DocumentsDirectory() / "XOWUE2iOS-stderr.log",
+    std::ifstream stderr_file(stderr_location,
                               std::ios::binary | std::ios::ate);
     if (!stderr_file) return;
     const auto end_pos = stderr_file.tellg();
@@ -1276,7 +1278,10 @@ class WolverineLauncherDialog final : public rex::ui::ImGuiDialog {
     const std::string info = files_
         ? std::to_string(location_.payload.files)+" arquivos    ·    "+HumanSize(location_.payload.bytes)
           +(HasXexp() ? "    ·    Atualizado" : "    ·    Base")
-        : (scene ? std::to_string((scene*720*drawScale+50)/100)+"p" : std::string("Auto"))
+        : (drawScale==1 && scene==100 && effect=="fsr" &&
+             rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit")==1080 ?
+             std::string("720p → 1080p") :
+             (scene ? std::to_string((scene*720*drawScale+50)/100)+"p" : std::string("Auto")))
           +"    ·    "+std::to_string(limit)+" FPS    ·    "+
           (effect=="fsr"?"FSR 1":effect=="cas"?"CAS":"Bilinear");
     centered(medium,12.5f,cx,playY+151*u,span,mist,info.c_str());
@@ -1776,18 +1781,22 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
 
     if (page_ == 0) {
       // Scene size is distinct from both VdQueryVideoMode and the output filter.
-      struct Profile { int percent, scale; const char* label; };
+      struct Profile { int percent, scale; const char* label; bool fsr = false; };
       static constexpr Profile profiles[] = {
           {0,1,"Auto · 540–720p"}, {67,1,"SD · ~480p"}, {75,1,"540p"},
-          {85,1,"612p"}, {100,1,"HD · 720p"}, {75,2,"Full HD · ~1080p"},
+          {85,1,"612p"}, {100,1,"HD · 720p"}, {100,1,"Full HD · FSR 1",true},
+          {75,2,"1080p 3D · 2×"},
           {100,2,"QHD · 1440p"}, {100,3,"4K · 2160p"}};
       const int scene = REXCVAR_GET(xowue2ios_scene_percent);
       const int draw_factor = REXCVAR_GET(resolution_scale);
+      const bool fsr_hd = rex::cvar::Query<std::string>("present_effect") == "fsr" &&
+          rex::cvar::Query<int32_t>("xowue2ios_fsr_output_limit") == 1080;
       int selection = 4;
       for (int i=0; i<int(std::size(profiles)); ++i)
-        if (profiles[i].percent==scene && profiles[i].scale==draw_factor) selection=i;
+        if (profiles[i].percent==scene && profiles[i].scale==draw_factor && (!profiles[i].fsr || fsr_hd)) selection=i;
       const char* detail = selection==0 ? "Varia entre 75 e 100% conforme o tempo de quadro." :
-          draw_factor>1 ? "Experimental. Até 9x mais pixels. Reabra o app." :
+          profiles[selection].fsr ? "Cena 720p ampliada para 1080p. Menor carga na GPU." :
+          draw_factor>1 ? "Custo alto. A escala 2× usa buffers 1440p." :
           "Alvo da cena sobre base 720p. Trocar escala exige reinício.";
       DrawStepper(draw,row_pos(0),content_width,row_height,scale,"scene",
           "Resolução da cena",detail,profiles[selection].label,
@@ -1810,9 +1819,15 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               notice_="Esta escala não está disponível.";
               return;
             }
+            if (profile.fsr) {
+              if (!SetCvar("xowue2ios_fsr_output_limit","1080") ||
+                  !SetCvar("present_effect","fsr")) return;
+            } else if (profiles[selection].fsr && profile.scale==1 && profile.percent==100) {
+              if (!SetCvar("present_effect","cas")) return;
+            }
             if (SetCvar("xowue2ios_scene_percent",std::to_string(profile.percent))) {
               PublishEnginePreferences(false);
-              notice_=was==profile.scale ? "Resolução da cena salva." :
+              notice_=was==profile.scale && !profile.fsr && !profiles[selection].fsr ? "Resolução da cena salva." :
                   "Escala salva. Reabra o app para ativar.";
             }
           },card,line,muted,white,gold);
@@ -2484,6 +2499,22 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   std::filesystem::create_directories(documents / "game", error);
   error.clear();
   std::filesystem::create_directories(user_root, error);
+  // Move open descriptors within the same volume. Keep the previous game
+  // session in Documents until the next launch, even on a launcher failure.
+  error.clear();
+  diagnostics_directory = user_root / "diagnostics";
+  std::filesystem::create_directories(diagnostics_directory, error);
+  if (error) diagnostics_directory = documents;
+  stderr_location = documents / "XOWUE2iOS-stderr.log";
+  if (diagnostics_directory != documents) {
+    const auto target = diagnostics_directory / stderr_location.filename();
+    error.clear();
+    std::filesystem::rename(stderr_location, target, error);
+    if (!error) stderr_location = target;
+    error.clear();
+    std::filesystem::rename(documents / "XOWUE2iOS-Launcher.log",
+                            diagnostics_directory / "XOWUE2iOS-Launcher.log", error);
+  }
   error.clear();
   std::filesystem::create_directories(cache_root, error);
   PreparePersistentWolverineShaderCache(
@@ -2513,7 +2544,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   }
   // Keep the last play session until the user actually starts another.
   {
-    std::ofstream fresh_log(documents / "XOWUE2iOS-Launcher.log",
+    std::ofstream fresh_log(diagnostics_directory / "XOWUE2iOS-Launcher.log",
                             std::ios::out | std::ios::trunc);
     if (!fresh_log) {
       std::fprintf(stderr, "XOWUE2iOS: could not truncate the previous log\n");
@@ -2534,30 +2565,40 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // resolution selected in Settings is loaded before this hook and is kept.
   error.clear();
   const bool fresh_config = !std::filesystem::exists(paths.config_path, error) || error;
-  // Back up the old preferences only once. Do not touch the user's game,
-  // saves, shader storage, input mapping or later manual quality choices.
-  auto backup = paths.config_path;
-  backup += ".pre73.bak";
+  // A build 75 recovery backup is the one-time migration marker. Keep it
+  // intact in diagnostics. Fresh installations no longer generate one.
+  auto legacy = paths.config_path;
+  legacy += ".pre73.bak";
+  const auto backup = diagnostics_directory / "xowue2ios.toml.pre73.bak";
   error.clear();
-  const bool migrated = !fresh_config && std::filesystem::copy_file(
-      paths.config_path, backup, std::filesystem::copy_options::none, error);
-  if (fresh_config || migrated) {
-    REXCVAR_SET(xowue2ios_guest_fps_cap, 30.0);
+  const bool initial_upgrade = !std::filesystem::exists(backup, error) && !error &&
+      std::filesystem::is_regular_file(legacy, error) && !error;
+  if (initial_upgrade && legacy != backup) {
+    error.clear();
+    std::filesystem::rename(legacy, backup, error);
+  }
+  const bool legacy_full_hd = REXCVAR_GET(resolution_scale) == 2 &&
+      REXCVAR_GET(xowue2ios_scene_percent) == 75 && g_wolverine_startup_present_effect == "fsr";
+  if (fresh_config || (initial_upgrade && legacy_full_hd && !error)) {
     REXCVAR_SET(resolution_scale, 1);
     REXCVAR_SET(draw_resolution_scale_x, 1);
     REXCVAR_SET(draw_resolution_scale_y, 1);
-    REXCVAR_SET(video_mode_width,1280);
-    REXCVAR_SET(video_mode_height,720);
-    if (fresh_config) REXCVAR_SET(touch_opacity, 0.90);
     REXCVAR_SET(xowue2ios_scene_percent, 100);
-    REXCVAR_SET(xowue2ios_cooperative_wait, false);
-    for (auto key : {"xowue2ios_batch_pass_uploads", "vulkan_deferred_resolve_clears",
-                     "vulkan_push_constants_descriptors", "vulkan_reuse_transient_texture_descriptors",
-                     "vulkan_reuse_unchanged_draw_bindings", "vulkan_skip_inert_no_pixel_draws"})
-      rex::cvar::SetFlagByName(key, "false");
+    if (fresh_config) {
+      REXCVAR_SET(xowue2ios_guest_fps_cap, 30.0);
+      REXCVAR_SET(video_mode_width,1280);
+      REXCVAR_SET(video_mode_height,720);
+      REXCVAR_SET(touch_opacity, 0.90);
+      REXCVAR_SET(xowue2ios_cooperative_wait, false);
+      for (auto key : {"xowue2ios_batch_pass_uploads", "vulkan_deferred_resolve_clears",
+                       "vulkan_push_constants_descriptors", "vulkan_reuse_transient_texture_descriptors",
+                       "vulkan_reuse_unchanged_draw_bindings", "vulkan_skip_inert_no_pixel_draws"})
+        rex::cvar::SetFlagByName(key, "false");
+    } else {
+      rex::cvar::SetFlagByName("xowue2ios_fsr_output_limit", "1080");
+      g_wolverine_startup_fsr_limit = 1080;
+    }
     rex::ui::SaveSimpleSettingsConfig(paths.config_path);
-    if (fresh_config)
-      std::filesystem::copy_file(paths.config_path, backup, std::filesystem::copy_options::none, error);
   }
 
   REXCVAR_SET(touch_controls, true);
@@ -2577,7 +2618,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   // The iOS SDK fork supplied a Skate 3 log path in its default argument list.
   // Override it before ReXGlue initializes logging so every session writes a
   // Wolverine-named log in the app's Files-visible Documents folder.
-  REXCVAR_SET(log_file, (documents / "XOWUE2iOS-Launcher.log").string());
+  REXCVAR_SET(log_file, (diagnostics_directory / "XOWUE2iOS-Launcher.log").string());
 }
 
 std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
@@ -2629,7 +2670,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
         const auto docs = DocumentsDirectory();
         std::error_code rename_error;
         if (!docs.empty()) {
-          std::filesystem::rename(docs / "XOWUE2iOS-Launcher.log", docs / "XOWUE2iOS.log", rename_error);
+          std::filesystem::rename(diagnostics_directory / "XOWUE2iOS-Launcher.log", docs / "XOWUE2iOS.log", rename_error);
           if (rename_error) REXLOG_WARN("Logan session log rename: {}", rename_error.message());
         }
         PublishEnginePreferences(true);
