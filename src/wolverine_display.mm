@@ -18,6 +18,10 @@ std::atomic<uint32_t> pending_window{0};
 CADisplayLink* g_wolverine_display_link = nil;
 // Only accessed on the main thread.
 double last_paint_tick = 0.0;
+logan::HalfRateClock half_rate;
+bool UseHalfRate(double p) {
+  return paint_rate.load(std::memory_order_relaxed) == 30.0 && std::abs(p*60.0-1.0)<.025;
+}
 std::atomic<uint64_t> published{0};
 std::atomic<uint64_t> dispatched{0};
 }
@@ -33,7 +37,7 @@ extern "C" bool xowue2ios_defer_paint(uint32_t window_id) {
   // The presenter and SDL already coalesce queued events. A new game
   // image need not wait for an extra display tick before it can reach FIFO.
   const auto serial = published.load(std::memory_order_acquire);
-  if (!xowue2ios_editing_layout() &&
+  if (!UseHalfRate(period.load(std::memory_order_relaxed)) && !xowue2ios_editing_layout() &&
       dispatched.exchange(serial, std::memory_order_acq_rel) != serial) return false;
   const double age = CACurrentMediaTime() - stamp.load(std::memory_order_acquire);
   if (age < 0.0 || age > 0.15) return false;
@@ -76,11 +80,16 @@ extern "C" void xowue2ios_display_set_paint_rate(double fps) {
     // The guest already has a cap. A new mailbox image must be eligible
     // on the very next refresh, even if a HUD-only paint just happened.
     const uint64_t serial = published.load(std::memory_order_acquire);
-    if ((!editing && serial != dispatched.load(std::memory_order_acquire)) || last_paint_tick == 0.0 ||
-        target - last_paint_tick >= interval - p * 0.25) {
+    const bool paced = !editing && UseHalfRate(p);
+    if (!paced) half_rate = {};
+    const bool due = paced ? half_rate.Due(target,p) :
+        ((!editing && serial != dispatched.load(std::memory_order_acquire)) || last_paint_tick == 0.0 ||
+         target - last_paint_tick >= interval - p * 0.25);
+    if (due) {
       const uint32_t window = pending_window.exchange(0, std::memory_order_acq_rel);
       if (window) {
         if (xowue2ios_post_paint_event(window)) {
+          if (paced) half_rate.Sent(target,p);
           dispatched = serial;
           last_paint_tick = target;
         } else {
@@ -106,6 +115,7 @@ extern "C" void xowue2ios_display_start() {
     g_wolverine_display_link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
     g_wolverine_display_link.preferredFrameRateRange = CAFrameRateRangeMake(60,60,60);
     last_paint_tick = 0.0;
+    half_rate = {};
     paint_clock_active.store(true, std::memory_order_release);
     [g_wolverine_display_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     REXLOG_INFO("Wolverine display: requested 60 Hz for 30/60 FPS modes");
@@ -153,11 +163,11 @@ void RefreshLoading() {
   phase_label.text = @"Lendo o cache gráfico";
   count_label.text = @"Verificando os arquivos da sessão";
   if (phase == replay.Translating) {
-    phase_label.text = @"Preparando shaders";
+    phase_label.text = @"Preparando shaders conhecidos";
     count_label.text = [NSString stringWithFormat:@"%llu de %llu traduções",
         (unsigned long long)replay.translated.load(),(unsigned long long)replay.shaders.load()];
   } else if (phase >= replay.Creating) {
-    phase_label.text = phase == replay.Creating ? @"Preparando pipelines" :
+    phase_label.text = phase == replay.Creating ? @"Preparando pipelines conhecidos" :
                        phase == replay.Saving ? @"Salvando o cache gráfico" :
                        @"Aguardando o primeiro quadro";
     count_label.text = total ? [NSString stringWithFormat:@"%llu de %llu pipelines processados",
@@ -166,6 +176,10 @@ void RefreshLoading() {
     if (!total && phase >= replay.Creating) percent_label.text = @"—";
   }
 }
+}
+extern "C" uint64_t xowue2ios_prepared_pipelines() {
+  const auto done=replay.completed.load(), failed=replay.failed.load();
+  return done>=failed ? done-failed : 0;
 }
 extern "C" void xowue2ios_replay_stage(unsigned phase, uint64_t count) {
   if (phase == replay.Translating) replay.shaders.store(count);

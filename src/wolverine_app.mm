@@ -63,6 +63,16 @@ REXCVAR_DEFINE_BOOL(xowue2ios_simple_fps, true, "XOWUE2iOS",
     "Show only the number of unique presented frames per second")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 extern "C" int xowue2ios_display_fps();
+REXCVAR_DEFINE_BOOL(xowue2ios_parallel_pipelines, true, "XOWUE2iOS",
+    "Compile real pipelines concurrently and join before submitting")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+static std::atomic<uint64_t> logan_new_pipelines{0};
+static std::atomic<int> logan_live_cap{0}, logan_heat{0};
+static std::string logan_legacy_path;
+extern "C" const char* xowue2ios_old_shader_path() { return logan_legacy_path.c_str(); }
+extern "C" void xowue2ios_pso_count(uint64_t count) { logan_new_pipelines.store(count); }
+extern "C" uint64_t xowue2ios_prepared_pipelines();
+extern "C" bool xowue2ios_parallel_pso() { return REXCVAR_GET(xowue2ios_parallel_pipelines); }
 REXCVAR_DEFINE_BOOL(xowue2ios_auto_filter, false, "XOWUE2iOS",
     "Adapt FSR 1 to single-pass CAS under sustained scene pressure")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
@@ -1175,6 +1185,9 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     DrawLabel(draw,imgui_drawer()->ui_font_bold(),24*scale,
               {margin,top+6*scale},white,"Ajustes");
     const ImVec2 close_pos(screen.x-margin-88*scale,top);
+    if (DrawButton(draw,"##logan_guide",guide_ ? "Voltar" : "Guia",
+                   {close_pos.x-83*scale,top},{76*scale,40*scale},scale,guide_,false,true))
+      guide_=!guide_;
     if (DrawButton(draw,"##wolverine_settings_close","Concluir",close_pos,
                    {88*scale,40*scale},scale,true,false,true)) Toggle();
 
@@ -1221,9 +1234,11 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       content_width = screen.x - margin * 2.0f;
     }
 
-    DrawPage(draw, screen, content_min, content_width, margin, scale, landscape,
+    if (guide_) DrawGuide(draw, content_min, content_width, screen.y-(landscape?34.f:58.f)*scale-content_min.y,
+                          scale, card, white, gold);
+    else DrawPage(draw, screen, content_min, content_width, margin, scale, landscape,
              card, card_hover, line, muted, white, gold, red);
-    const char* footer = notice_.empty()
+    const char* footer = guide_ ? "Escolha uma aba para ver as dicas. Voltar abre os ajustes." : notice_.empty()
                              ? "As alterações são salvas automaticamente."
                              : notice_.c_str();
     Fit(draw,imgui_drawer()->ui_font(),11*scale,
@@ -1427,11 +1442,51 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
+  bool guide_ = false;
+  void DrawGuide(ImDrawList* draw, ImVec2 pos, float w, float h, float u,
+                 ImU32 card, ImU32 white, ImU32 gold) {
+    struct Tip { const char* title; const char* body; };
+    static constexpr Tip tips[5][3] = {
+      {
+        {"01   Fluidez", "Comece com 30 FPS, cena Auto e CAS. Para testar 60, mude só a meta. 120 exige um quadro a cada 8,3 ms. O calor pode reduzir o limite."},
+        {"02   Resolução 3D", "Auto reduz a cena de 720p até 540p quando pesa. Em 2× e 3× os buffers usam 4 e 9 vezes mais pixels. Vídeo do Xbox só informa um modo ao jogo."},
+        {"03   Filtro de saída", "Bilinear é leve. CAS realça detalhes. FSR amplia a imagem com mais trabalho na GPU. Auto troca FSR por CAS nas quedas. Reabra após mudar o filtro."}
+      },{
+        {"01   Toque", "A opacidade muda a transparência dos botões. Com o controle físico, use a engrenagem para abrir os ajustes."},
+        {"02   Personalizar", "Arraste com um dedo. Use dois dedos ou os sinais de menos e mais para mudar o tamanho. A grade é apenas uma referência."},
+        {"03   Restaurar", "Realinhar mantém tamanhos e botões ocultos. Salvar confirma. Cancelar volta ao último layout salvo. Restaurar HUD padrão redefine tudo."}
+      },{
+        {"01   Áudio", "Silenciar corta o som. O tamanho do buffer afeta o atraso do áudio. Aumente se ouvir cortes e reduza para ter resposta mais rápida."},
+        {"02   Vibração", "Escolha o destino do efeito. Se o controle não tiver motor, use o iPhone. Para economizar energia, desligue a vibração."},
+        {"03   Intensidade", "A porcentagem regula a força dos efeitos enviados pelo jogo. Ela não altera o volume do áudio."}
+      },{
+        {"01   Contador", "Simples conta imagens diferentes enviadas à tela. Técnico detalha os tempos. Mesmo com média de 30 FPS, intervalos acima de 33 ms podem gerar saltos."},
+        {"02   Preparação", "O app prepara o cache conhecido antes do primeiro quadro. Uma área inédita pode exigir novos pipelines, combinações de shaders e estados de desenho."},
+        {"03   Compilação paralela", "Prepara combinações novas em conjunto. O quadro espera todas ficarem prontas. Desative para comparar com o modo sequencial. Preserve a pasta shader_cache."}
+      },{
+        {"01   Testes gráficos", "Transferências e limpezas agrupadas reduzem operações repetidas. Aceleração Vulkan reutiliza dados. Se aparecerem defeitos, desative uma opção por vez."},
+        {"02   CPU e GPU", "Descritores diretos reduzem alocações. Espera da GPU dá pausas curtas à CPU e pode reduzir consumo. O teste MetalFX mede uma imagem separada do jogo."},
+        {"03   Modo seguro", "Restaura 720p, 30 FPS e ajustes conservadores. Use antes de iniciar se uma opção experimental causar problemas. Reabra para aplicar."}
+      }
+    };
+    const float row=(h-12*u)/3.f;
+    auto* font=imgui_drawer()->ui_font();
+    for(int i=0;i<3;++i) {
+      const auto& tip=tips[page_][i];
+      float y=pos.y+i*(row+6*u);
+      draw->AddRectFilled({pos.x,y},{pos.x+w,y+row},card,11*u);
+      Fit(draw,imgui_drawer()->ui_font_semibold(),14*u,{pos.x+13*u,y+8*u},w-26*u,gold,tip.title);
+      float size=14*u;
+      while(size>9*u && font->CalcTextSizeA(size,FLT_MAX,w-26*u,tip.body).y>row-33*u) size-=.25f*u;
+      draw->AddText(font,size,{pos.x+13*u,y+27*u},white,tip.body,nullptr,w-26*u);
+    }
+  }
+
   void DrawPage(ImDrawList* draw, ImVec2 screen, ImVec2 content_min,
                 float content_width, float margin, float scale, bool landscape,
                 ImU32 card, ImU32 card_hover, ImU32 line, ImU32 muted,
                 ImU32 white, ImU32 gold, ImU32 red) {
-    const int row_count = page_==1 ? 4 : page_==3 ? 3 : page_==4 ? 6 : 5;
+    const int row_count = page_==1 ? 4 : page_==3 ? 4 : page_==4 ? 6 : page_==0 ? 6 : 5;
     const float rows_y = content_min.y;
     const float available = screen.y-(landscape?34.f:58.f)*scale-rows_y;
     const float gap=(landscape?5.f:8.f)*scale;
@@ -1464,9 +1519,10 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       int selection = 4;
       for (int i=0; i<int(std::size(profiles)); ++i)
         if (profiles[i].percent==scene && profiles[i].scale==draw_factor && (!profiles[i].fsr || fsr_hd)) selection=i;
-      const char* detail = selection==0 ? "Varia entre 75 e 100% conforme o tempo de quadro." :
+      const char* detail = selection==0 ? "Reduz a resolução quando o quadro demora." :
           profiles[selection].fsr ? "Base 720p ampliada para 1080p pelo FSR 1." :
-          draw_factor>1 ? "Custo alto. A escala 2× usa buffers 1440p." :
+          draw_factor==3 ? "9× mais pixels nos buffers. Custo muito alto." :
+          draw_factor==2 ? "4× mais pixels nos buffers. Custo alto." :
           "Alvo da cena sobre base 720p. Trocar escala exige reinício.";
       DrawStepper(draw,row_pos(0),content_width,row_height,scale,"scene",
           "Resolução da cena",detail,profiles[selection].label,
@@ -1505,9 +1561,15 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       const int cap=int(REXCVAR_GET(xowue2ios_guest_fps_cap));
       const int cap_index=cap >= 120 ? 2 : cap >= 60 ? 1 : 0;
       static constexpr const char* rates[]={"30 FPS","60 FPS","120 FPS · Teste"};
+      const int effective = logan_live_cap.load();
+      const auto target_help = g_wolverine_guest_started && effective > 0
+          ? std::string(logan_heat.load()>=2 ? "Calor alto. Limite de " : "Limite ativo de ") +
+              std::to_string(effective)+" FPS"
+          : std::string(cap_index==2 ? "Experimental. Exige 8,3 ms por quadro." :
+                        cap_index==1 ? "Exige 16,7 ms por quadro. Maior consumo." :
+                                       "33,3 ms por quadro. Menor consumo.");
       DrawStepper(draw,row_pos(1),content_width,row_height,scale,"fps",
-          "Meta de quadros",cap_index==2 ? "ProMotion experimental. Sem interpolação." :
-          "A proteção térmica pode reduzir a meta.",rates[cap_index],
+          "Meta de quadros",target_help.c_str(),rates[cap_index],
           [this,cap_index](int dir) {
             const int chosen=std::clamp(cap_index+dir,0,HighRefreshAvailable()?2:1);
             if (SetCvar("xowue2ios_guest_fps_cap",std::to_string(30 << chosen)))
@@ -1568,6 +1630,19 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               notice_ = "Upscaling salvo. Reinicie o app.";
           }, card, line, muted, white, gold);
 
+      DrawAction(draw,row_pos(5),content_width,row_height,scale,
+          "##logan_stable","Perfil de fluidez",
+          g_wolverine_guest_started ? "Aplique no launcher antes de jogar." :
+          "Auto 540–720p, CAS e meta de 30 FPS.",false,[this] {
+            if (g_wolverine_guest_started) { notice_="Aplique antes de iniciar o jogo."; return; }
+            if (!SetCvar("resolution_scale","1") || !SetCvar("draw_resolution_scale_x","1") ||
+                !SetCvar("draw_resolution_scale_y","1") || !SetCvar("video_mode_width","1280") ||
+                !SetCvar("video_mode_height","720") || !SetCvar("xowue2ios_scene_percent","0") ||
+                !SetCvar("xowue2ios_guest_fps_cap","30") || !SetBool("xowue2ios_auto_filter",false) ||
+                !SetBool("xowue2ios_parallel_pipelines",true) || !SetCvar("present_effect","cas")) return;
+            PublishEnginePreferences(true);
+            notice_="Perfil salvo. Feche e reabra o app para aplicar.";
+          },card,line,muted,white,gold,red);
       // Vulkan binding reuse uses the SDK's validated shader/texture
       // identity guards. Inert draws must also lack depth/stencil/occlusion.
       const bool cache_available =
@@ -1582,7 +1657,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       DrawToggle(
           draw, row_pos(4), content_width, row_height, scale,
           "##wolverine_vulkan_optimization", "Aceleração Vulkan",
-          "Experimental. Desative se houver falhas gráficas.",
+          "Reutiliza dados de desenho. Teste com cautela.",
           optimized, cache_available,
           [this, cache_available, optimized] {
             if (!cache_available) return;
@@ -1608,7 +1683,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       const bool before_game = !g_wolverine_guest_started;
       DrawToggle(draw,row_pos(0),content_width,row_height,scale,
           "##wolverine_batch_uploads", "Transferências por passe",
-          before_game ? "Experimental: agrupa uploads sem cortar o passe."
+          before_game ? "Envia blocos juntos para reduzir cópias."
                       : "Encerre e reabra o app para mudar esta opção.",
           enabled, available && before_game,
           [this,enabled] {
@@ -1625,7 +1700,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         case 2: probe_desc="Teste aprovado: "+
             std::to_string(xowue2ios_metal_probe_gpu_ms()).substr(0,5)+" ms de GPU.";break;
         case 3: probe_desc="Teste falhou. Consulte o log da sessão.";break;
-        default:probe_desc="320x180 -> 640x360. Teste, não upscaling do jogo.";break;
+        default:probe_desc="Mede uma imagem de teste fora do jogo.";break;
       }
       if (!before_game) probe_desc="Disponível antes de iniciar o jogo.";
       DrawAction(draw,row_pos(1),content_width,row_height,scale,
@@ -1638,7 +1713,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
             }
             if(xowue2ios_metal_probe_status()==1) return;
             xowue2ios_metal_probe();
-            notice_="Teste MetalFX solicitado; resultado nesta tela e no log.";
+            notice_="Teste solicitado. Veja o resultado nesta tela.";
           },card,line,muted,white,gold,red);
 
       const bool clears_available = HasCvar("vulkan_deferred_resolve_clears");
@@ -1646,7 +1721,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::cvar::Query<bool>("vulkan_deferred_resolve_clears");
       DrawToggle(draw,row_pos(2),content_width,row_height,scale,
           "##wolverine_deferred_clears", "Limpezas de render target agrupadas",
-          before_game ? "Experimental: evita passes separados quando seguro."
+          before_game ? "Combina limpezas para reduzir trabalho da GPU."
                       : "Reabra o app para alterar.",
           clears_enabled, clears_available && before_game,
           [this,clears_enabled]{
@@ -1658,7 +1733,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           rex::cvar::Query<bool>("vulkan_push_constants_descriptors");
       DrawToggle(draw,row_pos(3),content_width,row_height,scale,
           "##wolverine_push_descriptors", "Descritores de constantes diretos",
-          before_game ? "Reduz alocação por draw; requer suporte do driver."
+          before_game ? "Reduz alocações a cada desenho."
                       : "Reabra o app para alterar.",
           push_enabled, push_available && before_game,
           [this,push_enabled] {
@@ -1674,6 +1749,9 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               return;
             }
             bool ok=SetBool("xowue2ios_batch_pass_uploads",false);
+            ok=SetBool("xowue2ios_parallel_pipelines",false)&&ok;
+            ok=SetBool("xowue2ios_auto_filter",false)&&ok;
+            ok=SetCvar("present_effect","cas")&&ok;
             ok=SetBool("vulkan_deferred_resolve_clears",false)&&ok;
             ok=SetBool("vulkan_push_constants_descriptors",false)&&ok;
             ok=SetBool("vulkan_reuse_transient_texture_descriptors",false)&&ok;
@@ -1831,6 +1909,15 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       return;
     }
 
+      const auto prepared=xowue2ios_prepared_pipelines();
+      const auto learned=logan_new_pipelines.load();
+      const auto summary = g_wolverine_guest_started ?
+          std::to_string(prepared)+" preparados · "+std::to_string(learned)+" novos na sessão" :
+          std::string("Cria pipelines novos em conjunto durante o jogo.");
+      DrawToggle(draw,row_pos(1),content_width,row_height,scale,
+          "##logan_parallel","Compilação paralela",summary.c_str(),xowue2ios_parallel_pso(),true,
+          [this]{SetBool("xowue2ios_parallel_pipelines",!xowue2ios_parallel_pso());},
+          card,line,muted,white,gold);
       const bool detail = rex::cvar::Query<bool>("show_fps_counter");
       const int meter = detail ? 2 : REXCVAR_GET(xowue2ios_simple_fps) ? 1 : 0;
       static constexpr const char* meters[] = {"Desligado", "Simples", "Técnico"};
@@ -1844,12 +1931,12 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               SetBool("xowue2ios_simple_fps",next==1);
           },card,line,muted,white,gold);
     DrawAction(
-        draw, row_pos(1), content_width, row_height, scale,
+        draw, row_pos(2), content_width, row_height, scale,
         "##wolverine_continue", "Continuar jogando",
         "Fecha os ajustes e retorna à tela atual.", false,
         [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
-        draw, row_pos(2), content_width, row_height, scale,
+        draw, row_pos(3), content_width, row_height, scale,
         "##wolverine_quit", "Encerrar sessão",
         "Fecha o port e retorna ao aplicativo que o iniciou.", true,
         [this] {
@@ -2139,6 +2226,8 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
   const double effective = thermal_cap > 0.0 ?
       (requested > 0.0 ? std::min(requested, thermal_cap) : thermal_cap) : requested;
   xowue2ios_loading_end();
+  logan_live_cap.store(int(effective), std::memory_order_relaxed);
+  logan_heat.store(state, std::memory_order_relaxed);
   xowue2ios_frame_sample(int(effective), state);
   xowue2ios_display_set_paint_rate(effective);
   return effective;
@@ -2196,6 +2285,7 @@ void WolverineApp::OnConfigurePaths(rex::PathConfig& paths) {
   }
   error.clear();
   std::filesystem::create_directories(cache_root, error);
+  logan_legacy_path = (previous_cache / "shaders" / "shareable").string();
   PreparePersistentWolverineShaderCache(
       previous_cache, cache_root);
   g_wolverine_data_audit = AuditAndBackupWolverineSaves(documents);

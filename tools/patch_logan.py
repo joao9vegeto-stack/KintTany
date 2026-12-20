@@ -381,6 +381,9 @@ if __name__ == "__main__":
     patch_sdk(sdk)
     patch_geometry(sdk)
     patch_geometry(sdk)
+    from patch_wolverine_parallel import apply as patch_parallel
+    patch_parallel(sdk)
+    patch_parallel(sdk)
     from patch_wolverine_hud import apply as patch_hud
     patch_hud(sdk)
     patch_hud(sdk)

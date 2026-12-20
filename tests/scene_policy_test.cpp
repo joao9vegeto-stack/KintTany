@@ -7,6 +7,18 @@ int main() {
   static_assert(Rate(30,60)==60 && Rate(60,120)==120 && Rate(24,60)==24);
   static_assert(Rate(0,120)==0 && Rate(60,30)==60);
   static_assert(Scene(-2)==100 && Scene(67)==67 && Scene(0)==0);
+  HalfRateClock grid;
+  constexpr double tick = 1./60;
+  for (int i=0;i<600;++i) {
+    double t=1+i*tick;
+    assert(grid.Due(t,tick)==(i%2==0));
+    if (i%2==0) grid.Sent(t,tick);
+  }
+  grid.Sent(11+tick,tick);
+  assert(grid.Due(11+2*tick,tick));
+  grid.Sent(16,tick);
+  assert(!grid.Due(16+tick,tick));
+  assert(grid.Due(16+2*tick,tick));
   PresentationRate meter;
   assert(meter.Read(0,400)==-1);
   for (int i=1; i<120; ++i) assert(meter.Read(i/120.,400+i/4)==-1);
