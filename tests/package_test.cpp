@@ -68,6 +68,10 @@ int main() {
   assert(ok.Restore(index,id) && ok.pixel==1 && ok.vertex==1 && ok.bytes==lib.bytes);
   fs::resize_file(index,50);
   assert(!broken.Restore(index,id) && broken.bytes.empty());
+  std::error_code ec;
+  fs::last_write_time(file,fs::last_write_time(file)+std::chrono::seconds(2),ec);
+  uint64_t modified=0;
+  assert(!ec && Discover(dir,HashForTests,modified).size()==1 && modified!=id);
   fs::remove_all(dir);
   std::vector<Item> states;
   for(unsigned i=1;i<=4;i++) {

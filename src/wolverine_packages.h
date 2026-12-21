@@ -217,7 +217,7 @@ inline std::vector<Source> Discover(const fs::path& root,Hash hash,uint64_t& key
     const auto time=fs::last_write_time(f.path,ec);
     if(ec) return {};
     meta+=f.path.lexically_relative(root).string()+"\n"+std::to_string(f.length)+"/"+
-          std::to_string(time.time_since_epoch().count())+"\n";
+          std::to_string(static_cast<uint64_t>(time.time_since_epoch().count()))+"\n";
   }
   key=hash(meta.data(),meta.size());
   return files;
