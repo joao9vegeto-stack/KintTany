@@ -19,6 +19,41 @@ int main() {
   grid.Sent(16,tick);
   assert(!grid.Due(16+tick,tick));
   assert(grid.Due(16+2*tick,tick));
+  // Duplicate HUD requests must not displace the next guest frame.
+  HalfRateClock late;
+  late.Sent(1,tick);
+  assert(!late.ShouldPaint(1+2*tick,tick,false,1));
+  assert(late.ShouldPaint(1+3*tick,tick,true,1));
+  late.Sent(1+3*tick,tick);
+  assert(late.ShouldPaint(1+4*tick,tick,true,1+3*tick));
+  assert(late.ShouldPaint(1+8*tick,tick,false,1+4*tick));
+  Watch clock;
+  clock.Observe(1,10,493,1000);
+  assert(clock.Rebase(72358,0,1012));
+  assert(!clock.Rebase(72359,0,1013));
+  clock.Observe(1,10,494,1200);
+  assert(!clock.Rebase(72359,0,6200));
+  assert(!clock.Rebase(72359,67000,6200));
+  assert(!clock.Rebase(20,0xfffffff0u,1201));
+  ProducerClock producer;
+  int64_t wake=1000000000;
+  assert(producer.Next(wake,30,1)==wake);
+  for (int i=0;i<3000;i++) {
+    const auto arrived=wake+(i%2?30000000:18000000);
+    auto next=producer.Next(arrived,30,1);
+    assert(next-wake==33333333);
+    wake=next;
+  }
+  wake+=300000000;
+  assert(producer.Next(wake,30,1)==wake);
+  assert(producer.Next(wake+1,60,1)==wake+1);
+  assert(producer.Next(wake+2,60,2)==wake+2);
+  assert(producer.Next(wake+3,120,2)==wake+3);
+  Governor backpressure;
+  for (int i=0;i<27;++i)backpressure.Sample(40,30,1,900,12);
+  assert(backpressure.percent==90);
+  for (int i=0;i<250;++i)backpressure.Sample(33.33,30,1,900);
+  assert(backpressure.percent==95);
   PresentationRate meter;
   assert(meter.Read(0,400)==-1);
   for (int i=1; i<120; ++i) assert(meter.Read(i/120.,400+i/4)==-1);

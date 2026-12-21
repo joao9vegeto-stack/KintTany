@@ -143,6 +143,11 @@ REXCVAR_DEFINE_INT32(xowue2ios_scene_percent, 100, "XOWUE2iOS",
     "UE3 screen percentage, zero selects adaptive quality").range(0,100);
 REXCVAR_DEFINE_BOOL(xowue2ios_cooperative_wait, false, "XOWUE2iOS",
     "Use bounded waits on sustained guest GPU polls");
+REXCVAR_DEFINE_BOOL(xowue2ios_sync_producer, true, "XOWUE2iOS",
+    "Pace at the guest frame boundary instead of blocking GPU commands")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+extern "C" bool xowue2ios_sync_enabled() { return REXCVAR_GET(xowue2ios_sync_producer); }
+extern "C" bool xowue2ios_producer_active();
 extern "C" void xowue2ios_engine_preferences(int, bool, int);
 extern "C" void xowue2ios_frame_sample(int, int);
 
@@ -1542,7 +1547,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                 float content_width, float margin, float scale, bool landscape,
                 ImU32 card, ImU32 card_hover, ImU32 line, ImU32 muted,
                 ImU32 white, ImU32 gold, ImU32 red) {
-    const int row_count = page_==1 ? 4 : page_==3 ? 5 : page_==4 ? 6 : page_==0 ? 6 : 5;
+    const int row_count = page_==1 ? 4 : page_==3 ? 6 : page_==4 ? 6 : page_==0 ? 6 : 5;
     const float rows_y = content_min.y;
     const float available = screen.y-(landscape?34.f:58.f)*scale-rows_y;
     const float gap=(landscape?5.f:8.f)*scale;
@@ -1695,6 +1700,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                 !SetCvar("draw_resolution_scale_y","1") || !SetCvar("video_mode_width","1280") ||
                 !SetCvar("video_mode_height","720") || !SetCvar("xowue2ios_scene_percent","0") ||
                 !SetCvar("xowue2ios_guest_fps_cap","30") || !SetBool("xowue2ios_auto_filter",false) ||
+                !SetBool("xowue2ios_sync_producer",true) || !SetBool("xowue2ios_cooperative_wait",true) ||
                 !SetBool("xowue2ios_parallel_pipelines",true) || !SetCvar("present_effect","cas")) return;
             PublishEnginePreferences(true);
             notice_="Perfil salvo. Feche e reabra o app para aplicar.";
@@ -1805,6 +1811,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               return;
             }
             bool ok=SetBool("xowue2ios_batch_pass_uploads",false);
+            ok=SetBool("xowue2ios_sync_producer",false)&&ok;
             ok=SetBool("xowue2ios_package_scan",false)&&ok;
             ok=SetBool("xowue2ios_parallel_pipelines",false)&&ok;
             ok=SetBool("xowue2ios_auto_filter",false)&&ok;
@@ -1974,6 +1981,12 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
           "##logan_packages","Buscar shaders antes de jogar",scan_help.c_str(),scan,!g_wolverine_guest_started,
           [this,scan]{if(!g_wolverine_guest_started) SetBool("xowue2ios_package_scan",!scan);},
           card,line,muted,white,gold);
+      const bool paced=xowue2ios_sync_enabled();
+      DrawToggle(draw,row_pos(3),content_width,row_height,scale,
+          "##logan_sync","Ritmo de quadros",paced ?
+          "Limita o jogo sem parar a fila da GPU." : "Usa o limitador antigo na fila da GPU.",
+          paced,true,[this,paced]{SetBool("xowue2ios_sync_producer",!paced);},
+          card,line,muted,white,gold);
       const auto prepared=xowue2ios_prepared_pipelines();
       const auto learned=logan_new_pipelines.load();
       const auto summary = g_wolverine_guest_started ?
@@ -1996,12 +2009,12 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               SetBool("xowue2ios_simple_fps",next==1);
           },card,line,muted,white,gold);
     DrawAction(
-        draw, row_pos(3), content_width, row_height, scale,
+        draw, row_pos(4), content_width, row_height, scale,
         "##wolverine_continue", "Continuar jogando",
         "Fecha os ajustes e retorna à tela atual.", false,
         [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
-        draw, row_pos(4), content_width, row_height, scale,
+        draw, row_pos(5), content_width, row_height, scale,
         "##wolverine_quit", "Encerrar sessão",
         "Fecha o port e retorna ao aplicativo que o iniciou.", true,
         [this] {
@@ -2295,7 +2308,9 @@ extern "C" double xowue2ios_effective_fps_cap(double requested) {
   logan_heat.store(state, std::memory_order_relaxed);
   xowue2ios_frame_sample(int(effective), state);
   xowue2ios_display_set_paint_rate(effective);
-  return effective;
+  // Only disable the old GPU sleep while VdSwap is actually ticking.
+  // The real limit is still used by the governor, display, HUD and thermal policy.
+  return xowue2ios_producer_active() ? 0. : effective;
 }
 
 extern "C" const char* xowue2ios_documents_directory() {
@@ -2507,6 +2522,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
           std::filesystem::rename(diagnostics_directory / "XOWUE2iOS-Launcher.log", docs / "XOWUE2iOS.log", rename_error);
           if (rename_error) REXLOG_WARN("Logan session log rename: {}", rename_error.message());
         }
+        rex::cvar::SetFlagByName("vulkan_present_timing_log","true");
         PublishEnginePreferences(true);
         g_wolverine_guest_started = true;
         xowue2ios_loading_begin();

@@ -373,12 +373,46 @@ void SharedMemory::LoganValidateGeometry(uint32_t start, uint32_t length, bool i
           '\n    if (shared_memory_) shared_memory_->LoganGeometryFrame();')
 
 
+def patch_pacing(root):
+    def after(file,anchor,code):
+        p=root/file
+        s=p.read_text()
+        if s.count(anchor+code)==1: return
+        if s.count(anchor)!=1: raise RuntimeError('Frame pacing SDK drift: '+anchor)
+        p.write_text(s.replace(anchor,anchor+code))
+    video="src/kernel/xboxkrnl/xboxkrnl_video.cpp"
+    after(video,'#include <rex/ui/flags.h>',"""
+#include <rex/platform.h>
+#if REX_PLATFORM_IOS
+extern "C" void xowue2ios_swap_boundary();
+#endif""")
+    after(video,'  rex::system::GuestPauseCheckpoint();',"""
+#if REX_PLATFORM_IOS
+  xowue2ios_swap_boundary();
+#endif""")
+    vk="src/graphics/vulkan/command_processor.cpp"
+    after(vk,'#include <rex/graphics/vulkan/command_processor.h>',"""
+extern "C" void xowue2ios_frame_slot_wait(int64_t);""")
+    after(vk,'        rex::perf::CounterId::kCpuD3D12BeginSubmissionFenceUs);',"""
+#if REX_PLATFORM_IOS
+    const bool logan_wait_slot = is_opening_frame && await_submission > submission_completed_;
+    const auto logan_before_slot = logan_wait_slot ? std::chrono::steady_clock::now()
+                                                  : std::chrono::steady_clock::time_point{};
+#endif""")
+    after(vk,'    CheckSubmissionFenceAndDeviceLoss(await_submission);',"""
+#if REX_PLATFORM_IOS
+    if (logan_wait_slot) xowue2ios_frame_slot_wait(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now()-logan_before_slot).count());
+#endif""")
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path, required=True)
     sdk = parser.parse_args().sdk
     patch_sdk(sdk)
     patch_sdk(sdk)
+    patch_pacing(sdk)
+    patch_pacing(sdk)
     patch_geometry(sdk)
     patch_geometry(sdk)
     from patch_wolverine_parallel import apply as patch_parallel

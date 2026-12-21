@@ -29,6 +29,11 @@ struct HalfRateClock {
   bool Due(double target, double refresh) const {
     return next == 0 || target + refresh * .25 >= next;
   }
+  // Do not spend a scene slot on the previous image if a frame is late.
+  // Allow a low-rate HUD refresh even if the game completely stops.
+  bool ShouldPaint(double target,double refresh,bool fresh,double last) const {
+    return Due(target,refresh) && (fresh || !last || target-last>=3.75*refresh);
+  }
   void Sent(double target, double refresh) {
     if (next == 0 || target - next > refresh * 1.25) next = target;
     next += 2 * refresh;

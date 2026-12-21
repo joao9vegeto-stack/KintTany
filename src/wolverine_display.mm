@@ -35,6 +35,7 @@ std::atomic<uint64_t> published{0};
 std::atomic<uint64_t> dispatched{0};
 }
 extern "C" bool xowue2ios_editing_layout();
+extern "C" bool xowue2ios_sync_enabled();
 extern "C" void xowue2ios_new_output() {
   published.fetch_add(1, std::memory_order_release);
 }
@@ -91,14 +92,18 @@ extern "C" void xowue2ios_display_set_paint_rate(double fps) {
     const uint64_t serial = published.load(std::memory_order_acquire);
     const bool paced = !editing && UseHalfRate(p);
     if (!paced) half_rate = {};
-    const bool due = paced ? half_rate.Due(target,p) :
+    const bool fresh=serial!=dispatched.load(std::memory_order_acquire);
+    const bool sync= paced && xowue2ios_sync_enabled();
+    const bool due = sync ? half_rate.ShouldPaint(target,p,fresh,last_paint_tick) :
+        paced ? half_rate.Due(target,p) :
         ((!editing && serial != dispatched.load(std::memory_order_acquire)) || last_paint_tick == 0.0 ||
          target - last_paint_tick >= interval - p * 0.25);
     if (due) {
       const uint32_t window = pending_window.exchange(0, std::memory_order_acq_rel);
       if (window) {
         if (xowue2ios_post_paint_event(window)) {
-          if (paced) half_rate.Sent(target,p);
+          // Leave the next tick available for a real image after HUD-only work.
+          if (paced && (!sync || fresh)) half_rate.Sent(target,p);
           dispatched = serial;
           last_paint_tick = target;
         } else {

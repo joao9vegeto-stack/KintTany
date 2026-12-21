@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <string_view>
 #include "wolverine_policy.h"
 
@@ -55,12 +56,54 @@ extern "C" bool xowue2ios_filter_pressure() {
   return filter_pressure.load(std::memory_order_relaxed);
 }
 extern "C" bool xowue2ios_editing_layout();
+extern "C" bool xowue2ios_gpu_foreground();
+extern "C" uint64_t xowue2ios_lifecycle_epoch();
+extern "C" bool xowue2ios_sync_enabled();
+namespace {
+std::atomic<int64_t> producer_until{0};
+std::atomic<uint64_t> producer_calls{0}, producer_us{0};
+thread_local double fence_delay_ms=0;
+}
+extern "C" void xowue2ios_frame_slot_wait(int64_t us) {
+  fence_delay_ms+=double(us)/1000.;
+}
+extern "C" bool xowue2ios_producer_active() {
+  return xowue2ios_sync_enabled() && producer_until.load(std::memory_order_acquire)>SteadyMs();
+}
+// Throttle the producer before it writes its next swap packet. The command
+// processor can continue retiring earlier draws, read pointers and fences.
+extern "C" void xowue2ios_swap_boundary() {
+  static thread_local logan::ProducerClock grid;
+  if(!xowue2ios_sync_enabled() || !xowue2ios_gpu_foreground()) {
+    grid={};
+    producer_until.store(0);
+    return;
+  }
+  const auto now=Clock::now();
+  const int fps=effective.load(std::memory_order_relaxed);
+  const int64_t ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+  const auto deadline=grid.Next(ns,fps,xowue2ios_lifecycle_epoch());
+  producer_until.store(ns/1000000+250,std::memory_order_release);
+  producer_calls.fetch_add(1,std::memory_order_relaxed);
+  if(deadline>ns) {
+    std::this_thread::sleep_until(now+std::chrono::nanoseconds(deadline-ns));
+    producer_us.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
+        Clock::now()-now).count(),std::memory_order_relaxed);
+  }
+}
 extern "C" void xowue2ios_frame_sample(int fps, int heat) {
   static thread_local logan::FilterGovernor filter;
   static thread_local logan::Governor governor;
   static thread_local auto previous = Clock::now(), report = previous;
   static thread_local uint64_t before = 0;
   const auto now = Clock::now();
+  const double wait_ms=fence_delay_ms;
+  fence_delay_ms=0;
+  static thread_local double worst=0,total_wait=0;
+  static thread_local unsigned waits=0;
+  total_wait+=wait_ms;
+  worst=std::max(worst,wait_ms);
+  waits+=wait_ms>=2.;
   const auto count = rex_diag_cp_draws.load(std::memory_order_relaxed);
   const auto draws = count >= before ? count - before : 0;
   // The diagnostic counter is exchanged with zero every 30s.
@@ -85,7 +128,7 @@ extern "C" void xowue2ios_frame_sample(int fps, int heat) {
   const auto scene_draws = xowue2ios_editing_layout() ? 0 : draws;
   filter_pressure.store(filter.Sample(ms, fps, heat, scene_draws), std::memory_order_relaxed);
   if (mode.load() == 0) {
-    automatic.store(governor.Sample(ms, fps, heat, scene_draws));
+    automatic.store(governor.Sample(ms, fps, heat, scene_draws,wait_ms));
   } else {
     governor = {};
     automatic.store(100);
@@ -93,6 +136,10 @@ extern "C" void xowue2ios_frame_sample(int fps, int heat) {
   previous = now;
   if (now-report >= std::chrono::seconds(10)) {
     report = now;
+    REXLOG_INFO("Logan queue: producer_frames={} producer_sleep_ms={} slot_waits_2ms={} slot_sum_ms={:.2f} slot_max_ms={:.2f}",
+        producer_calls.exchange(0),producer_us.exchange(0)/1000,waits,total_wait,worst);
+    worst=total_wait=0;
+    waits=0;
     REXLOG_INFO("Logan pacing: limit={} interval={} scene_option={} auto={} poll_sleeps={} early_wakes={}",
         fps, xowue2ios_swap_interval(), mode.load(), automatic.load(), naps.exchange(0), wakes.exchange(0));
   }
@@ -130,7 +177,7 @@ REX_HOOK_RAW(sub_82B45838) {
       // Preserve elapsed wall time. Only one correction per progress epoch.
       REX_STORE_U32(block+12,stamp-uint32_t(ms-watchdog.start));
       if(corrections.fetch_add(1)<8)
-        REXLOG_WARN("Logan watchdog clock regressed: start={} current={} elapsed_ms={}",
+        REXLOG_WARN("Logan watchdog origin repaired: start={} current={} elapsed_ms={}",
                     origin,stamp,ms-watchdog.start);
     }
   }
