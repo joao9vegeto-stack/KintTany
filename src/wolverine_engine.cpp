@@ -29,6 +29,10 @@ int64_t SteadyMs() {
 }
 std::mutex wait_mutex;
 std::condition_variable progress;
+thread_local logan::Watch watchdog;
+thread_local uint32_t watch_current=0,watch_previous=0;
+thread_local uint64_t watch_epoch=0;
+std::atomic<unsigned> corrections{0};
 constexpr uint32_t settings = 0x836015DCu;
 }
 
@@ -96,20 +100,41 @@ extern "C" void xowue2ios_frame_sample(int fps, int heat) {
 
 // Events only wake waiters. The next original poll decides if its fence is done.
 extern "C" void xowue2ios_gpu_progress() {
-  completed.fetch_add(1, std::memory_order_release);
-  if (waiting.load(std::memory_order_acquire)) {
+  completed.fetch_add(1, std::memory_order_seq_cst);
+  if (waiting.load(std::memory_order_seq_cst)) {
     std::lock_guard<std::mutex> guard(wait_mutex);
     progress.notify_all();
   }
 }
 REX_EXTERN(__imp__sub_82B45838);
 REX_HOOK_RAW(sub_82B45838) {
-  if (!cooperative.load() || !boot_complete.load()) {
-    __imp__sub_82B45838(ctx, base);
-    return;
+  // Verified against the pinned BlockOnFence and spin callback. r3 points
+  // to the blocker, +8 is the last observed progress, +12 its clock origin,
+  // +16 the requested fence. Never write either fence or force a poll result.
+  const uint32_t block=ctx.r3.u32;
+  const uint32_t thread=REX_LOAD_U32(ctx.r13.u32+256);
+  const auto epoch=completed.load(std::memory_order_acquire);
+  if(block && thread) {
+    const uint32_t progress_word=REX_LOAD_U32(block+8);
+    const uint32_t token=REX_LOAD_U32(block+16);
+    const uint32_t stamp=REX_LOAD_U32(thread+88);
+    const uint32_t origin=REX_LOAD_U32(block+12);
+    const auto ms=SteadyMs();
+    watchdog.Observe(block,token,progress_word,ms);
+    watch_current=stamp; watch_previous=origin; watch_epoch=epoch;
+    if (watchdog.corrected && ms-watchdog.start>=5000 && stamp-origin<5000) {
+      // A frozen guest time sample may not extend the original watchdog.
+      REX_STORE_U32(block+12,stamp-5000u);
+      watchdog.corrected=false;
+    } else if (watchdog.Rebase(stamp,origin,ms)) {
+      // Preserve elapsed wall time. Only one correction per progress epoch.
+      REX_STORE_U32(block+12,stamp-uint32_t(ms-watchdog.start));
+      if(corrections.fetch_add(1)<8)
+        REXLOG_WARN("Logan watchdog clock regressed: start={} current={} elapsed_ms={}",
+                    origin,stamp,ms-watchdog.start);
+    }
   }
-  static thread_local unsigned spins = 0;
-  const auto epoch = completed.load(std::memory_order_acquire);
+  static thread_local unsigned spins=0;
   __imp__sub_82B45838(ctx, base);
   if (ctx.r3.u32 != 1 || !cooperative.load(std::memory_order_relaxed)) {
     spins = 0;
@@ -118,13 +143,30 @@ REX_HOOK_RAW(sub_82B45838) {
   if (++spins < 12) return;
   spins = 0;
   std::unique_lock<std::mutex> lock(wait_mutex);
-  if (epoch != completed.load(std::memory_order_acquire)) return;
+  // Publish the waiter BEFORE the epoch recheck. Otherwise a completion
+  // between those operations can leave this thread asleep for a full timeout.
   waiting.fetch_add(1);
+  if (epoch != completed.load(std::memory_order_seq_cst)) {
+    waiting.fetch_sub(1);
+    return;
+  }
   naps.fetch_add(1, std::memory_order_relaxed);
   if (progress.wait_for(lock, std::chrono::microseconds(100), [epoch] {
         return completed.load(std::memory_order_acquire) != epoch;
       })) wakes.fetch_add(1, std::memory_order_relaxed);
   waiting.fetch_sub(1);
+}
+
+// Original diagnostic is preserved, including real watchdog timeouts.
+REX_EXTERN(__imp__sub_82B53FA8);
+REX_HOOK_RAW(sub_82B53FA8) {
+  const auto now=SteadyMs();
+  const auto epoch=completed.load();
+  REXLOG_WARN("Logan watchdog entry: device={:08X} clock={} origin={} delta={} observed_ms={} progress={} events={}",
+              ctx.r3.u32, watch_current, watch_previous, uint32_t(watch_current-watch_previous),
+              watchdog.block ? now-watchdog.start : -1, watchdog.fence, epoch-watch_epoch);
+  __imp__sub_82B53FA8(ctx,base);
+  REXLOG_WARN("Logan watchdog exit: diagnostic_ms={} events={}",SteadyMs()-now,completed.load()-epoch);
 }
 
 REX_EXTERN(__imp__sub_82424940);

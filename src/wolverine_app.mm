@@ -9,6 +9,9 @@
 #include <dispatch/dispatch.h>
 #include <imgui.h>
 #include <rex/cvar.h>
+extern "C" uint64_t xowue2ios_shader_hash(const void*,size_t);
+#include <rex/system/lzx.h>
+#include "wolverine_packages.h"
 #include <rex/graphics/flags.h>
 #include <rex/graphics/graphics_system.h>
 #include <rex/input/touch_input_driver.h>
@@ -68,7 +71,60 @@ REXCVAR_DEFINE_BOOL(xowue2ios_parallel_pipelines, true, "XOWUE2iOS",
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 static std::atomic<uint64_t> logan_new_pipelines{0};
 static std::atomic<int> logan_live_cap{0}, logan_heat{0};
+REXCVAR_DEFINE_BOOL(xowue2ios_package_scan, true, "XOWUE2iOS",
+    "Index CookedXenon before startup and warm compatible raster states");
 static std::string logan_legacy_path;
+extern "C" void xowue2ios_scan_status(uint64_t,uint64_t,uint64_t);
+static std::atomic<bool> logan_cancel_scan{false};
+static std::atomic<unsigned> logan_package_count{0};
+static std::unique_ptr<logan::packages::Library> logan_library;
+
+// Only before resume(). GPU storage initialization consumes this one-shot
+// handoff in queue order. Game data is never packaged in the application.
+static void PreparePackages(const std::filesystem::path& game,
+                            const std::filesystem::path& root) {
+  using namespace logan::packages;
+  const auto started=std::chrono::steady_clock::now();
+  auto hash=&xowue2ios_shader_hash;
+  uint64_t key=0;
+  auto files=Discover(game,hash,key);
+  if (files.empty()) { REXLOG_WARN("Logan scan: no .xxx packages found");return; }
+  auto index=std::make_unique<Library>(hash);
+  const auto file=root/"41560816.packages-v1";
+  std::error_code ec;
+  std::filesystem::create_directories(root,ec);
+  if (!index->Restore(file,key)) {
+    Scanner scanner(*index,[](Bytes in,std::span<uint8_t> out,unsigned window) {
+      return lzx_decompress(in.data(),in.size(),out.data(),out.size(),1u<<window,nullptr,0)==0;
+    });
+    xowue2ios_scan_status(0,files.size(),0);
+    for (const auto& src:files) {
+      if (logan_cancel_scan.load()) return;
+      scanner.File(src.path,src.length);
+      xowue2ios_scan_status(++index->files,files.size(),index->seen.size());
+      if(index->full) break;
+    }
+    if(!index->Save(file,key))
+      REXLOG_WARN("Logan scan: no persistent index written, limited={}",index->full);
+  }
+  logan_package_count=index->vertex+index->pixel;
+  REXLOG_INFO("Logan scan: cached={} files={} scanned={} streams={} invalid_blocks={} vertex={} pixel={} bytes={} ms={}",
+      index->cached,files.size(),index->files,index->streams,index->bad,index->vertex,index->pixel,index->bytes.size(),
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count());
+  logan_library=std::move(index);
+}
+extern "C" bool xowue2ios_packages(void* owner,
+    void (*load)(void*,bool,const uint32_t*,uint32_t)) {
+  auto library=std::move(logan_library);
+  if(!library) return false;
+  std::vector<uint32_t> aligned;
+  return library->Visit([&](logan::packages::Record r,const uint8_t* data){
+    aligned.resize(r.size/4);
+    std::memcpy(aligned.data(),data,r.size);
+    load(owner,r.stage==1,aligned.data(),uint32_t(aligned.size()));
+  });
+}
+
 extern "C" const char* xowue2ios_old_shader_path() { return logan_legacy_path.c_str(); }
 extern "C" void xowue2ios_pso_count(uint64_t count) { logan_new_pipelines.store(count); }
 extern "C" uint64_t xowue2ios_prepared_pipelines();
@@ -1461,7 +1517,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
         {"03   Intensidade", "A porcentagem regula a força dos efeitos enviados pelo jogo. Ela não altera o volume do áudio."}
       },{
         {"01   Contador", "Simples conta imagens diferentes enviadas à tela. Técnico detalha os tempos. Mesmo com média de 30 FPS, intervalos acima de 33 ms podem gerar saltos."},
-        {"02   Preparação", "O app prepara o cache conhecido antes do primeiro quadro. Uma área inédita pode exigir novos pipelines, combinações de shaders e estados de desenho."},
+        {"02   Preparação", "A busca lê os pacotes na primeira vez e guarda um índice. O Vulkan prepara combinações conhecidas. Uma área nova ainda pode exigir outras."},
         {"03   Compilação paralela", "Prepara combinações novas em conjunto. O quadro espera todas ficarem prontas. Desative para comparar com o modo sequencial. Preserve a pasta shader_cache."}
       },{
         {"01   Testes gráficos", "Transferências e limpezas agrupadas reduzem operações repetidas. Aceleração Vulkan reutiliza dados. Se aparecerem defeitos, desative uma opção por vez."},
@@ -1486,7 +1542,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
                 float content_width, float margin, float scale, bool landscape,
                 ImU32 card, ImU32 card_hover, ImU32 line, ImU32 muted,
                 ImU32 white, ImU32 gold, ImU32 red) {
-    const int row_count = page_==1 ? 4 : page_==3 ? 4 : page_==4 ? 6 : page_==0 ? 6 : 5;
+    const int row_count = page_==1 ? 4 : page_==3 ? 5 : page_==4 ? 6 : page_==0 ? 6 : 5;
     const float rows_y = content_min.y;
     const float available = screen.y-(landscape?34.f:58.f)*scale-rows_y;
     const float gap=(landscape?5.f:8.f)*scale;
@@ -1749,6 +1805,7 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               return;
             }
             bool ok=SetBool("xowue2ios_batch_pass_uploads",false);
+            ok=SetBool("xowue2ios_package_scan",false)&&ok;
             ok=SetBool("xowue2ios_parallel_pipelines",false)&&ok;
             ok=SetBool("xowue2ios_auto_filter",false)&&ok;
             ok=SetCvar("present_effect","cas")&&ok;
@@ -1909,6 +1966,14 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
       return;
     }
 
+      const bool scan=REXCVAR_GET(xowue2ios_package_scan);
+      auto scan_help=g_wolverine_guest_started ?
+          std::to_string(logan_package_count.load())+" shaders indexados nos pacotes" :
+          std::string("Lê os arquivos do jogo uma vez. Pode levar minutos.");
+      DrawToggle(draw,row_pos(2),content_width,row_height,scale,
+          "##logan_packages","Buscar shaders antes de jogar",scan_help.c_str(),scan,!g_wolverine_guest_started,
+          [this,scan]{if(!g_wolverine_guest_started) SetBool("xowue2ios_package_scan",!scan);},
+          card,line,muted,white,gold);
       const auto prepared=xowue2ios_prepared_pipelines();
       const auto learned=logan_new_pipelines.load();
       const auto summary = g_wolverine_guest_started ?
@@ -1931,12 +1996,12 @@ class WolverineSettingsDialog final : public rex::ui::ImGuiDialog {
               SetBool("xowue2ios_simple_fps",next==1);
           },card,line,muted,white,gold);
     DrawAction(
-        draw, row_pos(2), content_width, row_height, scale,
+        draw, row_pos(3), content_width, row_height, scale,
         "##wolverine_continue", "Continuar jogando",
         "Fecha os ajustes e retorna à tela atual.", false,
         [this] { Toggle(); }, card_hover, line, muted, white, gold, red);
     DrawAction(
-        draw, row_pos(3), content_width, row_height, scale,
+        draw, row_pos(4), content_width, row_height, scale,
         "##wolverine_quit", "Encerrar sessão",
         "Fecha o port e retorna ao aplicativo que o iniciou.", true,
         [this] {
@@ -2500,9 +2565,27 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
                            REXCVAR_GET(vulkan_reuse_transient_texture_descriptors),
                            REXCVAR_GET(vulkan_reuse_unchanged_draw_bindings),
                            REXCVAR_GET(vulkan_skip_inert_no_pixel_draws));
-              if (resume) {
+              if (!resume) return;
+              if (!REXCVAR_GET(xowue2ios_package_scan)) {
                 resume(std::move(paths));
+                return;
               }
+              const auto game=paths.game_data_root;
+              const auto root=DocumentsDirectory()/"user"/"shader_cache";
+              auto start=std::make_shared<std::function<void()>>(
+                  [resume=std::move(resume), paths=std::move(paths)]() mutable {
+                    resume(std::move(paths));
+                  });
+              logan_cancel_scan.store(false);
+              dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+                @autoreleasepool {
+                  PreparePackages(game,root);
+                  xowue2ios_scan_status(0,0,0);
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                    if(!logan_cancel_scan.load()) (*start)();
+                  });
+                }
+              });
             });
       };
 
@@ -2521,6 +2604,7 @@ std::optional<rex::PathConfig> WolverineApp::OnFinalizePaths(
   return std::nullopt;
 }
 void WolverineApp::OnShutdown() {
+  logan_cancel_scan.store(true);
   xowue2ios_display_stop();
 #if XOWUE2IOS_PGO_TRAINING
   REXLOG_INFO("Wolverine PGO profile write result={}", __llvm_profile_write_file());

@@ -18,6 +18,15 @@ std::atomic<uint32_t> pending_window{0};
 CADisplayLink* g_wolverine_display_link = nil;
 // Only accessed on the main thread.
 double last_paint_tick = 0.0;
+id power_observer=nil, level_observer=nil;
+bool enabled_monitor=false;
+void LogPower(const char* event) {
+  const float battery=UIDevice.currentDevice.batteryLevel;
+  REXLOG_INFO("Logan power: event={} low_power={} battery_pct={} thermal={} requested_fps={}",
+      event,bool(NSProcessInfo.processInfo.lowPowerModeEnabled),
+      battery<0 ? -1 : int(std::lround(battery*100)),
+      int(NSProcessInfo.processInfo.thermalState),paint_rate.load());
+}
 logan::HalfRateClock half_rate;
 bool UseHalfRate(double p) {
   return paint_rate.load(std::memory_order_relaxed) == 30.0 && std::abs(p*60.0-1.0)<.025;
@@ -111,6 +120,20 @@ extern "C" void xowue2ios_display_set_paint_rate(double fps) {
 extern "C" void xowue2ios_display_start() {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (g_wolverine_display_link) return;
+    enabled_monitor=!UIDevice.currentDevice.batteryMonitoringEnabled;
+    if(enabled_monitor) UIDevice.currentDevice.batteryMonitoringEnabled=YES;
+    auto* center=NSNotificationCenter.defaultCenter;
+    power_observer=[center addObserverForName:NSProcessInfoPowerStateDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+          half_rate={};
+          last_paint_tick=0;
+          LogPower("change");
+        }];
+    level_observer=[center addObserverForName:UIDeviceBatteryLevelDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+          LogPower("battery");
+        }];
+    LogPower("startup");
     WolverineDisplayClock* target = [[WolverineDisplayClock alloc] init];
     g_wolverine_display_link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
     g_wolverine_display_link.preferredFrameRateRange = CAFrameRateRangeMake(60,60,60);
@@ -128,6 +151,11 @@ extern "C" void xowue2ios_display_stop() {
   if (pending) xowue2ios_post_paint_event(pending);
   dispatch_async(dispatch_get_main_queue(), ^{
     paint_clock_active.store(false, std::memory_order_release);
+    if(power_observer) [NSNotificationCenter.defaultCenter removeObserver:power_observer];
+    if(level_observer) [NSNotificationCenter.defaultCenter removeObserver:level_observer];
+    power_observer=level_observer=nil;
+    if(enabled_monitor) UIDevice.currentDevice.batteryMonitoringEnabled=NO;
+    enabled_monitor=false;
     [g_wolverine_display_link invalidate];
     g_wolverine_display_link = nil;
     stamp.store(0.0, std::memory_order_release);
@@ -147,6 +175,7 @@ extern "C" double xowue2ios_display_phase(double guest_hz) {
 #include "wolverine_preload.h"
 namespace {
 logan::Preload replay;
+std::atomic<uint64_t> scan_files{0},scan_done{0},scan_found{0};
 std::atomic<bool> awaiting_first_swap{false};
 UIView* startup_view = nil;
 UILabel *phase_label = nil, *count_label = nil, *percent_label = nil;
@@ -154,6 +183,17 @@ UIProgressView* bar = nil;
 NSTimer* loading_timer = nil;
 
 void RefreshLoading() {
+  const uint64_t packages=scan_files.load();
+  if(packages) {
+    const uint64_t completed=scan_done.load();
+    const unsigned pct=replay.Percent(completed,packages);
+    phase_label.text=@"Buscando shaders nos arquivos do jogo";
+    count_label.text=[NSString stringWithFormat:@"%llu de %llu pacotes  ·  %llu shaders únicos",
+        (unsigned long long)completed,(unsigned long long)packages,(unsigned long long)scan_found.load()];
+    percent_label.text=[NSString stringWithFormat:@"%u%%",pct];
+    bar.progress=pct*.01f;
+    return;
+  }
   const auto phase = replay.phase.load();
   const uint64_t total = replay.total.load(), done = replay.completed.load();
   const uint64_t failed = replay.failed.load();
@@ -163,7 +203,10 @@ void RefreshLoading() {
   phase_label.text = @"Lendo o cache gráfico";
   count_label.text = @"Verificando os arquivos da sessão";
   if (phase == replay.Translating) {
-    phase_label.text = @"Preparando shaders conhecidos";
+    phase_label.text = @"Traduzindo shaders para Vulkan";
+    const unsigned translated=replay.Percent(replay.translated.load(),replay.shaders.load());
+    percent_label.text=[NSString stringWithFormat:@"%u%%",translated];
+    bar.progress=translated*.01f;
     count_label.text = [NSString stringWithFormat:@"%llu de %llu traduções",
         (unsigned long long)replay.translated.load(),(unsigned long long)replay.shaders.load()];
   } else if (phase >= replay.Creating) {
@@ -176,6 +219,11 @@ void RefreshLoading() {
     if (!total && phase >= replay.Creating) percent_label.text = @"—";
   }
 }
+}
+extern "C" void xowue2ios_scan_status(uint64_t done,uint64_t files,uint64_t found) {
+  scan_done.store(done);
+  scan_found.store(found);
+  scan_files.store(files);
 }
 extern "C" uint64_t xowue2ios_prepared_pipelines() {
   const auto done=replay.completed.load(), failed=replay.failed.load();
@@ -255,7 +303,7 @@ extern "C" void xowue2ios_loading_begin() {
     __block uint64_t last = 0;
     __block double last_change = CACurrentMediaTime();
     loading_timer = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer* timer) {
-      const uint64_t progress = replay.translated.load() + replay.completed.load() + replay.phase.load();
+      const uint64_t progress = scan_done.load() + replay.translated.load() + replay.completed.load() + replay.phase.load();
       const double now = CACurrentMediaTime();
       if (progress != last || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         last_change = now;
@@ -264,9 +312,8 @@ extern "C" void xowue2ios_loading_begin() {
       if (now - last_change > 90) {
         REXLOG_WARN("Logan startup: no progress for 90 s, stage={} completed={} total={}",
                     replay.phase.load(), replay.completed.load(), replay.total.load());
-        [timer invalidate];
-        [startup_view removeFromSuperview];
-        startup_view = nil;
+        // Do not uncover an empty swapchain while the first frame is pending.
+        last_change=now;
         return;
       }
       RefreshLoading();
