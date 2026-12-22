@@ -6,8 +6,8 @@ import repack_native as native
 import repack_pack as pack
 
 PIN="08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b"
-SOURCE_RUN="50975793823"
-SOURCE_SHA="62f355a9f3a506feaf27d20eae723b00a026c3d3"
+SOURCE_RUN="50994739868"
+SOURCE_SHA="e298126374f554a3490e71423a56b9557936a898"
 TITLE="010044700DEB0001"
 CHAIN="c0e6d4725a27"
 P="Payload/DmIOS.app/"
@@ -26,11 +26,11 @@ def settings(app):
     require(len(by)==len(rows),"duplicate setting")
     def edit(k,**updates): by[k].update(updates)
     def choice(k,label,opts,default,note,section="Game"):
-        require(k not in by,"duplicate new setting")
-        rows.append(dict(env=k,kind="choice",section=section,label=label,options=opts,default=default,note=note,level="basic"))
+        row=dict(env=k,kind="choice",section=section,label=label,options=opts,default=default,note=note,level="basic")
+        if k in by: by[k].update(row)
+        else: rows.append(row);by[k]=row
     fps=by["DM_FPS_TARGET"]
-    require({o[0] for o in fps["options"]}=={"30","60"},"unexpected original FPS options")
-    fps["options"].append(["120","120 FPS nativos (experimental)"])
+    require({o[0] for o in fps["options"]}=={"30","60","120"},"unexpected original FPS options")
     fps.update(label="FPS nativos",note="30/60/120 são metas de renderização. 120 requer tela de 120 Hz; o limite térmico e a carga podem reduzir a taxa. Não gera quadros artificiais.",default="60")
     edit("DM_FRAMEGEN",label="Geração de quadros (30 → 60)",note="Interpolação do runtime a partir de 30 FPS; não é 120 FPS nativo.")
     edit("DM_OPMODE",label="Qualidade interna do jogo (modo Switch)",note="Handheld usa o perfil portátil do jogo; Docked usa o perfil TV. A resolução real é registrada no log.")
@@ -39,6 +39,10 @@ def settings(app):
     edit("DM_FPS_HOLD",label="Reduzir FPS quando atrasado",default="off",note="Rogue segue o tempo decorrido. Desligado evita degraus desnecessários; proteção térmica permanece ativa.")
     choice("DM_ROGUE_OUTPUT","Resolução de saída (não é resolução 3D)",[["0","Automática / tela"],["480","SD · 480p"],["720","HD · 720p"],["1080","FHD · 1080p"],["1440","2K · 1440p"],["2160","4K · 2160p (experimental)"]],"0","Define o tamanho real do drawable Metal, com a proporção da imagem. 4K é saída supersample/upscale, não renderização interna 4K nem painel físico 4K. Use MetalFX para a reconstrução espacial.")
     choice("DM_NVN_CUT","Tamanho dos lotes GPU",[["64","64 · original"],["128","128 · experimental"],["256","256 · experimental"]],"64","Aumentar pode reduzir submissões e barreiras, mas pode aumentar a latência ou reduzir paralelismo. Compare com a mesma cena.","Performance")
+    edit("DM_ROGUE_OUTPUT",default="1080",note="Resolução de saída Metal. 4K não é resolução 3D nativa. No modo adaptativo, o teto baixa quando há aquecimento ou FPS insuficiente; modo fixo mantém a resolução escolhida.")
+    edit("DM_NVN_CUT",default="64",note="64 é o padrão do host, permite enviar trabalho cedo à GPU. 128/256 são opções experimentais, não ganhos garantidos.")
+    edit("DM_PSO_PREBUILD",default="1",note="Prepara os pares disponíveis antes de jogar, preservando o cache existente. Pode demorar na primeira execução; pipelines desconhecidos ainda podem surgir.")
+    choice("DM_ROGUE_ADAPTIVE","Resolução adaptativa", [["1","Adaptativa · recomendada"],["0","Fixa · qualidade máxima"]],"1","Em carga sustentada, reduz apenas a resolução de apresentação: 4K → 2K → FHD; estado térmico sério limita a FHD, crítico a HD. Não altera a resolução 3D do jogo nem desliga a proteção térmica.")
     path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
     # Do not lock selectable options by setting them in the bundle env.
     ep=app/"dm/env.txt"
@@ -94,7 +98,8 @@ def main():
     for name,edits in EDITS.items():
         for oldtext,newtext in edits: replace(engine/name,oldtext,newtext)
     replace(engine/"dm/games/010044700DEB0001/game.tsv","fps_target\t60\npresent_interval\tdisplay","fps_target\t60\nfps_max\t120\npresent_interval\tdisplay\nfps_hold\toff")
-    replace(engine/"dm/ios/Sources/front_ios.m",DRAW_OLD,DRAW_NEW)
+    from repack_adaptive import apply as adaptive
+    adaptive(engine)
     require((engine/"dm/gfx/nvn/dmsh_chain.h").read_bytes()==chain,"shader ABI changed")
     config=settings(app)
     print("[3/5] Relink somente host iOS; sem shader split, guest rewrite ou compilação Metal do jogo",flush=True)
@@ -118,7 +123,7 @@ def main():
         require(digest_members(z,immutable)==hashes,"immutable resource changed")
         require(z.testzip() is None,"ZIP CRC failure")
         require(json.loads(z.read(P+"dm/launcher.json"))==config,"launcher changed")
-    report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",device_validation=False)
+    report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=2,device_validation=False)
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("REPACK_OK",final.name,final.stat().st_size,flush=True)
 
