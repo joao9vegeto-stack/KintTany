@@ -70,6 +70,9 @@ def guarded_run(cmd,*a,**k):
             raise RuntimeError("Refusing player feature patch before shader pipeline completion")
         env=k.get("env")
         if not isinstance(env,dict):raise RuntimeError("Missing IPA packing environment")
+        if TARGET == "rogue":
+            from player_patch import apply
+            apply(engine)
         # A standalone program's captured launch parameter can be provided
         # as Documents/launch_param.bin; no fabricated opaque payload.
         return original_run(cmd,*a,**k)

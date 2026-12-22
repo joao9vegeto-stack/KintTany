@@ -140,7 +140,12 @@ def main():
         inventory.write_text(json.dumps({"ipa":ipa.name,"size":ipa.stat().st_size,"entries":[{"name":i.filename,"size":i.file_size} for i in z.infolist()],"forbidden":forbidden},indent=2))
         if forbidden:raise RuntimeError("Thin IPA contains game assets: "+repr(forbidden[:10]))
         if app_prefix+"romfs.id" not in names:raise RuntimeError("Missing external RomFS identity")
-        if info.get("DMLanguage")!=C["language"]:raise RuntimeError("IPA language mismatch: "+repr(info.get("DMLanguage")))
+        expected_language="pt-BR" if TARGET=="rogue" else C["language"]
+        if info.get("DMLanguage")!=expected_language:raise RuntimeError("IPA language mismatch: "+repr(info.get("DMLanguage")))
+        if TARGET=="rogue":
+            settings=json.loads(z.read(app_prefix+"dm/launcher.json"))["settings"]
+            lang=next(row for row in settings if row["env"]=="DM_LANG")
+            if lang["default"]!="pt-BR" or not any(o[0]=="pt-BR" for o in lang["options"]):raise RuntimeError("Rogue language setting missing")
         if app_prefix+"dm/launcher.json" not in names:raise RuntimeError("Missing launcher settings")
-    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("target","project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc":{k:v["sha256"] for k,v in h["aoc"].items()},"shader_count":h["shader_count"],"language":C["language"],"external_romfs":True,"external_aoc":True,"device_validation":False,"standalone_launch_parameter_verified":False},indent=2))
+    (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("target","project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc":{k:v["sha256"] for k,v in h["aoc"].items()},"shader_count":h["shader_count"],"language":expected_language,"external_romfs":True,"external_aoc":True,"device_validation":False,"standalone_launch_parameter_verified":False},indent=2))
 if __name__=="__main__":main()
