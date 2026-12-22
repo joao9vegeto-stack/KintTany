@@ -10,8 +10,9 @@ def validate():
     for k in ("target","project","branch","title_id","package_version","engine_pin","drive_folder_id","patch_id"):
         if h.get(k)!=C[k]:raise RuntimeError("Handoff mismatch: "+k)
     if h.get("linux_stage")!="build_shaders" or int(h.get("shader_count",0))<C["min_shader_count"] or h.get("metal_shards")!=C["shards"]:raise RuntimeError("Incomplete Linux split")
-    for field in ("resume_run_id","reuse_shards_run_id"):
+    for field in ("resume_run_id","reuse_shards_run_id","reuse_shard0_run_id"):
         if h.get(field) is not None and not re.fullmatch(r"[0-9]+",str(h[field])):raise RuntimeError("Invalid "+field)
+    if h.get("reuse_shard0_run_id") and (TARGET!="rogue" or h.get("reuse_shards_run_id")):raise RuntimeError("Invalid partial shard reuse combination")
     if not re.fullmatch(r"[a-f0-9]{64}",h.get("source_sha256","")):raise RuntimeError("Invalid source hash")
     if not isinstance(h.get("aoc"),dict) or (TARGET=="rogue" and "1" not in h["aoc"]):raise RuntimeError("Missing AOC map")
     if any(not re.fullmatch(r"[1-9][0-9]{0,3}",k) for k in h["aoc"]):raise RuntimeError("Bad AOC index")

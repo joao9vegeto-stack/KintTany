@@ -17,6 +17,8 @@ jobs:
       rogue: ${{ steps.validate.outputs.rogue }}
       blackflag: ${{ steps.validate.outputs.blackflag }}
       reuse_rogue: ${{ steps.validate.outputs.reuse_rogue }}
+      rogue_indices: ${{ steps.validate.outputs.rogue_indices }}
+      rogue_shard0_run: ${{ steps.validate.outputs.rogue_shard0_run }}
       reuse_blackflag: ${{ steps.validate.outputs.reuse_blackflag }}
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +50,17 @@ jobs:
               echo "reuse_$target=" >> "$GITHUB_OUTPUT"
             fi
           done
+          shard0_run=''
+          if grep -Fxq 'rogue/handoff-rogue.json' <<< "$changed"; then
+            shard0_run=$(python -c 'import json; print(json.load(open("rogue/handoff-rogue.json")).get("reuse_shard0_run_id", ""))')
+          fi
+          echo "rogue_shard0_run=$shard0_run" >> "$GITHUB_OUTPUT"
+          if [[ -n "$shard0_run" ]]; then
+            echo 'rogue_indices=[1,2,3]' >> "$GITHUB_OUTPUT"
+            echo "Rogue shard 0 preserved from run $shard0_run; compiling shards 1, 2, 3"
+          else
+            echo 'rogue_indices=[0,1,2,3]' >> "$GITHUB_OUTPUT"
+          fi
   shader_rogue:
     needs: plan
     name: Rogue2iOS Metal shard ${{ matrix.index }}
@@ -55,7 +68,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        index: [0, 1, 2, 3]
+        index: ${{ fromJSON(needs.plan.outputs.rogue_indices) }}
     if: github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false && needs.plan.outputs.rogue == 'true' && needs.plan.outputs.reuse_rogue == ''
     runs-on: xcode-27
     timeout-minutes: 360
@@ -199,6 +212,14 @@ jobs:
           pattern: Rogue2iOS-shard-[0-3]
           path: ${{ runner.temp }}/rogue-shards
           merge-multiple: false
+      - name: Restore successful shard 0 from previous run
+        if: needs.plan.outputs.rogue_shard0_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: Rogue2iOS-shard-0
+          run-id: ${{ needs.plan.outputs.rogue_shard0_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-shards/Rogue2iOS-shard-0
       - name: Reuse verified Metal shard caches from prior run
         if: needs.plan.outputs.reuse_rogue != ''
         uses: actions/download-artifact@v4
