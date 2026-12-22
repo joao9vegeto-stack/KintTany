@@ -6,7 +6,8 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 def audit(patches, out):
     root=Path(patches); data=(root/"main.patched.bin").read_bytes()
     meta=(root/"main.fixups.tsv").read_text(errors="replace")
-    text_end=int(next(l.split()[2] for l in meta.splitlines() if l.startswith("# TEXT_END ")),16)
+    headers={f[1]:f[2] for l in meta.splitlines() if len(f:=l.split())>=3 and f[0]=="#"}
+    text_end=int(headers["TEXT_END"],16)
     anchor=0xd65800 # documented v0 elapsed-clock observation, not a proven limiter
     if not (anchor+0x300 < text_end <= len(data)): raise RuntimeError("Rogue clock audit: anchor outside guest text")
     md=Cs(CS_ARCH_ARM64,CS_MODE_ARM)
