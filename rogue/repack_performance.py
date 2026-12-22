@@ -110,6 +110,11 @@ def main():
     fx_budget(engine)
     from repack_timing import apply as timing
     timing(engine)
+    anvil_plan=None
+    if os.environ.get("ROGUE_ANVIL_UNLOCK_BUILD")=="1":
+        from anvil_timing import scan,apply as anvil_apply
+        anvil_plan=scan(patches,out)
+        anvil_apply(engine,anvil_plan)
     require((engine/"dm/gfx/nvn/dmsh_chain.h").read_bytes()==chain,"shader ABI changed")
     config=settings(app)
     print("[3/5] Relink somente host iOS; sem shader split, guest rewrite ou compilação Metal do jogo",flush=True)
@@ -134,6 +139,7 @@ def main():
         require(z.testzip() is None,"ZIP CRC failure")
         require(json.loads(z.read(P+"dm/launcher.json"))==config,"launcher changed")
     report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=4,fx_intermediate_budget=1440,framegen_60_to_120_experimental=True,native_clock_audit=True,device_validation=False)
+    if anvil_plan: report.update(anvil_native_period=anvil_plan,performance_revision=5)
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("REPACK_OK",final.name,final.stat().st_size,flush=True)
 

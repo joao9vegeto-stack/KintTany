@@ -1,0 +1,89 @@
+name: Rogue2iOS - Anvil native 120 investigation
+on:
+  push:
+    branches: [Rogue2iOS]
+    paths: ['.github/workflows/rogue-anvil.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rogue-anvil-Rogue2iOS
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      candidate: ${{ steps.scan.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'capstone==5.0.7'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rogue2iOS-Perf-Repack-3
+          run-id: 51005094220
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-source
+      - name: Identify actual ARM64 deadline and cross references
+        id: scan
+        run: |
+          python -m py_compile rogue/anvil_timing.py
+          python -u rogue/anvil_timing.py --artifact "$RUNNER_TEMP/rogue-source" --out "$RUNNER_TEMP/anvil"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Rogue-Anvil-audit
+          path: |
+            ${{ runner.temp }}/anvil/anvil-plan.json
+            ${{ runner.temp }}/anvil/anvil-disassembly.txt
+          if-no-files-found: warn
+          retention-days: 30
+  conditional-repack:
+    needs: audit
+    if: needs.audit.outputs.candidate == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      ROGUE_TARGET: rogue
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      ROGUE_ANVIL_UNLOCK_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install 'capstone==5.0.7' lz4 backports.zstd xxhash
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rogue2iOS-Perf-Repack-3
+          run-id: 51005094220
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-source
+      - run: |
+          git init "$RUNNER_TEMP/rogue-engine"
+          git -C "$RUNNER_TEMP/rogue-engine" fetch --depth 1 https://github.com/seedds/nxnative.git 08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b
+          git -C "$RUNNER_TEMP/rogue-engine" checkout --detach FETCH_HEAD
+      - name: Independently verify candidate and relink host, preserving guest and shaders
+        run: python -u rogue/repack_performance.py --artifact "$RUNNER_TEMP/rogue-source" --engine "$RUNNER_TEMP/rogue-engine" --out "$RUNNER_TEMP/rogue-repack" --work "$RUNNER_TEMP/rogue-relink"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-Anvil-native120-experimental
+          path: |
+            ${{ runner.temp }}/rogue-repack/*.ipa
+            ${{ runner.temp }}/rogue-repack/build-report.json
+            ${{ runner.temp }}/rogue-repack/anvil-plan.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
