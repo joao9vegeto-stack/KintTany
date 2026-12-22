@@ -30,7 +30,7 @@ jobs:
           run-id: 51005094220
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/rogue-source
-      - name: Identify actual ARM64 deadline and cross references (whitespace-safe headers)
+      - name: Identify actual ARM64 deadline and cross references (verified v0 mode-2 deadline block)
         id: scan
         run: |
           python -m py_compile rogue/anvil_timing.py

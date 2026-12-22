@@ -78,6 +78,16 @@ def scan(root,out):
     lines=["Rogue Anvil ARM64 timing, exact embedded v0 main", "main SHA256 "+hashlib.sha256(data).hexdigest(),
            f"text_end={text_end:#x}, ro={ro:#x}, data_off={end:#x}", "PC reference: deadline +0x70, clock +0x88, mode +0x94; not an ARM64 patch address."]
     for i in ins.values(): lines.append(f"{i.address:08x} {i.bytes.hex()} {i.mnemonic:9} {i.op_str}")
+    # Verified against the actual Repack 3 disassembly (run 51018916828).
+    # Exact mode-2 block: timer frequency -> float -> period -> deadline.
+    expected={0xd65768:"689640b9",0xd6576c:"1f090071",0xd65770:"e1070054",0xd65780:"0001239e",0xd65784:"e8690190",0xd65788:"010d49bd",0xd6578c:"0108211e",0xd65794:"2800399e",0xd65798:"0800088b",0xd657a4:"683a00f9",0xd657e4:"684600f9"}
+    if not all(data[p:p+4].hex()==b for p,b in expected.items()): raise RuntimeError("verified v0 mode-2 block identity mismatch")
+    site=0x3aa190c
+    if not ro<=site<end-3: raise RuntimeError("period is outside read-only guest data")
+    actual=struct.unpack_from("<f",data,site)[0]
+    lines.append(f"VERIFIED MODE-2 PERIOD {site:#x}: {actual:.10g} (bytes {data[site:site+4].hex()})")
+    inventory=refs(data,text_end,site,4)
+    lines.append("VERIFIED PERIOD DIRECT XREFS: "+str(list(map(hex,inventory))))
     candidates=[]
     # Only a 64 Hz period in read-only *data*, referenced by a floating load.
     # A literal baked into an instruction is reported but never patched by this route.
@@ -101,7 +111,7 @@ def scan(root,out):
                 except Exception: break
         if addr is None or not (ro<=addr and addr+width<=end and addr%width==0): continue
         v=struct.unpack_from("<f" if width==4 else "<d",data,addr)[0]
-        if not any(math.isclose(v,x,rel_tol=2e-6) for x in (15.625,0.015625)): continue
+        if pc!=0xd65788 or addr!=site or width!=4 or not (14.0<=v<=17.0 or 0.014<=v<=0.017): continue
         # Trace loaded period -> multiply -> integer tick conversion -> add
         # -> deadline store. Require the same object register to access mode,
         # accumulated clock and deadline within this region.
@@ -136,7 +146,7 @@ def scan(root,out):
                     if z and z.mnemonic=="cmp" and len(z.operands)==2 and reg(z,z.operands[0])==mreg and z.operands[1].type==ARM64_OP_IMM and z.operands[1].imm==2: mode=True
         if not {0x70,0x78,0x88,0x94}<=fields or not mode:
             lines.append(f"deadline candidate {pc:#x}: object fields/mode not corroborated ({sorted(fields)}, mode={mode})");continue
-        xrefs=refs(data,text_end,addr,width)
+        xrefs=inventory
         lines.append(f"deadline candidate {pc:#x} -> {addr:#x} {v}, store {store:#x}, direct references={list(map(hex,xrefs))}")
         if xrefs!=[pc]: continue
         candidates.append(dict(offset=addr,width=width,old_hex=data[addr:addr+width].hex(),value=v,load=pc,store=store,object_register=obj,main_sha256=hashlib.sha256(data).hexdigest()))
@@ -151,7 +161,7 @@ def apply(engine,plan):
     if plan["status"]!="candidate" or len(plan["candidates"])!=1: raise RuntimeError("no unique Anvil candidate")
     c=plan["candidates"][0]; off=c["offset"]; width=c["width"]; fmt="<f" if width==4 else "<d"
     typ="uint32_t" if width==4 else "uint64_t";old=int.from_bytes(bytes.fromhex(c["old_hex"]),"little")
-    new=int.from_bytes(struct.pack(fmt,c["value"]*64/120),"little")
+    new=int.from_bytes(struct.pack(fmt,(1000.0 if c["value"]>1 else 1.0)/120),"little")
     # At runtime check build, segment boundaries and original bits. Change only
     # the data copy, and restore original bits whenever the host leaves native 120.
     code=f'''
@@ -176,7 +186,7 @@ static void rogue_anvil_period_tick(int cap) {{
         __atomic_store_n(p,high?fast:old,__ATOMIC_RELAXED);
     }}
     last=high;
-    LOG("Rogue Anvil: deadline period %s; candidate main+0x{off:x}, source 64 Hz, target %d",high?"retuned":"original",high?120:64);
+    LOG("Rogue Anvil: deadline period %s; candidate main+0x{off:x}, source verified period, target %d",high?"retuned":"original",high?120:64);
 }}
 '''
     p=Path(engine)/"dm/gfx/nvn/hle_nvn.c";s=p.read_text()
