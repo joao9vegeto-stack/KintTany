@@ -34,11 +34,11 @@ jobs:
           python -m py_compile rogue/repack*.py
           if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
           python -m pip install 'capstone==5.0.7' lz4 backports.zstd xxhash
-      - name: Download only proven Performance Repack 2 IPA (no shard downloads)
+      - name: Download only proven Performance Repack 3 IPA (no shard downloads)
         uses: actions/download-artifact@v4
         with:
-          name: Rogue2iOS-Perf-Repack-2
-          run-id: 51001226427
+          name: Rogue2iOS-Perf-Repack-3
+          run-id: 51005094220
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/rogue-source
       - name: Checkout pinned host source
@@ -57,6 +57,7 @@ jobs:
           path: |
             ${{ runner.temp }}/rogue-repack/*.ipa
             ${{ runner.temp }}/rogue-repack/build-report.json
+            ${{ runner.temp }}/rogue-repack/timing-audit.txt
           if-no-files-found: error
           retention-days: 30
           compression-level: 0

@@ -6,8 +6,8 @@ import repack_native as native
 import repack_pack as pack
 
 PIN="08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b"
-SOURCE_RUN="51001226427"
-SOURCE_SHA="6ff50005abd26e1d4ae4d3eb9776b97d23fbdc05"
+SOURCE_RUN="51005094220"
+SOURCE_SHA="c8c3378d76a9da393a3af46fcd3d3b5f0d7a1b54"
 TITLE="010044700DEB0001"
 CHAIN="c0e6d4725a27"
 P="Payload/DmIOS.app/"
@@ -32,7 +32,9 @@ def settings(app):
     fps=by["DM_FPS_TARGET"]
     require({o[0] for o in fps["options"]}=={"30","60","120"},"unexpected original FPS options")
     fps.update(label="FPS nativos",note="30/60/120 são metas de renderização. 120 requer tela de 120 Hz; o limite térmico e a carga podem reduzir a taxa. Não gera quadros artificiais.",default="60")
-    edit("DM_FRAMEGEN",label="Geração de quadros (30 → 60)",note="Interpolação do runtime a partir de 30 FPS; não é 120 FPS nativo.")
+    edit("DM_FRAMEGEN",kind="choice",label="Geração de quadros (experimental)",options=[["0","Desativada"],["1","30 → 60 interpolados"],["2","60 → 120 interpolados"]],default="0",note="Modo 2 exige FPS nativos 60 e tela de 120 Hz. Cria quadros intermediários, não aumenta a frequência da simulação. Pausa em estado térmico sério e economia de energia.")
+    by["DM_FRAMEGEN"].pop("needs",None)
+    by["DM_FRAMEGEN"].pop("on",None);by["DM_FRAMEGEN"].pop("off",None)
     edit("DM_OPMODE",label="Qualidade interna do jogo (modo Switch)",note="Handheld usa o perfil portátil do jogo; Docked usa o perfil TV. A resolução real é registrada no log.")
     edit("DM_PRESENT_UPSCALE",label="Upscaling da imagem",default="metalfx",note="MetalFX espacial melhora a imagem quando a saída é maior que a textura do jogo; aumenta o custo da GPU. Standard usa bilinear.")
     edit("DM_PSO_PREBUILD",label="Preparar pipelines antes de jogar",default="1",note="Ative para preparar os pares disponíveis antes do primeiro quadro. Primeira execução pode demorar; reutiliza o cache. Não garante todos os pipelines futuros.")
@@ -85,6 +87,8 @@ def main():
         plist=plistlib.loads(z.read(P+"Info.plist"));require(plist["DMLanguage"]=="pt-BR","unexpected language")
         native.extract_member(z,P+"DmIOS",old,1_500_000_000)
         guest=native.extract_guest_sections(old,src,z,patches)
+        from repack_clock_audit import audit
+        audit(patches,out)
         methods={i.filename:i.compress_type for i in z.infolist() if not i.is_dir()}
         immutable=[n for n in methods if n.startswith(P+"msl/") or n.startswith(P+"mods/") or n==P+"romfs.id" or n.startswith(P+"dm/") and n not in (P+"dm/launcher.json",P+"dm/env.txt")]
         hashes=digest_members(z,immutable)
@@ -104,6 +108,8 @@ def main():
     adaptive(engine)
     from repack_fx_budget import apply as fx_budget
     fx_budget(engine)
+    from repack_timing import apply as timing
+    timing(engine)
     require((engine/"dm/gfx/nvn/dmsh_chain.h").read_bytes()==chain,"shader ABI changed")
     config=settings(app)
     print("[3/5] Relink somente host iOS; sem shader split, guest rewrite ou compilação Metal do jogo",flush=True)
@@ -127,7 +133,7 @@ def main():
         require(digest_members(z,immutable)==hashes,"immutable resource changed")
         require(z.testzip() is None,"ZIP CRC failure")
         require(json.loads(z.read(P+"dm/launcher.json"))==config,"launcher changed")
-    report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=3,fx_intermediate_budget=1440,device_validation=False)
+    report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=4,fx_intermediate_budget=1440,framegen_60_to_120_experimental=True,native_clock_audit=True,device_validation=False)
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("REPACK_OK",final.name,final.stat().st_size,flush=True)
 
