@@ -6,8 +6,8 @@ import repack_native as native
 import repack_pack as pack
 
 PIN="08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b"
-SOURCE_RUN="51005094220"
-SOURCE_SHA="c8c3378d76a9da393a3af46fcd3d3b5f0d7a1b54"
+SOURCE_RUN="51019355263"
+SOURCE_SHA="c38657a267af82b72759abb245d6cbca5fc58cc3"
 TITLE="010044700DEB0001"
 CHAIN="c0e6d4725a27"
 P="Payload/DmIOS.app/"
@@ -42,7 +42,10 @@ def settings(app):
     choice("DM_ROGUE_OUTPUT","Resolução de saída (não é resolução 3D)",[["0","Automática / tela"],["480","SD · 480p"],["720","HD · 720p"],["1080","FHD · 1080p"],["1440","2K · 1440p"],["2160","4K · 2160p (experimental)"]],"0","Define o tamanho real do drawable Metal, com a proporção da imagem. 4K é saída supersample/upscale, não renderização interna 4K nem painel físico 4K. Use MetalFX para a reconstrução espacial.")
     choice("DM_NVN_CUT","Tamanho dos lotes GPU",[["64","64 · original"],["128","128 · experimental"],["256","256 · experimental"]],"64","Aumentar pode reduzir submissões e barreiras, mas pode aumentar a latência ou reduzir paralelismo. Compare com a mesma cena.","Performance")
     edit("DM_ROGUE_OUTPUT",default="1080",note="Resolução de saída Metal. 4K não é resolução 3D nativa. No modo adaptativo, o teto baixa quando há aquecimento ou FPS insuficiente; modo fixo mantém a resolução escolhida.")
-    edit("DM_NVN_CUT",default="64",note="64 é o padrão do host, permite enviar trabalho cedo à GPU. 128/256 são opções experimentais, não ganhos garantidos.")
+    edit("DM_NVN_CUT",options=[["auto","Adaptativo · recomendado"],["64","64 · baixa latência"],["128","128 · equilíbrio"],["256","256 · menos submissões"]],default="auto",note="Adaptativo usa 128 draws a 120 FPS e 256 a 30/60. Mantém as submissões necessárias para cópias e sincronização. Reduz o número de lotes pequenos sem alterar a qualidade do jogo.")
+    choice("DM_NVN_PASS_SPLIT","Divisão de passes longos", [["512","Eficiente · 512 draws"],["256","Original · 256 draws"]],"512","Evita dividir cedo um render pass, o que obriga a salvar e recarregar seus render targets. O host continua dividindo se a GPU estiver ociosa; modo original para comparação.","Performance")
+    choice("DM_YIELD_BACKOFF","Espera de threads", [["150:1000","Eficiente · recomendada"],["250:2000","Original"]],"150:1000","Espera curta apenas em ciclos de yield sem progresso. Preserva o escalonador e não modifica o relógio do jogo.","Performance")
+    choice("DM_RT_FRAME","Prioridade de renderização", [["1","Alta · máxima fluidez"],["0","Moderada · menor pressão CPU"]],"1","Alta reserva prazo de CPU para tradução e encoding. Moderada deixa esses dois threads no QoS normal, mantendo a prioridade do acquire; pode reduzir FPS. Não altera o agendamento do áudio.","Performance")
     edit("DM_PSO_PREBUILD",default="1",note="Prepara os pares disponíveis antes de jogar, preservando o cache existente. Pode demorar na primeira execução; pipelines desconhecidos ainda podem surgir.")
     choice("DM_ROGUE_ADAPTIVE","Resolução adaptativa", [["1","Adaptativa · recomendada"],["0","Fixa · qualidade máxima"]],"1","Em carga sustentada, reduz apenas a resolução de apresentação: 4K → 2K → FHD; estado térmico sério limita a FHD, crítico a HD. Não altera a resolução 3D do jogo nem desliga a proteção térmica.")
     choice("DM_ROGUE_FX_BUDGET","Qualidade MetalFX", [["1080","Desempenho · até FHD"],["1440","Equilíbrio · até 2K"],["0","Máxima · resolução integral"]],"1440","Controla somente a textura intermediária MetalFX. Em 4K, Equilíbrio reconstrói até 1440p e a passagem HDR final amplia para 2160p. Máxima reconstrói todos os pixels e custa mais GPU. Em FHD sem ampliação, o scaler não é usado.")
@@ -110,6 +113,8 @@ def main():
     fx_budget(engine)
     from repack_timing import apply as timing
     timing(engine)
+    from repack_efficiency import apply as efficiency
+    efficiency(engine)
     anvil_plan=None
     if os.environ.get("ROGUE_ANVIL_UNLOCK_BUILD")=="1":
         from anvil_timing import scan,apply as anvil_apply
@@ -139,7 +144,7 @@ def main():
         require(z.testzip() is None,"ZIP CRC failure")
         require(json.loads(z.read(P+"dm/launcher.json"))==config,"launcher changed")
     report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=4,fx_intermediate_budget=1440,framegen_60_to_120_experimental=True,native_clock_audit=True,device_validation=False)
-    if anvil_plan: report.update(anvil_native_period=anvil_plan,performance_revision=5)
+    if anvil_plan: report.update(anvil_native_period=anvil_plan,performance_revision=6,native_clock_audit=False,efficiency_defaults={"cut":"auto","pass_split":512,"pass_split_max":1,"yield_backoff":"150:1000","rt_frame":"1"})
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("REPACK_OK",final.name,final.stat().st_size,flush=True)
 

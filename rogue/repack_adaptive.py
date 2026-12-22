@@ -104,6 +104,13 @@ SWIFT_NEW=r'''        ignoreSaved = env["DM_SAVED_CHOICES"] == "0"
             }
             defaults.set(3, forKey: "rogue.performanceRevision")
             fputs("Rogue2iOS: migrated old performance choices; saves and controls retained\n", stderr)
+        }
+        if settings.contains(where: { $0.env == "DM_NVN_PASS_SPLIT" }) &&
+            defaults.integer(forKey: "rogue.efficiencyRevision") < 1 {
+            if defaults.string(forKey: "launcher.DM_NVN_CUT") == "64" {
+                defaults.removeObject(forKey: "launcher.DM_NVN_CUT")
+            }
+            defaults.set(1, forKey: "rogue.efficiencyRevision")
         }'''
 
 def apply(engine):
