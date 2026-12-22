@@ -33,8 +33,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           python -m py_compile rogue/repack*.py rogue/anvil_timing.py
-          clang -std=c11 -Wall -Wextra -Werror -I rogue rogue/test_clock_poll.c -o "$RUNNER_TEMP/rogue-clock-test"
+          # This executable runs on the Mac runner, not on an iPhone.
+          # Xcode's iOS deployment env otherwise infers an iOS target with the macOS SDK.
+          HOST_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          env -u IPHONEOS_DEPLOYMENT_TARGET -u SDKROOT -u MACOSX_DEPLOYMENT_TARGET -u TVOS_DEPLOYMENT_TARGET -u WATCHOS_DEPLOYMENT_TARGET -u XROS_DEPLOYMENT_TARGET xcrun --sdk macosx clang -target "$(uname -m)-apple-macos13.0" -isysroot "$HOST_SDK" -std=c11 -Wall -Wextra -Werror -I rogue rogue/test_clock_poll.c -o "$RUNNER_TEMP/rogue-clock-test"
           "$RUNNER_TEMP/rogue-clock-test"
+          echo "PASS: native macOS clock-poll regression test"
+          # The following iOS build keeps its original environment.
+          test "$IPHONEOS_DEPLOYMENT_TARGET" = "26.0"
+          xcrun --sdk iphoneos --show-sdk-path
           python -m pip install 'capstone==5.0.7' lz4 backports.zstd xxhash
           if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
       - name: Download device-proven native 120 IPA
