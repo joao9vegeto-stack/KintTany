@@ -1,0 +1,27 @@
+{
+  "branch": "Rogue2iOS",
+  "application_id": "010044700DEB0000",
+  "package_version": "v0",
+  "drive_folder_id": "1VxHpfRuEfQbldfstb1dpKEGXE3LOOj9c",
+  "engine_repo": "https://github.com/seedds/nxnative.git",
+  "engine_pin": "08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b",
+  "language": "pt",
+  "platform": "ios",
+  "gpu": "none",
+  "romfs": "separate",
+  "deployment_target": "26.0",
+  "shards": 4,
+  "target": "rogue",
+  "project": "Rogue2iOS",
+  "title_id": "010044700DEB0001",
+  "program": 1,
+  "app_name": "Assassin's Creed Rogue",
+  "display_version": "1.0",
+  "romfs_marker": "videos/acr_logo.bik",
+  "patch_id": "rogue-standalone-08a5a9f6-v1",
+  "build_ids": {
+    "main": "3def0e36aa8c659218c86f040cba74e0",
+    "sdk": "3ae34e689d7a35f13cbf42bfd672af8b"
+  },
+  "min_shader_count": 100000
+}

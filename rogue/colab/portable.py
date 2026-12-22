@@ -13,7 +13,7 @@ def install(builder):
             p=Path(root)
             if p.is_file() and p.suffix.lower()==".img":
                 with p.open("rb") as f: sha=hashlib.file_digest(f,"sha256").hexdigest()
-                result.append(("cup-dlc-content-v1",p.name,p.stat().st_size,sha))
+                result.append(("rogue-dlc-content-v1",p.name,p.stat().st_size,sha))
             else:
                 result.extend(orig([root]))
         return result

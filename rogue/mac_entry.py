@@ -1,14 +1,15 @@
 """Use the upstream Mac-only build stages; reject accidental Linux work."""
 import json, os, sys
 from pathlib import Path
-C=json.loads((Path(__file__).resolve().parent/"config.json").read_text())
+from target_config import C,TARGET,standalone_profile
 engine,work,out=map(lambda p:Path(p).resolve(),sys.argv[1:4])
 for p in (engine/"scripts",engine/"dm/tools",engine/"dm/games",engine/"dm/gfx/tools"): sys.path.insert(0,str(p))
+standalone_profile(engine)
 import build_ipa_from_nsp as b
 from colab.portable import install
 install(b)
 original_run=b.run
-shard=os.environ.get("CUP_SHARD_INDEX")
+shard=os.environ.get("ROGUE_SHARD_INDEX")
 class ShardDone(BaseException): pass
 shader_ready=False
 if shard is None:
@@ -22,7 +23,7 @@ if shard is None:
         if count!=stage["shader_count"]:raise RuntimeError("Final shader key count mismatch")
         result=original_final_build(*a,**k)
         shader_ready=True
-        print("CH2iOS: verified original shader pipeline completed",count,"keys; player features still unapplied",flush=True)
+        print("Rogue2iOS: verified original shader pipeline completed",count,"keys; player features still unapplied",flush=True)
         return result
     b.build_shaders=final_build
 if shard is not None:
@@ -36,7 +37,7 @@ if shard is not None:
         keys=sorted(b.shader_keys(g))
         stage=json.loads((work/"linux-stage.json").read_text())
         if len(keys)!=stage["shader_count"]:raise RuntimeError("Shader key count mismatch")
-        count=int(os.environ["CUP_SHARD_COUNT"])
+        count=int(os.environ["ROGUE_SHARD_COUNT"])
         index=int(shard)
         pairs=[]
         for name in ("shader_pairs.tsv","pso_pairs.tsv"):
@@ -62,20 +63,16 @@ def guarded_run(cmd,*a,**k):
         if not keyfile.is_file():raise RuntimeError("No assigned keys")
         wrapper=Path(__file__).with_name("shard_argv.py")
         original_run([cmd[0],wrapper,*cmd[1:],keyfile],*a,**k)
-        (work/"shard-complete.json").write_text(json.dumps({"index":int(shard),"count":int(os.environ["CUP_SHARD_COUNT"]),"keys":len(json.loads(keyfile.read_text()))}))
+        (work/"shard-complete.json").write_text(json.dumps({"index":int(shard),"count":int(os.environ["ROGUE_SHARD_COUNT"]),"keys":len(json.loads(keyfile.read_text()))}))
         raise ShardDone()
     if shard is None and len(cmd)>=2 and Path(str(cmd[1])).resolve()==(engine/"dm/ios/tools/build_ipa.sh").resolve():
         if not shader_ready:
             raise RuntimeError("Refusing player feature patch before shader pipeline completion")
-        from player_features import apply,packing_profile
         env=k.get("env")
         if not isinstance(env,dict):raise RuntimeError("Missing IPA packing environment")
-        from unity_resolution_audit import audit
-        audit(engine,work)
-        from native_resolution import native_resolution
-        with packing_profile(engine,work,env,C["title_id"]), native_resolution(work,env):
-            apply(engine)
-            return original_run(cmd,*a,**k)
+        # A standalone program's captured launch parameter can be provided
+        # as Documents/launch_param.bin; no fabricated opaque payload.
+        return original_run(cmd,*a,**k)
     return original_run(cmd,*a,**k)
 b.run=guarded_run
 original_parallel=b.proc_group.run_parallel
@@ -84,7 +81,7 @@ def guarded_parallel(*a,**k):
         raise RuntimeError("Linux rewrite cache invalidated; repair handoff rather than repeat on Mac")
     return original_parallel(*a,**k)
 b.proc_group.run_parallel=guarded_parallel
-opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v655360","--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language",C["language"],"--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
+opts=[str(work),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package","v0","--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language",C["language"],"--app-name",C["app_name"],"--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(out),"--progress","lines"]
 # Force the original extracted control-data icon; do not allow a generic fallback.
 icons=[work/"extract"/C["package_version"]/"icon.jpg",work/"extract/v0/icon.jpg"]
 icon=next((p for p in icons if p.is_file() and p.stat().st_size>3),None)

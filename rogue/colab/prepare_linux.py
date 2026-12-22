@@ -1,9 +1,10 @@
-"""Registered Cuphead NSP family to verified offline shader boundary."""
+"""Registered Rebel Collection XCI family to verified offline shader boundary."""
 import hashlib, inspect, json, os, platform, shutil, subprocess, sys
 from pathlib import Path
 from progress import say,watch,digest_pair
 ROOT=Path(__file__).resolve().parents[1]
-C=json.loads((ROOT/"config.json").read_text())
+sys.path.insert(0,str(ROOT))
+from target_config import C,TARGET,standalone_profile
 def require(ok,message):
     if not ok: raise RuntimeError(message)
 class MetalBoundary(BaseException): pass
@@ -32,7 +33,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
         return status.returncode == 0 and status.stdout.strip() == expected_sha
 
     if check_extractor(target):
-        print(f"[CH2iOS] Reusing verified Linux nx_extract: {target}", flush=True)
+        print(f"[Rogue2iOS] Reusing verified Linux nx_extract: {target}", flush=True)
         return target
 
     require(shutil.which("dotnet") is not None, "dotnet 10 SDK is missing")
@@ -50,7 +51,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
         "--artifacts-path", str(target_dir / "artifacts"),
         "--output", str(output_dir),
     ]
-    print(f"[CH2iOS] Building real NXNative LibHac nx_extract as Linux NativeAOT "
+    print(f"[Rogue2iOS] Building real NXNative LibHac nx_extract as Linux NativeAOT "
           f"({runtime_id}, source {expected_sha}); keeping the macOS binary intact.", flush=True)
     log_file = target_dir / "dotnet-publish.log"
     watch(command,"NativeAOT nx_extract",output_dir,log_file)
@@ -64,7 +65,7 @@ def ensure_linux_native_extractor(engine: Path, cache_root: Path, module) -> Pat
     import os
     os.replace(built, target)
     require(check_extractor(target), f"installed Linux nx_extract is invalid: {target}")
-    print(f"[CH2iOS] Linux nx_extract passed --source-sha: {expected_sha}", flush=True)
+    print(f"[Rogue2iOS] Linux nx_extract passed --source-sha: {expected_sha}", flush=True)
     return target
 
 
@@ -72,68 +73,69 @@ def run(engine,source,keys,work):
     engine,source,keys,work=map(lambda p:Path(p).resolve(),(engine,source,keys,work))
     require(platform.system()=="Linux","Linux required")
     require(subprocess.check_output(["git","-C",str(engine),"rev-parse","HEAD"],text=True).strip()==C["engine_pin"],"Engine pin mismatch")
+    standalone_profile(engine)
     for p in (engine/"scripts",engine/"dm/tools",engine/"dm/games",engine/"dm/gfx/tools"):sys.path.insert(0,str(p))
     import build_ipa_from_nsp as b
+    import nacp
     from portable import install
     install(b)
     b.NX_EXTRACT=str(ensure_linux_native_extractor(engine,work.parent/"native-cache",b))
-    files=sorted(source.glob("*.nsp"))
-    require(len(files)==3 and all(b.is_package(p) for p in files),"Exactly three valid NSP containers required")
-    say("Validando CNMT e chaves dos três NSPs")
+    files=list(source.glob("*.xci"))
+    require(len(files)==1 and b.is_package(files[0]),"Exactly one valid XCI required")
     with b.package_reader(engine,keys,b.tool_env()) as reader:
-        app,family=b.scan_nsps(source,reader.contents,int(C["title_id"],16))
+        app,family=b.scan_nsps(source,reader.contents,int(C["application_id"],16))
         reader.check_keys(family)
-    require(app==int(C["title_id"],16) and family["base"] is not None and family["base_version"]==0,"Wrong base")
-    require([x[0] for x in family["updates"]]==[655360],"Required update v655360 missing or ambiguous")
-    require(len(family["dlc"])==1,"Expected one DLC")
-    require(family["base"].name=="base.nsp" and family["updates"][0][1].name=="update.nsp" and family["dlc"][0][2].name=="dlc.nsp","Arquivos base/update/dlc trocados")
-    require(int(family["dlc"][0][0])==int(C["title_id"],16)+0x1001,"DLC title ID mismatch")
-    fingerprints={}
-    for p in files:
-        fingerprints[p.name]=digest_pair(p)[0]
-    source_sha=hashlib.sha256(json.dumps(fingerprints,sort_keys=True).encode()).hexdigest()
+    require(app==int(C["application_id"],16) and family["base"] is not None and family["base_version"]==0,"Wrong base or version")
+    require(any(tid==int("010044700DEB1001",16) for tid,_,_ in family["dlc"]),"XCI lacks mandatory Rogue DLC 010044700DEB1001")
+    say("CNMT: "+str([(f"{tid:016X}",ver) for tid,ver,_ in family["dlc"]]))
+    say("Updates present (registered v0 selected): "+str([v for v,_ in family["updates"]]))
+    source_sha=digest_pair(files[0])[0]
+    orig_scan=b.scan_nsps
+    def scan_filtered(*a,**k):
+        app,fam=orig_scan(*a,**k)
+        # Black Flag must not scan the Rogue world archive. Preserve other DLC,
+        # including optional languages; Rogue keeps its mandatory add-on.
+        if TARGET=="blackflag":fam=dict(fam,dlc=[x for x in fam["dlc"] if x[0]!=int("010044700DEB1001",16)])
+        return app,fam
+    b.scan_nsps=scan_filtered
     os.environ.update(J="1",DMSH_PROCS="2",DM_REWRITE_J="1",DM_RENDER_SCALE="1.0",DM_SHOW_FPS="1")
     b.check_prereqs=lambda *a,**k:None
     b.check_metal=lambda *a,**k:None
-    say("Família Cuphead validada: base v0 + v655360 + DLC index 1")
     orig=b.rewrite
     def checked_rewrite(py,repo,exe_dir,*a,**k):
-        say("REWRITE · validando Build IDs dos módulos")
         require({m:b.build_id(exe_dir/m) for m in C["build_ids"]}==C["build_ids"],"Unregistered NSO build IDs")
+        ctl=exe_dir.parent/"control.nacp"
+        have=nacp.languages(ctl)
+        require(C["language"] in have or not have,"Portuguese pt not declared: "+repr(have))
         return orig(py,repo,exe_dir,*a,**k)
     b.rewrite=checked_rewrite
-    split=b.split_shaders
-    def checked_split(*a,**k):
-        say("SHADER SPLIT · iniciando leitura offline Unity/NVN")
-        result=split(*a,**k)
-        say("SHADER SPLIT · terminado pelo NXNative")
-        return result
-    b.split_shaders=checked_split
     def no_host(*a,**k):raise RuntimeError("Unexpected Apple host dependency before offline split")
     b.build_mac_host=no_host
     sig=inspect.signature(b.build_shaders)
     def boundary(*a,**k):
         g=sig.bind(*a,**k).arguments["g"]
         count=len(b.shader_keys(g))
-        require(count>=3000,"Incomplete Cuphead shader keys")
+        require(count>=C["min_shader_count"],"Incomplete shader keys: "+str(count))
         raise MetalBoundary(count)
     b.build_shaders=boundary
     work.mkdir(parents=True,exist_ok=True)
     (work/"linux-stage.json").unlink(missing_ok=True)
-    try:
-        b.main(b.parse_args([str(source),"-k",str(keys),"--title-id",C["title_id"],"--expect-title-id",C["title_id"],"--package",C["package_version"],"--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language",C["language"],"--app-name","Cuphead","--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(work/"not-built.ipa"),"--progress","lines"]))
+    opts=[str(source),"-k",str(keys),"--title-id",C["application_id"],"--expect-title-id",C["title_id"],"--program",str(C["program"]),"--package","v0","--platform","ios","--romfs","separate","--gpu",C["gpu"],"--language",C["language"],"--app-name",C["app_name"],"--work-dir",str(work),"--profile-out",str(work/"profile"),"--out",str(work/"not-built.ipa"),"--progress","lines"]
+    try:b.main(b.parse_args(opts))
     except MetalBoundary as e:
-        say(f"Limite Metal atingido · {int(e.args[0]):,} shader keys · validando saídas")
         try:b.PROG.close(ok=True)
         except Exception:pass
-        game=work/"extract/v655360"
-        require((game/"RomFS.img").is_file() and (work/"aoc/1.img").is_file(),"Missing RomFS or DLC image")
-        require((b.rfs.source(game)/"Data/globalgamemanagers").is_file(),"Incorrect RomFS marker")
+        game=work/"extract/v0"
+        require((game/"RomFS.img").is_file(),"Missing RomFS")
+        require((b.rfs.source(game)/C["romfs_marker"]).is_file(),"Incorrect RomFS marker")
         require({m:b.build_id(game/"ExeFS"/m) for m in C["build_ids"]}==C["build_ids"],"Extracted NSO mismatch")
-        require(any((p/"icon.jpg").is_file() for p in (game,work/"extract/v0")),"Original game icon missing")
-        for m in C["build_ids"]:require((work/"patched_v655360"/(m+".patched.bin")).is_file(),"Missing rewritten "+m)
-        for n in ("patched_v655360.key","shader/pkg.key","shader/pkg.outputs.key"):require((work/n).is_file(),"Missing "+n)
-        stage={**{k:C[k] for k in ("patch_id","engine_pin","title_id","package_version")},"stage":"build_shaders","shader_count":int(e.args[0]),"source_sha256":source_sha,"source_files":fingerprints}
+        require((game/"icon.jpg").is_file(),"Original game icon missing")
+        if TARGET=="rogue":
+            aoc=work/"aoc/1.img";require(aoc.is_file(),"Missing Rogue AOC")
+            require((b.rfs.Path(aoc)/"DataNX_NorthAtlantic.forge").is_file(),"Rogue world archive missing")
+        for m in C["build_ids"]:require((work/"patched_v0"/(m+".patched.bin")).is_file(),"Missing rewritten "+m)
+        for n in ("patched_v0.key","shader/pkg.key","shader/pkg.outputs.key"):require((work/n).is_file(),"Missing "+n)
+        stage={**{k:C[k] for k in ("target","patch_id","engine_pin","title_id","package_version")},"stage":"build_shaders","shader_count":int(e.args[0]),"source_sha256":source_sha}
         (work/"linux-stage.json").write_text(json.dumps(stage,indent=2)+"\n")
         print(json.dumps(stage,indent=2),flush=True)
         return stage

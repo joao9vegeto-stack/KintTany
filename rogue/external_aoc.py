@@ -2,7 +2,7 @@
 import subprocess
 from pathlib import Path
 OLD="if [ -n \"$AOC\" ] && [ -d \"$AOC\" ]; then MAPS+=(\"$P/aoc=$AOC\"); t \"add-on content: $(ls \"$AOC\" | tr '\\n' ' ')\"; fi"
-NEW="if [ -n \"$AOC\" ] && [ -d \"$AOC\" ]; then t \"CH2iOS: DLC stays external (Documents/aoc)\"; fi"
+NEW="if [ -n \"$AOC\" ] && [ -d \"$AOC\" ]; then t \"Rogue2iOS: DLC stays external (Documents/aoc)\"; fi"
 
 def rewrite_packer(text):
     if text.count(OLD)!=1 or text.count(NEW):

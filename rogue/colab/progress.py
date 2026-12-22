@@ -3,7 +3,7 @@ import contextlib, hashlib, shutil, time, threading, subprocess
 from pathlib import Path
 
 def say(message):
-    print(f"[CH2iOS {time.strftime('%H:%M:%S')}] {message}",flush=True)
+    print(f"[Rogue2iOS {time.strftime('%H:%M:%S')}] {message}",flush=True)
 
 @contextlib.contextmanager
 def stage(index,total,label):

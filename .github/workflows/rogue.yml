@@ -1,0 +1,432 @@
+name: Rogue2iOS - standalone verified distributed Metal
+on:
+  push:
+    branches: [Rogue2iOS]
+    paths: ['rogue/handoff-rogue.json','rogue/handoff-blackflag.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rogue-Rogue2iOS
+  cancel-in-progress: true
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false
+    runs-on: ubuntu-latest
+    outputs:
+      rogue: ${{ steps.validate.outputs.rogue }}
+      blackflag: ${{ steps.validate.outputs.blackflag }}
+      reuse_rogue: ${{ steps.validate.outputs.reuse_rogue }}
+      reuse_blackflag: ${{ steps.validate.outputs.reuse_blackflag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate changed target handoffs
+        id: validate
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          python -m py_compile rogue/*.py rogue/colab/*.py
+          python rogue/mac_shards.py
+          python rogue/external_aoc.py
+          python rogue/drive_location.py
+          changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          for target in rogue blackflag; do
+            if grep -Fxq "rogue/handoff-$target.json" <<< "$changed"; then
+              ROGUE_TARGET="$target" python rogue/mac_build.py --validate-only
+              echo "$target=true" >> "$GITHUB_OUTPUT"
+              echo "reuse_$target=$(python -c "import json; print(json.load(open('rogue/handoff-$target.json')).get('reuse_shards_run_id',''))")" >> "$GITHUB_OUTPUT"
+            else
+              echo "$target=false" >> "$GITHUB_OUTPUT"
+              echo "reuse_$target=" >> "$GITHUB_OUTPUT"
+            fi
+          done
+  shader_rogue:
+    needs: plan
+    name: Rogue2iOS Metal shard ${{ matrix.index }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        index: [0, 1, 2, 3]
+    if: github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false && needs.plan.outputs.rogue == 'true' && needs.plan.outputs.reuse_rogue == ''
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      ROGUE_TARGET: rogue
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      ROGUE_SHARD_INDEX: ${{ matrix.index }}
+      ROGUE_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_RENDER_SCALE: '1.0'
+      DM_SHOW_FPS: '1'
+    steps:
+      - name: Reserve time for checkpoint and artifact upload
+        run: echo "ROGUE_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate handoff and resume request
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Rogue2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile rogue/*.py rogue/colab/*.py
+          python rogue/mac_build.py --validate-only
+          python rogue/mac_parallel.py
+          python rogue/mac_shards.py
+          echo "run=$(python -c 'import json; print(json.load(open("rogue/handoff-rogue.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
+      - name: Restore checkpoint from previous run
+        if: steps.verify.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: Rogue2iOS-shard-checkpoint-${{ matrix.index }}
+          run-id: ${{ steps.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-resume
+      - name: Prepare Xcode and recover local storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil
+          sysctl hw.ncpu hw.memsize
+          df -h "$RUNNER_TEMP"
+      - name: Restore Linux workspace and compile iOS
+        timeout-minutes: 325
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u rogue/mac_build.py
+      - name: Publish verified shard CAS
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-shard-${{ matrix.index }}
+          path: ${{ runner.temp }}/rogue-shard/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve resumable Metal cache on unsuccessful build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-shard-checkpoint-${{ matrix.index }}
+          path: ${{ runner.temp }}/rogue-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-shard-logs-${{ matrix.index }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/rogue-work/logs/
+          if-no-files-found: warn
+  build_rogue:
+    needs: [plan, shader_rogue]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false && needs.plan.outputs.rogue == 'true' && needs.plan.result == 'success' && (needs.shader_rogue.result == 'success' || (needs.shader_rogue.result == 'skipped' && needs.plan.outputs.reuse_rogue != '')) }}
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      ROGUE_TARGET: rogue
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      ROGUE_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_RENDER_SCALE: '1.0'
+      DM_SHOW_FPS: '1'
+    steps:
+      - name: Reserve time for checkpoint and artifact upload
+        run: echo "ROGUE_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate handoff and resume request
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Rogue2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile rogue/*.py rogue/colab/*.py
+          python rogue/mac_build.py --validate-only
+          python rogue/mac_parallel.py
+          echo "run=$(python -c 'import json; print(json.load(open("rogue/handoff-rogue.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
+      - name: Restore checkpoint from previous run
+        if: steps.verify.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: Rogue2iOS-checkpoint
+          run-id: ${{ steps.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-resume
+      - name: Prepare Xcode and recover local storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil
+          sysctl hw.ncpu hw.memsize
+          df -h "$RUNNER_TEMP"
+      - name: Download all verified Metal shard caches
+        if: needs.plan.outputs.reuse_rogue == ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Rogue2iOS-shard-[0-3]
+          path: ${{ runner.temp }}/rogue-shards
+          merge-multiple: false
+      - name: Reuse verified Metal shard caches from prior run
+        if: needs.plan.outputs.reuse_rogue != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Rogue2iOS-shard-[0-3]
+          run-id: ${{ needs.plan.outputs.reuse_rogue }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-shards
+          merge-multiple: false
+      - name: Restore Linux workspace and compile iOS
+        timeout-minutes: 325
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u rogue/mac_build.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/rogue-output/*.ipa
+            ${{ runner.temp }}/rogue-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve resumable Metal cache on unsuccessful build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-checkpoint
+          path: ${{ runner.temp }}/rogue-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/rogue-work/logs/
+          if-no-files-found: warn
+
+  shader_blackflag:
+    needs: plan
+    name: BlackFlag2iOS Metal shard ${{ matrix.index }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        index: [0, 1, 2, 3]
+    if: github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false && needs.plan.outputs.blackflag == 'true' && needs.plan.outputs.reuse_blackflag == ''
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      ROGUE_TARGET: blackflag
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      ROGUE_SHARD_INDEX: ${{ matrix.index }}
+      ROGUE_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_RENDER_SCALE: '1.0'
+      DM_SHOW_FPS: '1'
+    steps:
+      - name: Reserve time for checkpoint and artifact upload
+        run: echo "ROGUE_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate handoff and resume request
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Rogue2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile rogue/*.py rogue/colab/*.py
+          python rogue/mac_build.py --validate-only
+          python rogue/mac_parallel.py
+          python rogue/mac_shards.py
+          echo "run=$(python -c 'import json; print(json.load(open("rogue/handoff-blackflag.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
+      - name: Restore checkpoint from previous run
+        if: steps.verify.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: BlackFlag2iOS-shard-checkpoint-${{ matrix.index }}
+          run-id: ${{ steps.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-resume
+      - name: Prepare Xcode and recover local storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil
+          sysctl hw.ncpu hw.memsize
+          df -h "$RUNNER_TEMP"
+      - name: Restore Linux workspace and compile iOS
+        timeout-minutes: 325
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u rogue/mac_build.py
+      - name: Publish verified shard CAS
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackFlag2iOS-shard-${{ matrix.index }}
+          path: ${{ runner.temp }}/rogue-shard/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve resumable Metal cache on unsuccessful build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackFlag2iOS-shard-checkpoint-${{ matrix.index }}
+          path: ${{ runner.temp }}/rogue-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackFlag2iOS-shard-logs-${{ matrix.index }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/rogue-work/logs/
+          if-no-files-found: warn
+  build_blackflag:
+    needs: [plan, shader_blackflag]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false && needs.plan.outputs.blackflag == 'true' && needs.plan.result == 'success' && (needs.shader_blackflag.result == 'success' || (needs.shader_blackflag.result == 'skipped' && needs.plan.outputs.reuse_blackflag != '')) }}
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      ROGUE_TARGET: blackflag
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      ROGUE_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_RENDER_SCALE: '1.0'
+      DM_SHOW_FPS: '1'
+    steps:
+      - name: Reserve time for checkpoint and artifact upload
+        run: echo "ROGUE_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate handoff and resume request
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Rogue2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile rogue/*.py rogue/colab/*.py
+          python rogue/mac_build.py --validate-only
+          python rogue/mac_parallel.py
+          echo "run=$(python -c 'import json; print(json.load(open("rogue/handoff-blackflag.json")).get("resume_run_id",""))')" >> "$GITHUB_OUTPUT"
+      - name: Restore checkpoint from previous run
+        if: steps.verify.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: BlackFlag2iOS-checkpoint
+          run-id: ${{ steps.verify.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-resume
+      - name: Prepare Xcode and recover local storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil
+          sysctl hw.ncpu hw.memsize
+          df -h "$RUNNER_TEMP"
+      - name: Download all verified Metal shard caches
+        if: needs.plan.outputs.reuse_blackflag == ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: BlackFlag2iOS-shard-[0-3]
+          path: ${{ runner.temp }}/rogue-shards
+          merge-multiple: false
+      - name: Reuse verified Metal shard caches from prior run
+        if: needs.plan.outputs.reuse_blackflag != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: BlackFlag2iOS-shard-[0-3]
+          run-id: ${{ needs.plan.outputs.reuse_blackflag }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-shards
+          merge-multiple: false
+      - name: Restore Linux workspace and compile iOS
+        timeout-minutes: 325
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u rogue/mac_build.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackFlag2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/rogue-output/*.ipa
+            ${{ runner.temp }}/rogue-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve resumable Metal cache on unsuccessful build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackFlag2iOS-checkpoint
+          path: ${{ runner.temp }}/rogue-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlackFlag2iOS-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/rogue-work/logs/
+          if-no-files-found: warn
+

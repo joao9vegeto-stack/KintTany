@@ -23,7 +23,7 @@ def resolve_keys(api,cred,root,folder):
         info=api.files().get(fileId=folder,fields="parents",supportsAllDrives=True).execute(num_retries=5)
         for parent in info.get("parents",[]):items.extend(_files(api,parent))
     if len(items)!=1:
-        raise RuntimeError("Esperado um prod.keys próprio na pasta cup ou na pasta compartilhada dos ports; nenhuma janela de upload será aberta. NSPs publicados preservados.")
+        raise RuntimeError("Esperado um prod.keys próprio na pasta rogue ou na pasta compartilhada dos ports; nenhuma janela de upload será aberta. NSPs publicados preservados.")
     item=items[0]
     if not item.get("md5Checksum") or int(item.get("size",0))<=0:
         raise RuntimeError("prod.keys no Drive não possui metadados verificáveis.")
