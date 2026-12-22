@@ -1,0 +1,62 @@
+name: Rogue2iOS - host-only performance repack
+on:
+  push:
+    branches: [Rogue2iOS]
+    paths: ['.github/workflows/rogue-repack.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: rogue-Rogue2iOS
+  cancel-in-progress: true
+jobs:
+  repack:
+    if: github.ref == 'refs/heads/Rogue2iOS' && github.event.created == false
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      ROGUE_TARGET: rogue
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate branch and source scripts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          python -m py_compile rogue/repack*.py
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          python -m pip install 'capstone==5.0.7' lz4 backports.zstd xxhash
+      - name: Download only the proven Build 4 IPA (no shard downloads)
+        uses: actions/download-artifact@v4
+        with:
+          name: Rogue2iOS-4
+          run-id: 50975793823
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rogue-source
+      - name: Checkout pinned host source
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/rogue-engine"
+          git -C "$RUNNER_TEMP/rogue-engine" fetch --depth 1 https://github.com/seedds/nxnative.git 08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b
+          git -C "$RUNNER_TEMP/rogue-engine" checkout --detach FETCH_HEAD
+      - name: Repack with native host relink, preserve guest and Metal bytes
+        run: |
+          set -euo pipefail
+          python -u rogue/repack_performance.py --artifact "$RUNNER_TEMP/rogue-source" --engine "$RUNNER_TEMP/rogue-engine" --out "$RUNNER_TEMP/rogue-repack" --work "$RUNNER_TEMP/rogue-relink"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rogue2iOS-Perf-Repack-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/rogue-repack/*.ipa
+            ${{ runner.temp }}/rogue-repack/build-report.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

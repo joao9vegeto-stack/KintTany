@@ -1,0 +1,3 @@
+# Rogue performance relink
+Source: successful run 50975793823 artifact 17514815725, original build SHA 62f355a9f3a506feaf27d20eae723b00a026c3d3.
+No Colab, RomFS/AOC transfer, shader split or shard compilation. Preserve SHA256 of Metal resources and guest Mach-O sections; link only the pinned host. The 120 FPS path is inherited from the upstream elapsed-time display-mode implementation documented in docs/reference/frame-rate.md. The 4K option changes the actual drawable, not the guest scene resolution. PSO prebuild and cut size are experimental user-selectable tuning. No claim of measured improvement until device test. Keep the validated external launch_param.bin and AOC7. No new language changes. Original Build 4 remains available.
