@@ -6,8 +6,8 @@ import repack_native as native
 import repack_pack as pack
 
 PIN="08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b"
-SOURCE_RUN="51019355263"
-SOURCE_SHA="c38657a267af82b72759abb245d6cbca5fc58cc3"
+SOURCE_RUN="51036035087"
+SOURCE_SHA="e806e74d1264219fb24700b1a0c4bfa77f4ee6e2"
 TITLE="010044700DEB0001"
 CHAIN="c0e6d4725a27"
 P="Payload/DmIOS.app/"
@@ -49,6 +49,7 @@ def settings(app):
     edit("DM_PSO_PREBUILD",default="1",note="Prepara os pares disponíveis antes de jogar, preservando o cache existente. Pode demorar na primeira execução; pipelines desconhecidos ainda podem surgir.")
     choice("DM_ROGUE_ADAPTIVE","Resolução adaptativa", [["1","Adaptativa · recomendada"],["0","Fixa · qualidade máxima"]],"1","Em carga sustentada, reduz apenas a resolução de apresentação: 4K → 2K → FHD; estado térmico sério limita a FHD, crítico a HD. Não altera a resolução 3D do jogo nem desliga a proteção térmica.")
     choice("DM_ROGUE_FX_BUDGET","Qualidade MetalFX", [["1080","Desempenho · até FHD"],["1440","Equilíbrio · até 2K"],["0","Máxima · resolução integral"]],"1440","Controla somente a textura intermediária MetalFX. Em 4K, Equilíbrio reconstrói até 1440p e a passagem HDR final amplia para 2160p. Máxima reconstrói todos os pixels e custa mais GPU. Em FHD sem ampliação, o scaler não é usado.")
+    choice("DM_ROGUE_CLOCK_POLL","Espera ativa do Anvil", [["1","Adaptativa · recomendada"],["0","Original · comparação"]],"1","Apenas a TaskThread1 em modo 120: cede a CPU após uma sequência intensa de leituras do mesmo relógio, no mesmo ponto de execução. Não altera os ticks, frequência do jogo nem limite térmico.","Performance")
     by["DM_ROGUE_FX_BUDGET"]["needs"]="DM_PRESENT_UPSCALE=metalfx"
     path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
     # Do not lock selectable options by setting them in the bundle env.
@@ -115,6 +116,8 @@ def main():
     timing(engine)
     from repack_efficiency import apply as efficiency
     efficiency(engine)
+    from repack_clock_poll import apply as clock_poll
+    clock_poll(engine)
     anvil_plan=None
     if os.environ.get("ROGUE_ANVIL_UNLOCK_BUILD")=="1":
         from anvil_timing import scan,apply as anvil_apply
@@ -144,7 +147,7 @@ def main():
         require(z.testzip() is None,"ZIP CRC failure")
         require(json.loads(z.read(P+"dm/launcher.json"))==config,"launcher changed")
     report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=4,fx_intermediate_budget=1440,framegen_60_to_120_experimental=True,native_clock_audit=True,device_validation=False)
-    if anvil_plan: report.update(anvil_native_period=anvil_plan,performance_revision=6,native_clock_audit=False,efficiency_defaults={"cut":"auto","pass_split":512,"pass_split_max":1,"yield_backoff":"150:1000","rt_frame":"1"})
+    if anvil_plan: report.update(anvil_native_period=anvil_plan,performance_revision=7,native_clock_audit=False,clock_poll_guard="task1_same_site_and_frame_256_reads_200us_60us_sleep",efficiency_defaults={"cut":"auto","pass_split":512,"pass_split_max":1,"yield_backoff":"150:1000","rt_frame":"1"})
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("REPACK_OK",final.name,final.stat().st_size,flush=True)
 

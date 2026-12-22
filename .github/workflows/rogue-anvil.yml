@@ -1,4 +1,4 @@
-name: Rogue2iOS - native 120 efficiency repack
+name: Rogue2iOS - native 120 clock-poll efficiency
 on:
   push:
     branches: [Rogue2iOS]
@@ -33,13 +33,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           python -m py_compile rogue/repack*.py rogue/anvil_timing.py
+          clang -std=c11 -Wall -Wextra -Werror -I rogue rogue/test_clock_poll.c -o "$RUNNER_TEMP/rogue-clock-test"
+          "$RUNNER_TEMP/rogue-clock-test"
           python -m pip install 'capstone==5.0.7' lz4 backports.zstd xxhash
           if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
       - name: Download device-proven native 120 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Rogue2iOS-Anvil-native120-experimental
-          run-id: 51019355263
+          name: Rogue2iOS-Anvil-Efficiency-1
+          run-id: 51036035087
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/rogue-source
       - name: Checkout pinned host
@@ -54,7 +56,7 @@ jobs:
           python -u rogue/repack_performance.py --artifact "$RUNNER_TEMP/rogue-source" --engine "$RUNNER_TEMP/rogue-engine" --out "$RUNNER_TEMP/rogue-repack" --work "$RUNNER_TEMP/rogue-relink"
       - uses: actions/upload-artifact@v4
         with:
-          name: Rogue2iOS-Anvil-Efficiency-1
+          name: Rogue2iOS-Anvil-Efficiency-2
           path: |
             ${{ runner.temp }}/rogue-repack/*.ipa
             ${{ runner.temp }}/rogue-repack/build-report.json
