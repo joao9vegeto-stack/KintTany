@@ -1,0 +1,44 @@
+{
+  "target": "rogue",
+  "project": "Rogue2iOS",
+  "branch": "Rogue2iOS",
+  "title_id": "010044700DEB0001",
+  "package_version": "v0",
+  "engine_pin": "08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b",
+  "drive_folder_id": "1VxHpfRuEfQbldfstb1dpKEGXE3LOOj9c",
+  "patch_id": "rogue-standalone-08a5a9f6-v1",
+  "linux_stage": "build_shaders",
+  "source_sha256": "a7dcb4d02d13967d1607b7df2ee44ae956e4bd889b9a30f196fd09fe65674803",
+  "shader_count": 114881,
+  "metal_shards": 4,
+  "aoc": {
+    "1": {
+      "id": "17v0H2xf5Rc1WHr4QdbMPVQL6Xj6612Np",
+      "name": "rebel-aoc-1-a7dcb4d02d13.img",
+      "size": 7662443229,
+      "sha256": "4b714477d903e1849c86cc7d8fcffbf8f20660ab0b8634505e567a63909835fe",
+      "md5": "3913bc637a5171b7bb0dc486591e5c68"
+    },
+    "9": {
+      "id": "1B9Ts2xbw9YZ8WCN-5-y3Ztdq1pbNmOBI",
+      "name": "rebel-aoc-9-a7dcb4d02d13.img",
+      "size": 1349324737,
+      "sha256": "84fe82e57b222ce20f1a8b62f93e097b946cfa1feb4566bfbecc9dda2f0c30b7",
+      "md5": "cf2ab9a3776290b288620ab540d3d4da"
+    }
+  },
+  "romfs": {
+    "id": "1jpFq-qHiMkLHgBVkL4Ilmz6y22kivwJt",
+    "name": "rogue-romfs-a7dcb4d02d13.img",
+    "size": 853814706,
+    "sha256": "c545961d533fc3a991e4a9be5509267601491be78e8661ca3ae8cdb2ce028724",
+    "md5": "41f9766d17b14420e4f188ef845de22e"
+  },
+  "work": {
+    "id": "1yGbjtIUO9S-1I3WK2aO7P4Wh-ZBKYdOd",
+    "name": "rogue-linux-work-2f0fec95f23109e1.tar",
+    "size": 993136640,
+    "sha256": "2f0fec95f23109e10d2802a0c86544eeb1f17bd3792efca66f783cf8b5e368d1",
+    "md5": "818f018249a5d5e5527876935dc58793"
+  }
+}
