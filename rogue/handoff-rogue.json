@@ -41,5 +41,6 @@
     "sha256": "2f0fec95f23109e10d2802a0c86544eeb1f17bd3792efca66f783cf8b5e368d1",
     "md5": "818f018249a5d5e5527876935dc58793"
   },
-  "reuse_shards_run_id": "50945646196"
+  "reuse_shards_run_id": "50945646196",
+  "locale_revision": "ptbr-lang-overlay-v1"
 }

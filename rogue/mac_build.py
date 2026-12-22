@@ -146,6 +146,11 @@ def main():
             settings=json.loads(z.read(app_prefix+"dm/launcher.json"))["settings"]
             lang=next(row for row in settings if row["env"]=="DM_LANG")
             if lang["default"]!="pt-BR" or not any(o[0]=="pt-BR" for o in lang["options"]):raise RuntimeError("Rogue language setting missing")
+        if TARGET=="rogue":
+            from locale_patch import parse,BRA
+            localized=z.read(app_prefix+"mods/000/localization.lang")
+            sub,sm,am,aud=parse(localized)
+            if sub!=BRA or aud!=BRA:raise RuntimeError("PT-BR localization overlay invalid")
         if app_prefix+"dm/launcher.json" not in names:raise RuntimeError("Missing launcher settings")
     (out/"build-report.json").write_text(json.dumps({**{k:C[k] for k in ("target","project","title_id","package_version","engine_pin","patch_id")},"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_sha256":digest(ipa),"ipa_size":ipa.stat().st_size,"romfs_sha256":h["romfs"]["sha256"],"aoc":{k:v["sha256"] for k,v in h["aoc"].items()},"shader_count":h["shader_count"],"language":expected_language,"external_romfs":True,"external_aoc":True,"device_validation":False,"standalone_launch_parameter_verified":False},indent=2))
 if __name__=="__main__":main()

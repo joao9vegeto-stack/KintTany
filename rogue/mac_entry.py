@@ -73,6 +73,8 @@ def guarded_run(cmd,*a,**k):
         if TARGET == "rogue":
             from player_patch import apply
             apply(engine)
+            from locale_patch import apply as apply_locale
+            apply_locale(engine,work,env)
         # A standalone program's captured launch parameter can be provided
         # as Documents/launch_param.bin; no fabricated opaque payload.
         return original_run(cmd,*a,**k)
