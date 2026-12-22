@@ -6,8 +6,8 @@ import repack_native as native
 import repack_pack as pack
 
 PIN="08a5a9f694c56e31f7cea6224b7a4fc8c2658a7b"
-SOURCE_RUN="50994739868"
-SOURCE_SHA="e298126374f554a3490e71423a56b9557936a898"
+SOURCE_RUN="51001226427"
+SOURCE_SHA="6ff50005abd26e1d4ae4d3eb9776b97d23fbdc05"
 TITLE="010044700DEB0001"
 CHAIN="c0e6d4725a27"
 P="Payload/DmIOS.app/"
@@ -43,6 +43,8 @@ def settings(app):
     edit("DM_NVN_CUT",default="64",note="64 é o padrão do host, permite enviar trabalho cedo à GPU. 128/256 são opções experimentais, não ganhos garantidos.")
     edit("DM_PSO_PREBUILD",default="1",note="Prepara os pares disponíveis antes de jogar, preservando o cache existente. Pode demorar na primeira execução; pipelines desconhecidos ainda podem surgir.")
     choice("DM_ROGUE_ADAPTIVE","Resolução adaptativa", [["1","Adaptativa · recomendada"],["0","Fixa · qualidade máxima"]],"1","Em carga sustentada, reduz apenas a resolução de apresentação: 4K → 2K → FHD; estado térmico sério limita a FHD, crítico a HD. Não altera a resolução 3D do jogo nem desliga a proteção térmica.")
+    choice("DM_ROGUE_FX_BUDGET","Qualidade MetalFX", [["1080","Desempenho · até FHD"],["1440","Equilíbrio · até 2K"],["0","Máxima · resolução integral"]],"1440","Controla somente a textura intermediária MetalFX. Em 4K, Equilíbrio reconstrói até 1440p e a passagem HDR final amplia para 2160p. Máxima reconstrói todos os pixels e custa mais GPU. Em FHD sem ampliação, o scaler não é usado.")
+    by["DM_ROGUE_FX_BUDGET"]["needs"]="DM_PRESENT_UPSCALE=metalfx"
     path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
     # Do not lock selectable options by setting them in the bundle env.
     ep=app/"dm/env.txt"
@@ -100,6 +102,8 @@ def main():
     replace(engine/"dm/games/010044700DEB0001/game.tsv","fps_target\t60\npresent_interval\tdisplay","fps_target\t60\nfps_max\t120\npresent_interval\tdisplay\nfps_hold\toff")
     from repack_adaptive import apply as adaptive
     adaptive(engine)
+    from repack_fx_budget import apply as fx_budget
+    fx_budget(engine)
     require((engine/"dm/gfx/nvn/dmsh_chain.h").read_bytes()==chain,"shader ABI changed")
     config=settings(app)
     print("[3/5] Relink somente host iOS; sem shader split, guest rewrite ou compilação Metal do jogo",flush=True)
@@ -123,7 +127,7 @@ def main():
         require(digest_members(z,immutable)==hashes,"immutable resource changed")
         require(z.testzip() is None,"ZIP CRC failure")
         require(json.loads(z.read(P+"dm/launcher.json"))==config,"launcher changed")
-    report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=2,device_validation=False)
+    report.update(source_run=SOURCE_RUN,source_ipa_sha256=native.sha256(src),github_sha=os.environ["GITHUB_SHA"],run_id=os.environ["GITHUB_RUN_ID"],ipa_sha256=native.sha256(final),ipa_size=final.stat().st_size,guest_sections=checked,shader_images_preserved=True,guest_rewrite=False,game_shader_recompile=False,native_host_relinked=True,output_4k="Metal drawable/upscale, not internal 3D",fps_120="experimental native target",adaptive_output=True,performance_revision=3,fx_intermediate_budget=1440,device_validation=False)
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print("REPACK_OK",final.name,final.stat().st_size,flush=True)
 

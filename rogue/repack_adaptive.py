@@ -58,6 +58,7 @@ static void rogue_adaptive_watch(DmGameView *view) {
             int effective = MIN(requested,next);
             if (effective > 1440) next = MIN(next,1440);
             else if (effective > 1080) next = MIN(next,1080);
+            else if (target == 120 && effective > 720) next = MIN(next,720);
             bad=0;
         }
         if (next < rogue_output_ceiling) {
@@ -97,11 +98,11 @@ SWIFT_NEW=r'''        ignoreSaved = env["DM_SAVED_CHOICES"] == "0"
         // Clear only the old performance experiment's overrides once, not saves,
         // controls, language, HDR preference or explicit env.txt overrides.
         if settings.contains(where: { $0.env == "DM_ROGUE_ADAPTIVE" }) &&
-            defaults.integer(forKey: "rogue.performanceRevision") < 2 {
+            defaults.integer(forKey: "rogue.performanceRevision") < 3 {
             for key in ["DM_FPS_TARGET", "DM_ROGUE_OUTPUT", "DM_NVN_CUT", "DM_PSO_PREBUILD", "DM_PRESENT_UPSCALE", "DM_FPS_HOLD", "DM_FRAMEGEN"] {
                 defaults.removeObject(forKey: "launcher." + key)
             }
-            defaults.set(2, forKey: "rogue.performanceRevision")
+            defaults.set(3, forKey: "rogue.performanceRevision")
             fputs("Rogue2iOS: migrated old performance choices; saves and controls retained\n", stderr)
         }'''
 
