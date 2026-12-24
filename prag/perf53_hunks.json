@@ -1,0 +1,22 @@
+[
+  [
+    "dm/gfx/nvn/nvn_fg.inc",
+    "// Synthesis entry point called by snap_take right after copying slot k.",
+    "// Only suppress synthetic work, never the real snapshot or guest frame.\ntypedef struct { unsigned held, cool, warm; } prag_fg_guard_state;\nstatic int prag_fg_guard_step(prag_fg_guard_state *s, int blocked, int enabled) {\n    if (!enabled) { s->held=s->cool=s->warm=0; return 0; }\n    if (blocked) { s->held=1; s->cool=0; s->warm=1; return 1; }\n    if (s->held && ++s->cool<120) return 1;\n    s->held=0; s->cool=0;\n    if (s->warm) { s->warm=0; return 2; }\n    return 0;\n}\nstatic int prag_fg_guard(void) {\n    static prag_fg_guard_state state;\n    static unsigned poll;\n    static int blocked, enabled=-1, last=-1;\n    if (enabled<0) { const char *e=getenv(\"DM_PRAG_FG_GUARD\"); enabled=!e || atoi(e)!=0; }\n    if (enabled && poll++%30u==0) {\n        NSProcessInfo *pi=[NSProcessInfo processInfo];\n        blocked=pi.thermalState>=NSProcessInfoThermalStateSerious || pi.lowPowerModeEnabled;\n    }\n    int mode=prag_fg_guard_step(&state,blocked,enabled);\n    if (mode!=last) { last=mode; MLOG(\"[prag-fg] thermal guard mode=%d (0 normal, 1 real frames only, 2 rebuild history)\",mode); }\n    return mode;\n}\n// Synthesis entry point called by snap_take right after copying slot k."
+  ],
+  [
+    "dm/gfx/nvn/nvn_fg.inc",
+    "    g_snap[k].gen_ok = 0;\n    int gen_period = period > 0.025;",
+    "    g_snap[k].gen_ok = 0;\n    int guard_mode=prag_fg_guard();\n    if (guard_mode==1) { g_fg_warm=0; return; }\n    if (guard_mode==2) {\n        g_fg_warm=0;\n        // Rebuild the current pyramid only; the previous slot may hold stale history.\n        // If allocation fails, keep the recovery gate armed for the next frame.\n        if (!fgw_pyramid(cb,k,0)) { g_snap[k].seq=0; }\n        return;\n    }\n    int gen_period = period > 0.025;"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    int k = bcp_kind(t); if (!k || !g_bcp_idx.n || !bcp_on()) return 0;",
+    "    if (!g_bcp_idx.n || !bcp_on()) return 0;\n    int k = bcp_kind(t); if (!k) return 0;"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    if (!bcp_kind(t) || !g_bcp_idx.n || level >= 32) return;",
+    "    if (!g_bcp_idx.n || level >= 32 || !bcp_kind(t)) return;"
+  ]
+]

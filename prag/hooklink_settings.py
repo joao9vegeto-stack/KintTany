@@ -8,9 +8,11 @@ def apply(engine):
     row={"env":"DM_HL_PAD_SWAP","kind":"choice","label":"Gamepad: mapear A/B e X/Y","note":"Somente controles físicos. Aplicado ao iniciar o jogo.","default":"0","section":"Controls","options":[["0","Original"],["1","Inverter A/B"],["2","Inverter X/Y"],["3","Inverter A/B e X/Y"]]}
     aa={"env":"DM_PRAG_EDGE_AA","kind":"choice","label":"Suavização de bordas (espacial)","note":"Filtro final opcional. Pode suavizar detalhes e texto; não altera resolução interna ou MetalFX temporal. Desativado preserva a imagem original.","default":"0","section":"Graphics","options":[["0","Desativado"],["1","Suave"],["2","Forte"]]}
     audit={"env":"DM_PRAG_AA_AUDIT","kind":"choice","label":"Diagnóstico MetalFX","note":"Registra resolução interna, jitter, movimento e reinícios do histórico. Use apenas para diagnóstico.","default":"0","section":"Graphics","options":[["0","Desativado"],["1","Ativado"]]}
-    data=json.dumps({"settings":[row,aa,audit]},ensure_ascii=False,separators=(",",":"))
+    guard={"env":"DM_PRAG_FG_GUARD","kind":"choice","label":"FrameGen: proteção térmica","note":"Pausa quadros sintéticos quando o iPhone está em estado térmico sério ou economia de energia; mantém quadros reais. Retoma após recuperação.","default":"1","section":"Graphics","options":[["1","Automática"],["0","Desativada"]]}
+    scale={"env":"DM_FRAMEGEN_SCALE","kind":"choice","label":"FrameGen: resolução do interpolador","note":"Afeta somente a etapa de interpolação, não a resolução interna do jogo. Reduzir pode suavizar a imagem.","default":"1","section":"Graphics","options":[["1","100% — qualidade"],["0.85","85% — equilibrado"],["0.75","75% — desempenho"]]}
+    data=json.dumps({"settings":[row,aa,audit,guard,scale]},ensure_ascii=False,separators=(",",":"))
     old="    let model = LauncherModel(file.settings)"
-    new='    let pragMapping = Data(#"'+data+'"#.utf8)\n    var pragSettings = file.settings\n    if !pragSettings.contains(where: { $0.env == "DM_HL_PAD_SWAP" }), let extra = try? JSONDecoder().decode(SettingsFile.self, from: pragMapping) {\n        pragSettings.append(contentsOf: extra.settings)\n    }\n    let model = LauncherModel(pragSettings)'
+    new='    let pragMapping = Data(#"'+data+'"#.utf8)\n    var pragSettings = file.settings\n    if let extra = try? JSONDecoder().decode(SettingsFile.self, from: pragMapping) {\n        for row in extra.settings where !pragSettings.contains(where: { $0.env == row.env }) { pragSettings.append(row) }\n    }\n    let model = LauncherModel(pragSettings)'
     a=swift.read_text()
     if a.count(old)!=1: raise RuntimeError("HookLink settings: launcher anchor mismatch")
     anchor='    const char *e = getenv("DM_PAD_MERGE"); g_merge = e && atoi(e);'

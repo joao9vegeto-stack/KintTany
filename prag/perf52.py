@@ -1,5 +1,5 @@
 """Selective 4ceb4384 CPU backports and optional presentation-only AA."""
-import json, os, platform, subprocess, tempfile
+import json, os, platform, subprocess, tempfile, sys
 from pathlib import Path
 def apply(engine,once):
     items=json.loads(Path(__file__).with_name("perf52_hunks.json").read_text())
@@ -40,7 +40,8 @@ int main(void){
     for k in ("IPHONEOS_DEPLOYMENT_TARGET","SDKROOT","MACOSX_DEPLOYMENT_TARGET"):env.pop(k,None)
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)/"test.c";p.write_text(code)
-        cc=["xcrun","--sdk","macosx","clang","-target",platform.machine()+"-apple-macos14.0"]
+        cc=["cc"]
+        if sys.platform=="darwin":cc=["xcrun","--sdk","macosx","clang","-target",platform.machine()+"-apple-macos14.0"]
         subprocess.run(cc+["-O2","-std=gnu11",str(p),"-o",str(p.with_suffix(""))],env=env,check=True)
         subprocess.run([str(p.with_suffix(""))],env=env,check=True,timeout=60)
     print("[prag-perf52] host LUT/hash tests passed; optional AA compiled in host present shader",flush=True)

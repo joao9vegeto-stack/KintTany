@@ -1,5 +1,5 @@
 """Exact native helper regression. No game data or Metal calls."""
-import json, os, platform, subprocess, tempfile
+import json, os, platform, subprocess, tempfile, sys
 from pathlib import Path
 
 def apply(engine, once):
@@ -44,6 +44,8 @@ int main(void){
         env.pop(k,None)
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)/"test.c";p.write_text(code)
-        cc=["xcrun","--sdk","macosx","clang","-target",platform.machine()+"-apple-macos14.0"]
-        subprocess.run(cc+["-O2","-std=c11","-fsanitize=undefined","-fsanitize-trap=undefined",str(p),"-o",str(p.with_suffix(""))],check=True,env=env)
+        cc=["cc"]
+        if sys.platform=="darwin":cc=["xcrun","--sdk","macosx","clang","-target",platform.machine()+"-apple-macos14.0"]
+        sanitizer="-fsanitize-trap=undefined" if sys.platform=="darwin" else "-fno-sanitize-recover=all"
+        subprocess.run(cc+["-O2","-std=c11","-fsanitize=undefined",sanitizer,str(p),"-o",str(p.with_suffix(""))],check=True,env=env)
         subprocess.run([str(p.with_suffix(""))],check=True,env=env,timeout=60)

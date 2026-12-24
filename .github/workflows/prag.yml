@@ -291,8 +291,35 @@ jobs:
           path: ${{ runner.temp }}/prag-batch-audit
           if-no-files-found: warn
 
+  perf_preflight:
+    name: Pragmata portable source and regression preflight
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-perf]') && contains(github.event.head_commit.message, '[prag-repack]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install zstandard lz4 'capstone==5.0.7' xxhash pillow
+      - name: Validate all source patches and portable tests
+        run: |
+          set -o pipefail
+          python -m py_compile prag/*.py
+          python -u prag/perf_preflight.py 2>&1 | tee preflight.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-preflight-${{ github.run_number }}
+          path: preflight.log
+          if-no-files-found: warn
+
   perf_repack:
     name: Pragmata Build 49 host-only performance repack
+    needs: perf_preflight
     if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-perf]') && contains(github.event.head_commit.message, '[prag-repack]')
     runs-on: xcode-27
     timeout-minutes: 120
