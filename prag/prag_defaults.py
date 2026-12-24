@@ -42,7 +42,7 @@ def apply(engine,once):
             if fixed.contains(s.env), let v = env[s.env] {"""
     s=once(s,a,b)
     a="    func visible(_ s: Setting) -> Bool {"
-    s=once(s,a,a+"\n        if ["DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_FRAMEGEN_SCALE","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_PRESENT_SNAP","DM_METAL_HUD","DM_PRESENT_UPSCALE","DM_OPMODE"].contains(s.env) { return false }")
+    s=once(s,a,a+'\n        if '+json.dumps(HIDDEN)+'.contains(s.env) { return false }')
     path.write_text(s)
     # New basic rows use the ordinary launcher UI, with validated defaults.
     import tempfile

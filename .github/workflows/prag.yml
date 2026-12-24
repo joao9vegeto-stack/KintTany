@@ -308,8 +308,7 @@ jobs:
       - name: Validate all source patches and portable tests
         run: |
           set -o pipefail
-          python -m py_compile prag/*.py
-          python -u prag/perf_preflight.py 2>&1 | tee preflight.log
+          { python -m py_compile prag/*.py && python -u prag/perf_preflight.py; } 2>&1 | tee preflight.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
