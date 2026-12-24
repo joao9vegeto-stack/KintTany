@@ -13,6 +13,13 @@ HIDDEN.append("DM_PRAG_DRS")
 DEFAULTS["DM_GFX_SCALE"]="0"
 NEW_ROWS=json.loads("[{\"env\":\"DM_DISPLAY_RES\",\"kind\":\"choice\",\"label\":\"Resolução de apresentação\",\"note\":\"Tamanho real da textura final Metal, não a resolução 3D. 2K e 4K são imagem ampliada quando o jogo produz 1080p. Reinicie para aplicar. A tela física tem resolução própria.\",\"default\":\"1080\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"auto\",\"Automática — tela\"],[\"480\",\"SD — 854 × 480\"],[\"720\",\"HD — 1280 × 720\"],[\"1080\",\"Full HD — 1920 × 1080\"],[\"1440\",\"2K — 2560 × 1440\"],[\"2160\",\"4K — 3840 × 2160\"]]},{\"env\":\"DM_OPMODE\",\"kind\":\"choice\",\"label\":\"Perfil original do jogo (3D)\",\"note\":\"Modo TV ou portátil do Switch 2. Pode alterar os alvos internos, conforme o RE Engine; resolução efetiva registrada no log.\",\"default\":\"1\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"1\",\"TV — original\"],[\"0\",\"Portátil — desempenho\"]]},{\"env\":\"DM_GFX_SCALE\",\"kind\":\"choice\",\"label\":\"Escala 3D do Switch 2 (experimental)\",\"note\":\"Níveis de orçamento gráfico do SDK, como no GameChat. O jogo pode escolher outra resolução; o log confirma consulta e tamanho efetivo. Não é um seletor de pixels garantidos.\",\"default\":\"0\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"0\",\"Original\"],[\"1\",\"Reduzida\"],[\"2\",\"Mínima\"]]},{\"env\":\"DM_PRESENT_UPSCALE\",\"kind\":\"choice\",\"label\":\"Filtro de ampliação da imagem\",\"note\":\"MetalFX espacial opcional para saídas maiores que a imagem do jogo. Não muda a resolução 3D e pode custar desempenho.\",\"default\":\"off\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"off\",\"Padrão — menor custo\"],[\"metalfx\",\"MetalFX espacial — qualidade\"]]}]")
 ROWS=[r for r in ROWS if r["env"] not in {x["env"] for x in NEW_ROWS}]+NEW_ROWS
+# Runtime adaptation replaces the ignored DLSS recommendation.
+DEFAULTS.update({"DM_PRAG_ADAPT":"30","DM_GFX_SCALE":"1","DM_DISPLAY_RES":"720","DM_PRESENT_LINK":"1"})
+HIDDEN.remove("DM_FRAMEGEN_SCALE")
+HIDDEN.remove("DM_PRESENT_SNAP")
+ADAPT_ROWS=json.loads("[{\"env\":\"DM_PRAG_ADAPT\",\"kind\":\"choice\",\"label\":\"Resolução 3D adaptativa\",\"note\":\"Solicita ao RE Engine níveis 0–2 por notificação do SDK, conforme tempo da GPU. Meta não é limite nem garantia de FPS. Se o jogo não aceitar mudanças em execução, permanece no nível inicial.\",\"default\":\"30\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"0\",\"Desativada — escala manual\"],[\"30\",\"Adaptativa — meta 30 FPS\"],[\"60\",\"Adaptativa — meta 60 FPS\"]]},{\"env\":\"DM_GFX_SCALE\",\"kind\":\"choice\",\"label\":\"Escala 3D manual\",\"note\":\"Original, reduzida (432p confirmados em TV) ou mínima. Só usada com adaptativa desativada.\",\"default\":\"1\",\"section\":\"Game\",\"level\":\"basic\",\"needs\":\"DM_PRAG_ADAPT=0\",\"options\":[[\"0\",\"Original\"],[\"1\",\"Reduzida\"],[\"2\",\"Mínima\"]]},{\"env\":\"DM_FRAMEGEN_SCALE\",\"kind\":\"choice\",\"label\":\"FrameGen: escala dos quadros\",\"note\":\"Escala dos snapshots reais e sintéticos; não altera os alvos 3D. Só quando FrameGen está ligado.\",\"default\":\"0.75\",\"section\":\"Game\",\"level\":\"basic\",\"needs\":\"DM_FRAMEGEN=1\",\"options\":[[\"1\",\"100% — qualidade\"],[\"0.85\",\"85% — equilibrado\"],[\"0.75\",\"75% — desempenho\"]]},{\"env\":\"DM_PRESENT_LINK\",\"kind\":\"choice\",\"label\":\"Sincronização de apresentação\",\"note\":\"60 Hz padrão ou link de 120 Hz para oportunidades de apresentação a cada 8,33 ms. Não desbloqueia FPS nativos.\",\"default\":\"1\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"1\",\"60 Hz — padrão\"],[\"2\",\"120 Hz — ProMotion\"]]},{\"env\":\"DM_PRESENT_SNAP\",\"kind\":\"toggle\",\"label\":\"Buffer de quadros\",\"note\":\"Copia quadros para uma fila independente. Pode suavizar a apresentação ou aumentar memória e atraso. Padrão desativado.\",\"default\":\"0\",\"section\":\"Game\",\"level\":\"basic\"}]")
+ROWS=[r for r in ROWS if r["env"] not in {x["env"] for x in ADAPT_ROWS}]+ADAPT_ROWS
+# The output tier default is updated by patch_config without overriding existing choices.
 def patch_config(path):
     obj=json.loads(path.read_text())
     rows=obj["settings"]
@@ -34,7 +41,7 @@ def apply(engine,once):
     s=path.read_text()
     a="        for s in settings {\n            if fixed.contains(s.env), let v = env[s.env] {"
     # Reset only obsolete graphics preferences once; leave controller, saves and explicit env overrides untouched.
-    b="""        let pragInternal: Set<String> = ["DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_FRAMEGEN_SCALE","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_PRESENT_SNAP","DM_METAL_HUD","DM_PRAG_DRS"]
+    b="""        let pragInternal: Set<String> = ["DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_METAL_HUD","DM_PRAG_DRS"]
         let pragMigrated = "prag.graphics.defaults.v1"
         if !ignoreSaved && !defaults.bool(forKey: pragMigrated) {
             for key in ["DM_HDR","DM_FRAMEGEN","DM_PRESENT_UPSCALE","DM_OPMODE","DM_DISPLAY_RES","DM_PRAG_DRS","DM_PRAG_EDGE_AA","DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_FRAMEGEN_SCALE","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_PRESENT_SNAP","DM_SHOW_FPS","DM_METAL_HUD"] where !fixed.contains(key) {
@@ -59,12 +66,13 @@ def apply(engine,once):
         p=Path(d)/"launcher.json"
         p.write_text(json.dumps({"settings":[{"env":"DM_HDR","kind":"choice","options":[["2","old"]],"default":"2"},{"env":"DM_PSO_MTL4","kind":"toggle","default":"0"},{"env":"DM_LANG","kind":"choice","default":"pt-BR","options":[["pt-BR","PT"]]}]}))
         checked=patch_config(p)
-        assert checked["DM_HDR"]=="0" and checked["DM_FRAMEGEN"]=="0" and checked["DM_DISPLAY_RES"]=="1080"
+        assert checked["DM_HDR"]=="0" and checked["DM_FRAMEGEN"]=="0" and checked["DM_DISPLAY_RES"]=="720"
         r={a["env"]:a for a in json.loads(p.read_text())["settings"]}
         assert r["DM_LANG"]["default"]=="pt-BR" and r["DM_PRAG_DRS"]["default"]=="0"
         assert r['DM_PRAG_BRIGHTNESS']['default']=='1'
-        assert r['DM_GFX_SCALE']['default']=='0' and r['DM_OPMODE']['default']=='1'
+        assert r['DM_GFX_SCALE']['default']=='1' and r['DM_OPMODE']['default']=='1'
         assert [x[0] for x in r['DM_DISPLAY_RES']['options']]==['auto','480','720','1080','1440','2160']
-        assert len(r)==11
+        assert r['DM_PRAG_ADAPT']['default']=='30' and r['DM_PRESENT_LINK']['default']=='1'
+        assert len(r)==15
         assert patch_config(p)==checked
     print("[prag-defaults] launcher defaults / migration source anchors / idempotence PASS",flush=True)

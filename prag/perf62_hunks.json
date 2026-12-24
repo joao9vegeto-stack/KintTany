@@ -1,0 +1,47 @@
+[
+  [
+    "dm/host/hle_oe.c",
+    "#include <stdatomic.h>",
+    "#include <stdatomic.h>\n#include \"prag_adapt.h\""
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "MSG_STARTUP_LOGO = 95 };",
+    "MSG_STARTUP_LOGO = 95, MSG_GRAPHICS_SCALE = 300 };"
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "if (m == MSG_FOCUS || m == MSG_OPMODE || m == MSG_PERFMODE)",
+    "if (m == MSG_FOCUS || m == MSG_OPMODE || m == MSG_PERFMODE || m == MSG_GRAPHICS_SCALE)"
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "static int gfx_scale(void) { const char *e = getenv(\"DM_GFX_SCALE\"); int v = e ? atoi(e) : 0; return v >= 0 && v <= 2 ? v : 0; }",
+    "static _Atomic int prag_scale=-1, prag_scale_subscribed=0, prag_scale_seen=-1;\nstatic int prag_adapt_mode(void) {\n    const char *e=getenv(\"DM_PRAG_ADAPT\");\n    return e && !strcmp(e,\"60\") ? 60 : e && !strcmp(e,\"30\") ? 30 : 0;\n}\nstatic int gfx_scale(void) {\n    int v=atomic_load(&prag_scale);\n    if(v<0){\n        int mode=prag_adapt_mode();\n        const char *e=getenv(\"DM_GFX_SCALE\");int initial=e?atoi(e):0;\n        if(initial<0||initial>2)initial=0;\n        if(mode)initial=mode==60?2:1;\n        int expected=-1;atomic_compare_exchange_strong(&prag_scale,&expected,initial);\n        v=atomic_load(&prag_scale);\n    }\n    return v;\n}\nvoid prag_gfx_adapt(double ms,int hot);\nvoid prag_gfx_adapt(double ms,int hot) {\n    int mode=prag_adapt_mode();if(!mode||dm_focus_now()!=1)return;\n    int tier=gfx_scale();\n    if(!atomic_load(&prag_scale_subscribed)){\n        static atomic_int warned;\n        if(!atomic_exchange(&warned,1))LOG(\"[prag-adapt] game has not subscribed to scale notifications; startup tier %d only until subscribed\",tier);\n        return;\n    }\n    if(atomic_load(&prag_scale_seen)!=tier)return; // wait for game to query previous tier\n    // Called on the NVN encode path, serialized with scaler execution.\n    static prag_adapt_state s;\n    unsigned long long t=now_ns();\n    if(!s.last_change)s.last_change=t;\n    int next=prag_adapt_step(&s,tier,ms,1000.0/mode,hot,t);\n    if(next!=tier){\n        atomic_store(&prag_scale,next);\n        LOG(\"[prag-adapt] tier %d -> %d gpu_ms=%.2f target=%d; notifying 300, awaiting guest query\",tier,next,ms,mode);\n        mq_push(MSG_GRAPHICS_SCALE);\n    }\n}"
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "    int v=gfx_scale();\n    static atomic_int last=-1;",
+    "    int v=gfx_scale();\n    atomic_store(&prag_scale_seen,v);\n    static atomic_int last=-1;"
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "void, h_oe_GfxScaleNotify, unsigned on) { (void)on; }",
+    "void, h_oe_GfxScaleNotify, unsigned on) {\n    atomic_store(&prag_scale_subscribed,on!=0);\n    LOG(\"[prag-adapt] scale change notification subscription=%u\",on!=0);\n}"
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "\"graphics scale change notification (Switch 2, through am); the host's scale never changes\"",
+    "\"graphics scale change notification (Switch 2, through am); host delivers message 300 on adaptive tier change\""
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    if(last!=UINT64_MAX && (f<last || f-last<(mode?120:600)))return;",
+    "    const char *adaptive=getenv(\"DM_PRAG_ADAPT\");\n    int live=adaptive && (!strcmp(adaptive,\"30\")||!strcmp(adaptive,\"60\"));\n    if(last!=UINT64_MAX && (f<last || f-last<((mode||live)?120:600)))return;"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    int pct=prag_render_percent();\n    if((mode==30||mode==60)&&n>=12){",
+    "    int pct=prag_render_percent();\n    if(live && n>=20){\n        extern void prag_gfx_adapt(double,int);\n        NSProcessInfo *pi=[NSProcessInfo processInfo];\n        prag_gfx_adapt(sum/n,pi.thermalState>=NSProcessInfoThermalStateSerious || pi.lowPowerModeEnabled);\n    }\n    if((mode==30||mode==60)&&n>=12){"
+  ]
+]
