@@ -1,6 +1,6 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf55",
+  "revision": "prag49-perf56",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -171,5 +171,8 @@
   "fg_median_network": 19,
   "lean_shader_sources_run": 50260532233,
   "storage_range_upstream": "28fb2aad",
-  "jittered_motion_option": true
+  "jittered_motion_option": true,
+  "guest_resolution_recommendation": true,
+  "adaptive_gpu_feedback": true,
+  "pending_dependency_search": true
 }

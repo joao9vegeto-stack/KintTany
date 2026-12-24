@@ -2,7 +2,7 @@
 import subprocess, sys, tempfile
 from pathlib import Path
 import perf_relink as r
-import prag_visibility, quality_neon, perf52, perf53, perf54, perf55, test_mesh_stream
+import prag_visibility, quality_neon, perf52, perf53, perf54, perf55, perf56, test_mesh_stream
 def main():
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)
@@ -15,7 +15,7 @@ def main():
         r.patch_runtime(p,"preflight")
         prag_visibility.patch_native(p,r.once)
         print("[3/4] Run portable differential and residency tests",flush=True)
-        quality_neon.apply(p,r.once);perf52.apply(p,r.once);perf53.apply(p,r.once);perf54.apply(p,r.once);perf55.apply(p,r.once)
+        quality_neon.apply(p,r.once);perf52.apply(p,r.once);perf53.apply(p,r.once);perf54.apply(p,r.once);perf55.apply(p,r.once);perf56.apply(p,r.once)
         test_mesh_stream.run(p/"dm/gfx/nvn/nvn_mtl.m")
         print("[4/4] Portable preflight PASS. Metal and ARM64 NEON remain Mac/device checks.",flush=True)
 if __name__=="__main__":main()

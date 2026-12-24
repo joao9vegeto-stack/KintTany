@@ -1,0 +1,37 @@
+[
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "static uint32_t g_pend_lv;",
+    "static uint64_t p56_pend_lo,p56_pend_hi;\nstatic uint32_t g_pend_lv;"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    g_pend_lo[e] = dst; g_pend_hi[e] = dst + n; g_pend_kind[e] = (uint8_t)kind; g_pend_upd[e] = 0; return g_npend++;",
+    "    if (!e || dst < p56_pend_lo) p56_pend_lo=dst;\n    if (!e || dst+n > p56_pend_hi) p56_pend_hi=dst+n;\n    g_pend_lo[e] = dst; g_pend_hi[e] = dst + n; g_pend_kind[e] = (uint8_t)kind; g_pend_upd[e] = 0; return g_npend++;"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "static int pend_last(uint64_t a, uint64_t n) {\n    if (g_pend_over) return -2;\n    uint64_t last = a + (n ? n : 1) - 1;\n    if (!pend_chains(a, last)) { for (int e = g_npend - 1; e >= 0; e--) if (a < g_pend_hi[e] && a + n > g_pend_lo[e]) return e; return -1; }\n    int best = -1;\n    for (uint32_t m = g_pend_lv; m; m &= m - 1) { int lv = __builtin_ctz(m); unsigned s = pend_shift(lv);\n        for (uint64_t g = a >> s; g <= last >> s; g++) { unsigned b = pend_bucket(g, lv); if (g_pend_hgen[b] != g_pend_gen) continue;\n            for (int k = g_pend_head[b]; k >= 0 && g_pend_node[k].e > best; k = g_pend_node[k].next) { int e = g_pend_node[k].e; if (a < g_pend_hi[e] && a + n > g_pend_lo[e]) { best = e; break; } } } }\n    return best;\n}",
+    "static int pend_last(uint64_t a, uint64_t n) {\n    if (g_pend_over) return -2;\n    // Same result for ordinary nonempty intervals; preserve the old point-query path.\n    if (n > UINT64_MAX-a) return -2;\n    if (!g_npend) return -1;\n    if (n && (a>=p56_pend_hi || a+n<=p56_pend_lo)) return -1;\n    uint64_t last = a + (n ? n : 1) - 1;\n    unsigned limit=g_npend>32 ? 64u : PEND_SPAN;\n    unsigned shift=g_pend_lv ? pend_shift(__builtin_ctz(g_pend_lv)) : 12u;\n    if (last<a || (last>>shift)-(a>>shift)>=limit) { for (int e = g_npend - 1; e >= 0; e--) if (a < g_pend_hi[e] && a + n > g_pend_lo[e]) return e; return -1; }\n    int best = -1;\n    for (uint32_t m = g_pend_lv; m; m &= m - 1) { int lv = __builtin_ctz(m); unsigned s = pend_shift(lv);\n        for (uint64_t g = a >> s; g <= last >> s; g++) { unsigned b = pend_bucket(g, lv); if (g_pend_hgen[b] != g_pend_gen) continue;\n            for (int k = g_pend_head[b]; k >= 0 && g_pend_node[k].e > best; k = g_pend_node[k].next) { int e = g_pend_node[k].e; if (a < g_pend_hi[e] && a + n > g_pend_lo[e]) { best = e; break; } } } }\n    return best;\n}"
+  ],
+  [
+    "dm/gfx/nvn/hle_nvn.c",
+    "NVN_NOPROTO(nvnDlssNetworkBuilderGetOptimalSettings, NVNboolean, const dlss_builder_t *b, int *ow, int *oh, int *minw, int *minh, int *maxw, int *maxh, float *sharp) {",
+    "// Guest controls actual render targets. The host can only recommend a valid input extent.\nextern int prag_render_percent(void);\nstatic int prag_input_dim(int dim,int pct) {\n    if(dim<=0 || pct<34 || pct>100) return 0;\n    // Keep the game's aspect ratio as close as integer rounding permits.\n    // 67 is the user-facing label for exactly two thirds (1280x720 at FHD).\n    int64_t d=pct==67 ? ((int64_t)dim*2+2)/3 : ((int64_t)dim*pct+99)/100;\n    if(d>dim)d=dim;\n    return (int)d;\n}\nNVN_NOPROTO(nvnDlssNetworkBuilderGetOptimalSettings, NVNboolean, const dlss_builder_t *b, int *ow, int *oh, int *minw, int *minh, int *maxw, int *maxh, float *sharp) {"
+  ],
+  [
+    "dm/gfx/nvn/hle_nvn.c",
+    "    if (sharp) *sharp = 0;\n    return 1;\n}\nNVN_NOPROTO(nvnDlssNetworkInitialize",
+    "    int pct=prag_render_percent();\n    if (pct && b->w>0 && b->h>0) {\n        int w=prag_input_dim(b->w,pct), h=prag_input_dim(b->h,pct);\n        if(w && h) { if(ow)*ow=w; if(oh)*oh=h; }\n        static _Atomic unsigned seen;\n        unsigned q=atomic_fetch_add(&seen,1)+1;\n        if(q<=8 || !(q&(q-1))) LOG(\"[prag-drs] request=%u output=%dx%d recommended=%dx%d percent=%d; game chooses actual extent\",q,b->w,b->h,w,h,pct);\n    }\n    if (sharp) *sharp = 0;\n    return 1;\n}\nNVN_NOPROTO(nvnDlssNetworkInitialize"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "static dlss_scaler *dlss_scaler_for(",
+    "// Adaptive recommendation, not a forced resize. Only completed GPU samples drive it.\ntypedef struct { int pct,slow,fast; } prag_drs_state;\nstatic int prag_drs_step(prag_drs_state *s,double ms,double target,int hot) {\n    if(hot || ms>target*1.12) {\n        s->fast=0;\n        if(++s->slow>=2){s->pct-=5;if(s->pct<50)s->pct=50;s->slow=0;}\n    } else if(ms>0 && ms<target*0.76) {\n        s->slow=0;\n        if(++s->fast>=4){s->pct+=5;if(s->pct>75)s->pct=75;s->fast=0;}\n    } else {s->slow=s->fast=0;}\n    return s->pct;\n}\nstatic _Atomic int prag_drs_percent=50;\nstatic int prag_drs_mode(void) {\n    const char *p=getenv(\"DM_PRAG_DRS\");\n    if(!p)return 0;\n    int v=atoi(p);\n    return v==50||v==67||v==75||v==100||v==30||v==60 ? v:0;\n}\nint prag_render_percent(void);\nint prag_render_percent(void) {\n    int v=prag_drs_mode();\n    return v==30||v==60 ? atomic_load(&prag_drs_percent):v;\n}\nstatic void prag_drs_tick(NSUInteger iw,NSUInteger ih,NSUInteger ow,NSUInteger oh) {\n    int mode=prag_drs_mode();\n    if(!mode)return;\n    static uint64_t last=UINT64_MAX;\n    uint64_t f=atomic_load(&g_cur_frame);\n    if(last!=UINT64_MAX && (f<last || f-last<60))return;\n    last=f;\n    double sum=0;unsigned n=0;\n    for(uint64_t d=8;d<38 && f>d;d++){double v=mtl_gpu_ms(f-d);if(v>0){sum+=v;n++;}}\n    int pct=prag_render_percent();\n    if((mode==30||mode==60)&&n>=12){\n        static prag_drs_state s={50,0,0};\n        NSProcessInfo *pi=[NSProcessInfo processInfo];\n        int hot=pi.thermalState>=NSProcessInfoThermalStateSerious || pi.lowPowerModeEnabled;\n        pct=prag_drs_step(&s,sum/n,1000.0/mode,hot);\n        atomic_store(&prag_drs_percent,pct);\n    }\n    MLOG(\"[prag-drs] F%llu mode=%d recommend=%d actual=%lux%lu output=%lux%lu completed_samples=%u gpu_mean_ms=%.2f\",\n        (unsigned long long)f,mode,pct,(unsigned long)iw,(unsigned long)ih,(unsigned long)ow,(unsigned long)oh,n,n?sum/n:-1.0);\n}\nstatic dlss_scaler *dlss_scaler_for("
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    NSUInteger ow, oh; dlss_output_size(c, out, &ow, &oh);\n    const int out_mv",
+    "    NSUInteger ow, oh; dlss_output_size(c, out, &ow, &oh);\n    prag_drs_tick(iw,ih,ow,oh);\n    const int out_mv"
+  ]
+]
