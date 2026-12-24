@@ -348,6 +348,10 @@ def main():
     perf52.apply(engine,once)
     import perf53
     perf53.apply(engine,once)
+    import perf54
+    perf54.apply(engine,once)
+    import perf55
+    perf55.apply(engine,once)
     native=(engine/"dm/gfx/nvn/nvn_mtl.m").read_text()
     for marker in ("prag48_unmap_pages","p48_tex_only","p48_complete(p);","if (trace || kind==9)","DM_PRAG_FORENSIC"):
         if marker not in native:fail("Missing residency/diagnostic invariant: "+marker)
@@ -369,7 +373,10 @@ def main():
     if len(overrides)<5:fail("Build 49 shader manifest incomplete")
     for rel,meta in overrides.items():
         if sha256(app/rel)!=meta["sha256"]:fail("Build 49 shader identity mismatch "+rel)
-    print("[6/6] Re-sign and verify all unchanged IPA members byte for byte",flush=True)
+    import lean_shaders
+    lean=lean_shaders.apply(engine,t/"prag49-msl",work,app,overrides)
+    overrides={**overrides,**lean}
+    print("[6/6] Re-sign; verify guest, main shader image and unchanged members",flush=True)
     ent=work/"entitlements.plist"
     e=subprocess.run(["codesign","-d","--entitlements",":-",str(original)],capture_output=True,check=True)
     if not e.stdout.strip():fail("Original entitlement request missing")
@@ -379,7 +386,7 @@ def main():
     checked=assert_guest_pages_identical(original,target)
     dst=out/("Prag2iOS-"+os.environ["GITHUB_SHA"][:8]+"-run"+os.environ["GITHUB_RUN_NUMBER"]+".ipa")
     shutil.copyfile(src,dst)
-    changed=[exename]
+    changed=[exename]+[BUNDLE+n for n in lean]
     if (app/"_CodeSignature/CodeResources").exists():changed.append(BUNDLE+"_CodeSignature/CodeResources")
     cmd(["zip","-q","-9","-X",str(dst.resolve()),*changed],cwd=stage)
     with zipfile.ZipFile(src) as a,zipfile.ZipFile(dst) as b:
@@ -396,7 +403,7 @@ def main():
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
     if libhash!=old["shader_image_sha256"]:fail("Build 49 shader image changed")
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag49-perf53","framegen_thermal_guard":True,"framegen_recovery_frames":120,"cpu_preflight_required":True,"upstream_fast_lookup":"4ceb4384","display_aa_env":"DM_PRAG_EDGE_AA","host_present_shader_recompiled":True,"neon_index_minmax":True,"quality_audit_env":"DM_PRAG_AA_AUDIT=1","shader_image_sha256":libhash,"shader_overrides":overrides,"guest_sections_verified":checked,"game_shaders_recompiled":0,"compiled_game_shaders":0,"targeted_libraries":0,"preserved_shader_members":True,"geometry_fixes_preserved":True,"native_trace_period":120,"native_trace_window":2,"forensic_env":"DM_PRAG_FORENSIC=1","device_validation":False,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag49-perf55","gsb_range_tracking":"28fb2aad","lean_shader_count":len(lean),"jittered_motion_option":True,"texture_coverage_cache":True,"fg_median_network":19,"framegen_thermal_guard":True,"framegen_recovery_frames":120,"cpu_preflight_required":True,"upstream_fast_lookup":"4ceb4384","display_aa_env":"DM_PRAG_EDGE_AA","host_present_shader_recompiled":True,"neon_index_minmax":True,"quality_audit_env":"DM_PRAG_AA_AUDIT=1","shader_image_sha256":libhash,"shader_overrides":overrides,"guest_sections_verified":checked,"game_shaders_recompiled":len({n.replace("_bx.metallib","_b.metallib") for n in lean}),"compiled_game_shaders":len({n.replace("_bx.metallib","_b.metallib") for n in lean}),"targeted_libraries":len(lean),"preserved_shader_members":False,"unchanged_shader_members_verified":True,"geometry_fixes_preserved":True,"native_trace_period":120,"native_trace_window":2,"forensic_env":"DM_PRAG_FORENSIC=1","device_validation":False,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()

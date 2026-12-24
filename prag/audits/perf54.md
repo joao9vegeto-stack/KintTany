@@ -1,0 +1,5 @@
+# Run 54 candidate
+Exact sparse texture coverage cache: generation advanced at every g_vtex index mutation. No stale hits after deletion/remap; preserve diagnostic mixed count and full interval classification. Test independent bitmap and repeated lookups plus delete/reinsert.
+Host FrameGen median filter: 19 compare-exchanges vs 30, exhaustive 9! permutations, old path for NaN/Inf/negative zero. This optimizes interpolation, not native game compute shaders. No performance claim before actual GPU timing.
+The downstream already labels profiled encoders with shader keys (prag-hot and prag-gpu); do not duplicate that instrumentation. Preserve game shader bytes, guest and all barriers. Still pending: native MetalFX frame interpolation, game DRS, game shader-specific optimization, temporal AA correctness. Apple's interpolation needs coherent motion/depth/current & previous color and UI; see https://developer.apple.com/videos/play/wwdc2025/211/.
+Candidate only until Run 53 ends. Mandatory Linux/Mac regression and iPhone test pending.

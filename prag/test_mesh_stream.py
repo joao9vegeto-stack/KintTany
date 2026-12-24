@@ -75,9 +75,19 @@ int main(void) {
             int end=k+1+(int)((x+k)%(48-k));
             int full=memchr(set+k,0,end-k)==NULL;
             assert(p48_tex_only(a+k*4096,a+end*4096)==full);
+            assert(p48_tex_only(a+k*4096,a+end*4096)==full);
         }
         vrange_drop_pool(&g_vtex,NULL);
     }
+    assert(p54_tex_hits>=196608);
+    // Explicit cache invalidation after deleting and restoring the same range.
+    vrange_put(&g_vtex,91,NULL,a,z);
+    assert(p48_tex_only(a,z) && p48_tex_only(a,z));
+    vrange_del(&g_vtex,91,NULL,NULL);
+    assert(!p48_tex_only(a,z));
+    vrange_put(&g_vtex,91,NULL,a,z);
+    assert(p48_tex_only(a,z));
+    vrange_drop_pool(&g_vtex,NULL);
     // Reproduce the old loss, then use the new page path.
     vrange_put(&g_vbuf,37,NULL,a,z);
     assert(vrange_drop_range(&g_vbuf,a+65536,a+131072));

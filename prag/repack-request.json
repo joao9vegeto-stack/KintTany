@@ -1,7 +1,7 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf53",
-  "shader_recompile": false,
+  "revision": "prag49-perf55",
+  "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
   "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9",
@@ -166,5 +166,10 @@
   "host_present_shader_recompiled": true,
   "framegen_thermal_guard": true,
   "framegen_recovery_frames": 120,
-  "cpu_preflight": true
+  "cpu_preflight": true,
+  "texture_coverage_cache": true,
+  "fg_median_network": 19,
+  "lean_shader_sources_run": 50260532233,
+  "storage_range_upstream": "28fb2aad",
+  "jittered_motion_option": true
 }

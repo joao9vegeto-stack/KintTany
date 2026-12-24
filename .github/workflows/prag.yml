@@ -353,7 +353,14 @@ jobs:
           run-id: '50260532233'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
-      - name: Relink native host and verify every original shader
+      - name: Restore exact Build 49 transformed Metal sources
+        uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-repack-logs-49
+          run-id: '50260532233'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag49-msl
+      - name: Recompile verified forensic-free shaders and relink host
         run: python -u prag/perf_relink.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4

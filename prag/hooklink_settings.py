@@ -10,7 +10,8 @@ def apply(engine):
     audit={"env":"DM_PRAG_AA_AUDIT","kind":"choice","label":"Diagnóstico MetalFX","note":"Registra resolução interna, jitter, movimento e reinícios do histórico. Use apenas para diagnóstico.","default":"0","section":"Graphics","options":[["0","Desativado"],["1","Ativado"]]}
     guard={"env":"DM_PRAG_FG_GUARD","kind":"choice","label":"FrameGen: proteção térmica","note":"Pausa quadros sintéticos quando o iPhone está em estado térmico sério ou economia de energia; mantém quadros reais. Retoma após recuperação.","default":"1","section":"Graphics","options":[["1","Automática"],["0","Desativada"]]}
     scale={"env":"DM_FRAMEGEN_SCALE","kind":"choice","label":"FrameGen: resolução do interpolador","note":"Afeta somente a etapa de interpolação, não a resolução interna do jogo. Reduzir pode suavizar a imagem.","default":"1","section":"Graphics","options":[["1","100% — qualidade"],["0.85","85% — equilibrado"],["0.75","75% — desempenho"]]}
-    data=json.dumps({"settings":[row,aa,audit,guard,scale]},ensure_ascii=False,separators=(",",":"))
+    jitter={"env":"DM_PRAG_JITTERED_MV","kind":"choice","label":"MetalFX: vetores com jitter (experimental)","note":"Compare estabilidade temporal. O padrão mantém a convenção original.","default":"0","section":"Graphics","options":[["0","Original"],["1","Compensar jitter nos vetores"]]}
+    data=json.dumps({"settings":[row,aa,audit,guard,scale,jitter]},ensure_ascii=False,separators=(",",":"))
     old="    let model = LauncherModel(file.settings)"
     new='    let pragMapping = Data(#"'+data+'"#.utf8)\n    var pragSettings = file.settings\n    if let extra = try? JSONDecoder().decode(SettingsFile.self, from: pragMapping) {\n        for row in extra.settings where !pragSettings.contains(where: { $0.env == row.env }) { pragSettings.append(row) }\n    }\n    let model = LauncherModel(pragSettings)'
     a=swift.read_text()

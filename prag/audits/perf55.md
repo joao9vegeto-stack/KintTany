@@ -1,0 +1,2 @@
+# Performance candidate
+Recompile diagnostic-gated Build 49 game shaders (mesh, visibility compute, fragment and audited vertex); sources must match original patched MSL digests. Preserve instance shader and feedback, safe math flags, geometry logic, guest and main shader image. Optional MetalFX jitter convention, default unchanged; not a proven AA fix. Backport 28fb2aad exact storage range tracking and test 131072 bitmap checks. Keep existing full GPU ordering. No native Apple FG or guest DRS implementation claimed. Candidate until Run 53 finishes.
