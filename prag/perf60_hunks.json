@@ -1,0 +1,32 @@
+[
+  [
+    "dm/ios/Sources/front_ios.m",
+    "#import <QuartzCore/CAMetalLayer.h>",
+    "#import <QuartzCore/CAMetalLayer.h>\n#include \"prag_present_size.h\""
+  ],
+  [
+    "dm/ios/Sources/front_ios.m",
+    "    if (!CGSizeEqualToSize(l.drawableSize, px)) { l.drawableSize = px; dm_fstep_settle(); }",
+    "    // The selected output size is the real Metal drawable, not a guest VI suggestion.\n    // Keep UIKit's point layout and touch mapping unchanged. Zero-size layouts are transient.\n    int pw=0,ph=0;\n    if (prag_present_size(getenv(\"DM_DISPLAY_RES\"),&pw,&ph) && self.bounds.size.width>0 && self.bounds.size.height>0) {\n        px=CGSizeMake(pw,ph);\n        l.contentsGravity=kCAGravityResizeAspect;\n    } else {\n        l.contentsGravity=kCAGravityResize;\n        if (px.width<=0 || px.height<=0) return;\n        px=CGSizeMake(MAX(1,round(px.width)),MAX(1,round(px.height)));\n    }\n    if (!CGSizeEqualToSize(l.drawableSize, px)) {\n        l.drawableSize=px; dm_fstep_settle();\n        LOG(\"[prag-output] layer request %dx%d; actual drawableSize %.0fx%.0f; guest targets are separate\",pw,ph,l.drawableSize.width,l.drawableSize.height);\n    }"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    if (!dr) return 0;\n    int alloc_i = g_fg_owing",
+    "    if (!dr) return 0;\n    // Read the actual texture handed to the presentation pass, not merely the UI selection.\n    { static NSUInteger last_w,last_h,last_sw,last_sh;\n      NSUInteger dw=dr.texture.width,dh=dr.texture.height,sw=src.width,sh=src.height;\n      if(dw!=last_w||dh!=last_h||sw!=last_sw||sh!=last_sh) {\n          last_w=dw;last_h=dh;last_sw=sw;last_sh=sh;\n          const char *p=getenv(\"DM_DISPLAY_RES\");\n          MLOG(\"[prag-output] selected=%s guest=%lux%lu actual_drawable=%lux%lu (presentation, not native 3D)\",p?p:\"auto\",(unsigned long)sw,(unsigned long)sh,(unsigned long)dw,(unsigned long)dh);\n      }\n    }\n    int alloc_i = g_fg_owing"
+  ],
+  [
+    "dm/host/hle_oe.c",
+    "int, h_oe_GfxScale, void) { return gfx_scale(); }",
+    "int, h_oe_GfxScale, void) {\n    int v=gfx_scale();\n    static atomic_int last=-1;\n    if(atomic_exchange(&last,v)!=v) LOG(\"[prag-gfx-scale] game queried graphics budget tier %d (0 original, 1 reduced, 2 minimum)\",v);\n    return v;\n}"
+  ],
+  [
+    "dm/gfx/hle_vi.c",
+    "    static const char *const k_names[4] = {\"720\", \"1080\", \"1440\", \"2160\"};",
+    "    // SD is a host presentation tier; the smallest supported Switch 2 VI tier is 720p.\n    if (!strcmp(e,\"480\")) return 0;\n    static const char *const k_names[4] = {\"720\", \"1080\", \"1440\", \"2160\"};"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    int flipped = t_present_origin_ll, wrote = 0;\n    static int direct_ok = -1; if (direct_ok < 0) { const char *e = getenv(\"DM_FX_DIRECT\"); direct_ok = !(e && !strcmp(e, \"0\")); }",
+    "    int flipped = t_present_origin_ll, wrote = 0;\n    static int direct_ok = -1; if (direct_ok < 0) {\n        const char *e=getenv(\"DM_FX_DIRECT\"), *brightness=getenv(\"DM_PRAG_BRIGHTNESS\"), *aa=getenv(\"DM_PRAG_EDGE_AA\");\n        // Do not bypass the present shader while SDR lift or edge AA is active.\n        direct_ok=!(e && !strcmp(e,\"0\")) && brightness && !strcmp(brightness,\"0\") && !(aa && atoi(aa));\n    }"
+  ]
+]

@@ -1,6 +1,6 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf58",
+  "revision": "prag49-perf60",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -194,12 +194,26 @@
     "DM_PRESENT_SNAP": "0",
     "DM_SHOW_FPS": "1",
     "DM_METAL_HUD": "0",
-    "DM_PRAG_BRIGHTNESS": "1"
+    "DM_PRAG_BRIGHTNESS": "1",
+    "DM_GFX_SCALE": "0"
   },
   "graphics_preferences_migration": "v1",
-  "resolution_selection": "guest_recommendation_and_display_tier",
-  "trigger_revision": "59-retry-runner-capacity",
-  "trigger_reason": "Run 58 cancelled before Mac acquisition; new execution of identical build sources",
+  "resolution_selection": "metal_drawable_actual_and_guest_sdk_budget",
+  "trigger_revision": "60-real-metal-output-and-sdk-scale",
+  "trigger_reason": "Run 59 selected 2160 but guest rendered 960x540 -> 1920x1080. Control actual presentation texture; expose native SDK budget and handheld profile separately.",
   "quiet_profiling_default": true,
-  "sdr_midtone_lift_default": 0.25
+  "sdr_midtone_lift_default": 0.25,
+  "actual_metal_drawable_tiers": [
+    480,
+    720,
+    1080,
+    1440,
+    2160
+  ],
+  "guest_graphics_budget_tiers": [
+    0,
+    1,
+    2
+  ],
+  "native_3d_resolution_override_verified": false
 }
