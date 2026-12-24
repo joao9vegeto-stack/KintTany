@@ -56,6 +56,11 @@ int main(void){
     assert(prag_input_dim(1920,75)==1440 && prag_input_dim(1080,75)==810);
     assert(prag_input_dim(1920,67)==1280 && prag_input_dim(1080,67)==720);
     assert(prag_input_dim(1920,100)==1920 && prag_input_dim(1080,100)==1080);
+    int w,h;
+    prag_input_extent(1920,1080,480,&w,&h);assert(w==854&&h==480);
+    prag_input_extent(1920,1080,720,&w,&h);assert(w==1280&&h==720);
+    prag_input_extent(1920,1080,2160,&w,&h);assert(w==1920&&h==1080);
+    prag_input_extent(3840,2160,480,&w,&h);assert(w==1280&&h==720);
     for(int t=0;t<64;t++){
         g_pend_gen++;g_npend=nodes=0;
         for(int i=0;i<256;i++)push(0x100000ull+rnd()%0x100000,1+rnd()%16000);

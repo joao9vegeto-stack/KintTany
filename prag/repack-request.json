@@ -1,6 +1,6 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf56",
+  "revision": "prag49-perf57",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -174,5 +174,27 @@
   "jittered_motion_option": true,
   "guest_resolution_recommendation": true,
   "adaptive_gpu_feedback": true,
-  "pending_dependency_search": true
+  "pending_dependency_search": true,
+  "launcher_defaults": {
+    "DM_HDR": "0",
+    "DM_FRAMEGEN": "0",
+    "DM_PRESENT_UPSCALE": "off",
+    "DM_OPMODE": "1",
+    "DM_DISPLAY_RES": "1080",
+    "DM_PRAG_DRS": "0",
+    "DM_PRAG_EDGE_AA": "0",
+    "DM_PRAG_AA_AUDIT": "0",
+    "DM_PRAG_JITTERED_MV": "0",
+    "DM_PRAG_FG_GUARD": "1",
+    "DM_FRAMEGEN_SCALE": "0.75",
+    "DM_PSO_MTL4": "1",
+    "DM_PSO_PREBUILD": "0",
+    "DM_PSO_WARM_MAX": "0",
+    "DM_NVN_ENC_THREAD": "1",
+    "DM_PRESENT_SNAP": "0",
+    "DM_SHOW_FPS": "1",
+    "DM_METAL_HUD": "0"
+  },
+  "graphics_preferences_migration": "v1",
+  "resolution_selection": "guest_recommendation_and_display_tier"
 }

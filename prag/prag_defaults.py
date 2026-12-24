@@ -1,0 +1,58 @@
+"""Device-log-driven launcher defaults and one-time migration. No saves or ROMFS touched."""
+import json
+from pathlib import Path
+DEFAULTS=json.loads("{\"DM_HDR\":\"0\",\"DM_FRAMEGEN\":\"0\",\"DM_PRESENT_UPSCALE\":\"off\",\"DM_OPMODE\":\"1\",\"DM_DISPLAY_RES\":\"1080\",\"DM_PRAG_DRS\":\"0\",\"DM_PRAG_EDGE_AA\":\"0\",\"DM_PRAG_AA_AUDIT\":\"0\",\"DM_PRAG_JITTERED_MV\":\"0\",\"DM_PRAG_FG_GUARD\":\"1\",\"DM_FRAMEGEN_SCALE\":\"0.75\",\"DM_PSO_MTL4\":\"1\",\"DM_PSO_PREBUILD\":\"0\",\"DM_PSO_WARM_MAX\":\"0\",\"DM_NVN_ENC_THREAD\":\"1\",\"DM_PRESENT_SNAP\":\"0\",\"DM_SHOW_FPS\":\"1\",\"DM_METAL_HUD\":\"0\"}")
+HIDDEN=json.loads("[\"DM_PRAG_AA_AUDIT\",\"DM_PRAG_JITTERED_MV\",\"DM_PRAG_FG_GUARD\",\"DM_FRAMEGEN_SCALE\",\"DM_PSO_MTL4\",\"DM_PSO_PREBUILD\",\"DM_PSO_WARM_MAX\",\"DM_NVN_ENC_THREAD\",\"DM_PRESENT_SNAP\",\"DM_METAL_HUD\",\"DM_PRESENT_UPSCALE\",\"DM_OPMODE\"]")
+ROWS=json.loads("[{\"env\":\"DM_DISPLAY_RES\",\"kind\":\"choice\",\"label\":\"Resolução de saída solicitada\",\"note\":\"Modo TV: o jogo precisa aceitar a resolução via NVN/VI. 2K/4K não significam renderização interna nativa. Reinicie o jogo para aplicar.\",\"default\":\"1080\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"auto\",\"Automática\"],[\"720\",\"HD — 1280 × 720\"],[\"1080\",\"Full HD — 1920 × 1080\"],[\"1440\",\"2K — 2560 × 1440\"],[\"2160\",\"4K — 3840 × 2160\"]]},{\"env\":\"DM_PRAG_DRS\",\"kind\":\"choice\",\"label\":\"Resolução interna (3D)\",\"note\":\"Recomendação ao jogo via NVN2, antes da reconstrução MetalFX. O log informa a resolução efetiva. O jogo pode ignorar a solicitação ou limitar ao tamanho de saída. Reinicie após alterar.\",\"default\":\"0\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"0\",\"Original — recomendada\"],[\"480\",\"SD — 480p\"],[\"540\",\"540p — desempenho\"],[\"720\",\"HD — 720p\"],[\"810\",\"810p — qualidade\"],[\"1080\",\"Full HD — 1080p\"],[\"1440\",\"2K — 1440p\"],[\"2160\",\"4K — 2160p\"],[\"30\",\"Adaptativa — meta 30 FPS\"],[\"60\",\"Adaptativa — meta 60 FPS\"]]},{\"env\":\"DM_HDR\",\"kind\":\"choice\",\"label\":\"Imagem / HDR\",\"note\":\"SDR é o padrão para evitar o escurecimento observado. HDR original é opcional e depende da margem luminosa do iPhone; não use para tentar aumentar FPS.\",\"default\":\"0\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"0\",\"SDR — recomendado\"],[\"2\",\"HDR original (experimental)\"]]},{\"env\":\"DM_FRAMEGEN\",\"kind\":\"toggle\",\"label\":\"Geração de quadros (FrameGen)\",\"note\":\"Opcional. Use apenas com base próxima de 30 FPS reais. Não aumenta FPS nativos; pode adicionar atraso e custo de GPU.\",\"default\":\"0\",\"section\":\"Game\",\"level\":\"basic\"},{\"env\":\"DM_PRAG_EDGE_AA\",\"kind\":\"choice\",\"label\":\"Suavização de bordas\",\"note\":\"Filtro espacial opcional: pode reduzir serrilhado, mas tem custo de GPU e pode suavizar detalhes. Não altera resolução interna.\",\"default\":\"0\",\"section\":\"Game\",\"level\":\"basic\",\"options\":[[\"0\",\"Original — recomendado\"],[\"1\",\"Suave\"],[\"2\",\"Forte\"]]}]")
+def patch_config(path):
+    obj=json.loads(path.read_text())
+    rows=obj["settings"]
+    assert len({r["env"] for r in rows})==len(rows),"Duplicate launcher variables"
+    table={r["env"]:r for r in rows}
+    for r in ROWS: table[r["env"]]=r
+    for k,v in DEFAULTS.items():
+        if k not in table: continue  # custom host rows appended by hooklink_settings.py
+        row=table[k]
+        if row["kind"]=="choice" and v not in [x[0] for x in row["options"]]:raise ValueError("Default not supported: "+k)
+        if row["kind"]=="toggle" and v not in (row.get("on","1"),row.get("off","0")):raise ValueError("Invalid toggle "+k)
+        row["default"]=v
+    obj["settings"]=list(table.values())
+    path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
+    return {r["env"]:r["default"] for r in obj["settings"] if r["env"] in DEFAULTS}
+
+def apply(engine,once):
+    path=engine/"dm/ios/Sources/LauncherSettings.swift"
+    s=path.read_text()
+    a="        for s in settings {\n            if fixed.contains(s.env), let v = env[s.env] {"
+    # Reset only obsolete graphics preferences once; leave controller, saves and explicit env overrides untouched.
+    b="""        let pragInternal: Set<String> = ["DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_FRAMEGEN_SCALE","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_PRESENT_SNAP","DM_METAL_HUD","DM_PRESENT_UPSCALE","DM_OPMODE"]
+        let pragMigrated = "prag.graphics.defaults.v1"
+        if !ignoreSaved && !defaults.bool(forKey: pragMigrated) {
+            for key in ["DM_HDR","DM_FRAMEGEN","DM_PRESENT_UPSCALE","DM_OPMODE","DM_DISPLAY_RES","DM_PRAG_DRS","DM_PRAG_EDGE_AA","DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_FRAMEGEN_SCALE","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_PRESENT_SNAP","DM_SHOW_FPS","DM_METAL_HUD"] where !fixed.contains(key) {
+                defaults.removeObject(forKey: "launcher." + key)
+            }
+            defaults.set(true, forKey: pragMigrated)
+            fputs("launcher: Pragmata graphics defaults migrated; saves and controls untouched\\n", stderr)
+        }
+        for s in settings {
+            if pragInternal.contains(s.env) && !fixed.contains(s.env) {
+                values[s.env] = s.def
+                continue
+            }
+            if fixed.contains(s.env), let v = env[s.env] {"""
+    s=once(s,a,b)
+    a="    func visible(_ s: Setting) -> Bool {"
+    s=once(s,a,a+"\n        if ["DM_PRAG_AA_AUDIT","DM_PRAG_JITTERED_MV","DM_PRAG_FG_GUARD","DM_FRAMEGEN_SCALE","DM_PSO_MTL4","DM_PSO_PREBUILD","DM_PSO_WARM_MAX","DM_NVN_ENC_THREAD","DM_PRESENT_SNAP","DM_METAL_HUD","DM_PRESENT_UPSCALE","DM_OPMODE"].contains(s.env) { return false }")
+    path.write_text(s)
+    # New basic rows use the ordinary launcher UI, with validated defaults.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d)/"launcher.json"
+        p.write_text(json.dumps({"settings":[{"env":"DM_HDR","kind":"choice","options":[["2","old"]],"default":"2"},{"env":"DM_PSO_MTL4","kind":"toggle","default":"0"},{"env":"DM_LANG","kind":"choice","default":"pt-BR","options":[["pt-BR","PT"]]}]}))
+        checked=patch_config(p)
+        assert checked["DM_HDR"]=="0" and checked["DM_FRAMEGEN"]=="0" and checked["DM_DISPLAY_RES"]=="1080"
+        r={a["env"]:a for a in json.loads(p.read_text())["settings"]}
+        assert r["DM_LANG"]["default"]=="pt-BR" and r["DM_PRAG_DRS"]["default"]=="0"
+        assert len(r)==7
+        assert patch_config(p)==checked
+    print("[prag-defaults] launcher defaults / migration source anchors / idempotence PASS",flush=True)
