@@ -196,5 +196,7 @@
     "DM_METAL_HUD": "0"
   },
   "graphics_preferences_migration": "v1",
-  "resolution_selection": "guest_recommendation_and_display_tier"
+  "resolution_selection": "guest_recommendation_and_display_tier",
+  "trigger_revision": "57-launcher-syntax-recovery",
+  "trigger_reason": "Run 56 failed Python syntax; corrected commit 33353396 did not change watched paths. Trigger the corrected source through the existing repack request path."
 }
