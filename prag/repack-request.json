@@ -199,8 +199,8 @@
   },
   "graphics_preferences_migration": "v1",
   "resolution_selection": "metal_drawable_actual_and_guest_sdk_budget",
-  "trigger_revision": "60-real-metal-output-and-sdk-scale",
-  "trigger_reason": "Run 59 selected 2160 but guest rendered 960x540 -> 1920x1080. Control actual presentation texture; expose native SDK budget and handheld profile separately.",
+  "trigger_revision": "61-retry-runner-capacity",
+  "trigger_reason": "Run 60 cancelled before Mac acquisition; repeat identical validated source",
   "quiet_profiling_default": true,
   "sdr_midtone_lift_default": 0.25,
   "actual_metal_drawable_tiers": [
