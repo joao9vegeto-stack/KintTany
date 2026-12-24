@@ -1,0 +1,22 @@
+[
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) e = \"every:121\";",
+    "if (g_gp_f0 == -2) { const char *e = getenv(\"DM_NVN_GPUPROF\"); if (!e) { const char *f=getenv(\"DM_PRAG_FORENSIC\"); e=(f && atoi(f)) ? \"every:121\" : \"-1\"; }"
+  ],
+  [
+    "dm/gfx/nvn/nvn_mtl.m",
+    "    else if (aa && !strcmp(aa,\"2\")) u[13]=1.0f;",
+    "    else if (aa && !strcmp(aa,\"2\")) u[13]=1.0f;\n    // SDR-only midtone lift; identity / moderate / strong. Never touch HDR routes.\n    const char *brightness=getenv(\"DM_PRAG_BRIGHTNESS\");\n    u[14]=(!brightness || !strcmp(brightness,\"1\")) ? 0.25f : !strcmp(brightness,\"2\") ? 0.50f : 0.0f;"
+  ],
+  [
+    "dm/gfx/msl/present.metal",
+    "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) { return src_sample(in, t, s, c); }",
+    "// Display-referred code curve, no extra texture reads. Black/white endpoints fixed.\nstatic float3 prag_sdr_lift(float3 rgb,float k) {\n    if(k<=0.0f) return rgb;\n    float3 x=saturate(rgb);\n    return x+k*x*(1.0f-x);\n}\nfragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) {\n    return float4(prag_sdr_lift(src_sample(in,t,s,c).rgb,c.pq.z),1.0f);\n}"
+  ],
+  [
+    "dm/gfx/msl/present.metal",
+    "    return float4(srgb_oetf(saturate(M_BT2020_TO_BT709 * (pq_eotf(src_sample(in, t, s, c).rgb) / c.pq.x))), 1);",
+    "    return float4(prag_sdr_lift(srgb_oetf(saturate(M_BT2020_TO_BT709 * (pq_eotf(src_sample(in, t, s, c).rgb) / c.pq.x))),c.pq.z), 1);"
+  ]
+]

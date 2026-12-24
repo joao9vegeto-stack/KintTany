@@ -1,6 +1,6 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf57",
+  "revision": "prag49-perf58",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -84,7 +84,7 @@
   "tested_run23_commit": "024748587f0ac97e80ff0f55e08d5076a1d37bc1",
   "cut_draws_default": 128,
   "pass_split_draws_default": 512,
-  "gpu_profile_every": 121,
+  "gpu_profile_every": 0,
   "tested_run24_commit": "2d2fbc946ed0b3215ca52b7d2c1510f29c3d999e",
   "guest_draw_barriers_default": false,
   "material_failed_retry_window": 8,
@@ -154,8 +154,8 @@
   "isolate_host_test_sdk": true,
   "source_commit": "d87a9914baaf2f5624905c99435e2f0d82205dd7",
   "performance_only": true,
-  "frame_probe_period": 120,
-  "frame_probe_window": 2,
+  "frame_probe_period": 0,
+  "frame_probe_window": 0,
   "forensic_env": "DM_PRAG_FORENSIC=1",
   "geometry_baseline": 49,
   "device_validation": false,
@@ -193,10 +193,13 @@
     "DM_NVN_ENC_THREAD": "1",
     "DM_PRESENT_SNAP": "0",
     "DM_SHOW_FPS": "1",
-    "DM_METAL_HUD": "0"
+    "DM_METAL_HUD": "0",
+    "DM_PRAG_BRIGHTNESS": "1"
   },
   "graphics_preferences_migration": "v1",
   "resolution_selection": "guest_recommendation_and_display_tier",
-  "trigger_revision": "57-launcher-syntax-recovery",
-  "trigger_reason": "Run 56 failed Python syntax; corrected commit 33353396 did not change watched paths. Trigger the corrected source through the existing repack request path."
+  "trigger_revision": "58-quiet-sdr",
+  "trigger_reason": "Run 56 failed Python syntax; corrected commit 33353396 did not change watched paths. Trigger the corrected source through the existing repack request path.",
+  "quiet_profiling_default": true,
+  "sdr_midtone_lift_default": 0.25
 }

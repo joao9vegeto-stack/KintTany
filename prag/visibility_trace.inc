@@ -7,13 +7,13 @@ static int pv_forensic(void) {
     if (mode<0) {
         const char *e=getenv("DM_PRAG_FORENSIC");
         mode=e && atoi(e)!=0;
-        MLOG("[prag-perf51] forensic=%d, GPU telemetry cadence %u frames; residency feedback remains every dispatch",mode,mode?48u:120u);
+        MLOG("[prag-quiet58] forensic=%d; detailed visibility probes %s; residency feedback remains every dispatch",mode,mode?"enabled":"off");
     }
     return mode;
 }
 static int pv_sample(void) {
     uint64_t f=atomic_load(&g_cur_frame);
-    return f && f%(pv_forensic()?48u:120u)<2;
+    return pv_forensic() && f && f%48u<2;
 }
 static int pv_focus(const char *key) {
     return key && (!strcmp(key,"0378a2fec9573850_b") || !strcmp(key,"1407398bf8cd8493_b"));
@@ -25,7 +25,7 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     if(focus && !first) first=frame;
     int trace=pv_forensic() ?
         ((kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample())) :
-        ((kind!=6 || focus) && pv_sample());
+        0;
     // #1667 uses a unique instance ticket for residency feedback, even on
     // frames without telemetry. The first 1024 slots retain the trace ABI.
     unsigned nr=0;
@@ -232,6 +232,7 @@ static void pv_map45(char out[129], const uint32_t *v) {
 // (3 = rejected, bit 2 = near). C = same packed id, total, front, deferred.
 // Eight records per line, no device or host addresses in the log.
 static void pv_slots47(const uint32_t *p,uint32_t n,char stage) {
+    if (!pv_forensic()) return;
     if (n>1024u) n=1024u;
     for(uint32_t start=0;start<n;start+=8u) {
         char block[8*32+1]={0};
