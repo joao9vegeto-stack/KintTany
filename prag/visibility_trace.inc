@@ -2,20 +2,18 @@
 // these records after GPU completion and before the arena can be recycled.
 static id<MTLTexture> pv_image;
 enum { PV_INSTANCE_BYTES=1024*4*4, PV_X=448, PV_Y=192, PV_W=512, PV_H=256, PV_SIZE=PV_W*PV_H*8 };
+static int pv_forensic(void) {
+    static int mode=-1;
+    if (mode<0) {
+        const char *e=getenv("DM_PRAG_FORENSIC");
+        mode=e && atoi(e)!=0;
+        MLOG("[prag-perf51] forensic=%d, GPU telemetry cadence %u frames; residency feedback remains every dispatch",mode,mode?48u:120u);
+    }
+    return mode;
+}
 static int pv_sample(void) {
     uint64_t f=atomic_load(&g_cur_frame);
-    // Optional short consecutive-frame capture; ordinary sessions retain the original sampling rate.
-    static int init;
-    static uint64_t first, count;
-    if (!init) {
-        const char *a=getenv("DM_PRAG_TRACE_FIRST"), *b=getenv("DM_PRAG_TRACE_COUNT");
-        char *end=NULL;
-        if (a && *a && *a!='-') { uint64_t x=strtoull(a,&end,10); if (end && !*end && x) first=x; }
-        count=8;
-        if (b && *b && *b!='-') { uint64_t x=strtoull(b,&end,10); if (end && !*end && x && x<=24) count=x; }
-        init=1;
-    }
-    return f && ((first && f>=first && f-first<count) || f%48 < 2);
+    return f && f%(pv_forensic()?48u:120u)<2;
 }
 static int pv_focus(const char *key) {
     return key && (!strcmp(key,"0378a2fec9573850_b") || !strcmp(key,"1407398bf8cd8493_b"));
@@ -25,7 +23,9 @@ static arena_at pv_new(int kind, const char *key, unsigned extra, id<MTLBuffer> 
     static uint64_t first;
     int focus=(kind==5 || kind==6) && pv_focus(key);
     if(focus && !first) first=frame;
-    int trace=(kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample());
+    int trace=pv_forensic() ?
+        ((kind==6 && focus) ? 1 : focus ? (frame-first<2400 || frame%12==0) : (kind!=6 && pv_sample())) :
+        ((kind!=6 || focus) && pv_sample());
     // #1667 uses a unique instance ticket for residency feedback, even on
     // frames without telemetry. The first 1024 slots retain the trace ABI.
     unsigned nr=0;

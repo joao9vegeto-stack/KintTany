@@ -202,7 +202,7 @@ jobs:
   repack:
     name: Pragmata selective visibility shaders and native relink
     needs: shader_batch_audit
-    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]') && !contains(github.event.head_commit.message, '[audit-only]')
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]') && !contains(github.event.head_commit.message, '[audit-only]') && !contains(github.event.head_commit.message, '[prag-perf]')
     runs-on: xcode-27
     timeout-minutes: 120
     env:
@@ -263,7 +263,7 @@ jobs:
 
   shader_batch_audit:
     name: Global shader cache inventory and compute classification
-    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]')
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-repack]') && !contains(github.event.head_commit.message, '[prag-perf]')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -289,4 +289,60 @@ jobs:
         with:
           name: Prag2iOS-batch-audit-${{ github.run_number }}
           path: ${{ runner.temp }}/prag-batch-audit
+          if-no-files-found: warn
+
+  perf_repack:
+    name: Pragmata Build 49 host-only performance repack
+    if: github.ref == 'refs/heads/Prag2iOS' && contains(github.event.head_commit.message, '[prag-perf]') && contains(github.event.head_commit.message, '[prag-repack]')
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      DM_SHOW_FPS: '1'
+      DM_RENDER_SCALE: '1.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare native host build
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/Prag2iOS
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m py_compile prag/perf_relink.py prag/launcher_patch.py prag/hooklink_settings.py prag/run16_sdf.py prag/sdf_station_trace.py
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          brew install xcodegen zstd glslang
+          python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
+      - name: Restore exact device-tested Run 49 IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-49
+          run-id: '50260532233'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-original
+      - name: Relink native host and verify every original shader
+        run: python -u prag/perf_relink.py
+      - name: Publish IPA and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/prag-output/*.ipa
+            ${{ runner.temp }}/prag-output/build-report.json
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve native diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-repack-logs-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/prag-relink/native-xcodebuild.log
+            ${{ runner.temp }}/prag-relink/*_b.metal
           if-no-files-found: warn

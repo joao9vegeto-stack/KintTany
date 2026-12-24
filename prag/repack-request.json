@@ -1,7 +1,7 @@
 {
-  "source_run": 49879854079,
-  "revision": "prag-dec23-vertex-write-ranges-1",
-  "shader_recompile": true,
+  "source_run": 50260532233,
+  "revision": "prag49-perf-sampling-1",
+  "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
   "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9",
@@ -152,13 +152,11 @@
   "mesh_directory_feedback": true,
   "lod_count_validation": true,
   "isolate_host_test_sdk": true,
-  "previous_successful_run": 50260532233,
-  "dec23_upstream_refs": [
-    "92e8db3f7a8f7481e45a1b33ef9e2eaad5e53cb1",
-    "57c74120b574435c036fbc1386d39e587e88d05e"
-  ],
-  "gpu_write_wide_cutoff_pages": 64,
-  "vertex_mapped_prefix": true,
-  "dec23_host_regression": true,
-  "device_flicker_validated": false
+  "source_commit": "d87a9914baaf2f5624905c99435e2f0d82205dd7",
+  "performance_only": true,
+  "frame_probe_period": 120,
+  "frame_probe_window": 2,
+  "forensic_env": "DM_PRAG_FORENSIC=1",
+  "geometry_baseline": 49,
+  "device_validation": false
 }
