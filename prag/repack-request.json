@@ -1,6 +1,6 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf-sampling-1",
+  "revision": "prag49-perf52",
   "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -158,5 +158,10 @@
   "frame_probe_window": 2,
   "forensic_env": "DM_PRAG_FORENSIC=1",
   "geometry_baseline": 49,
-  "device_validation": false
+  "device_validation": false,
+  "neon_index_minmax": true,
+  "quality_audit_env": "DM_PRAG_AA_AUDIT=1",
+  "edge_aa": "optional",
+  "upstream_fast_lookup": "4ceb4384",
+  "host_present_shader_recompiled": true
 }

@@ -6,7 +6,9 @@ def apply(engine):
     swift=engine/"dm/ios/Sources/Launcher.swift"
     pad=engine/"dm/ios/Sources/DmGamepad.m"
     row={"env":"DM_HL_PAD_SWAP","kind":"choice","label":"Gamepad: mapear A/B e X/Y","note":"Somente controles físicos. Aplicado ao iniciar o jogo.","default":"0","section":"Controls","options":[["0","Original"],["1","Inverter A/B"],["2","Inverter X/Y"],["3","Inverter A/B e X/Y"]]}
-    data=json.dumps({"settings":[row]},ensure_ascii=False,separators=(",",":"))
+    aa={"env":"DM_PRAG_EDGE_AA","kind":"choice","label":"Suavização de bordas (espacial)","note":"Filtro final opcional. Pode suavizar detalhes e texto; não altera resolução interna ou MetalFX temporal. Desativado preserva a imagem original.","default":"0","section":"Graphics","options":[["0","Desativado"],["1","Suave"],["2","Forte"]]}
+    audit={"env":"DM_PRAG_AA_AUDIT","kind":"choice","label":"Diagnóstico MetalFX","note":"Registra resolução interna, jitter, movimento e reinícios do histórico. Use apenas para diagnóstico.","default":"0","section":"Graphics","options":[["0","Desativado"],["1","Ativado"]]}
+    data=json.dumps({"settings":[row,aa,audit]},ensure_ascii=False,separators=(",",":"))
     old="    let model = LauncherModel(file.settings)"
     new='    let pragMapping = Data(#"'+data+'"#.utf8)\n    var pragSettings = file.settings\n    if !pragSettings.contains(where: { $0.env == "DM_HL_PAD_SWAP" }), let extra = try? JSONDecoder().decode(SettingsFile.self, from: pragMapping) {\n        pragSettings.append(contentsOf: extra.settings)\n    }\n    let model = LauncherModel(pragSettings)'
     a=swift.read_text()
