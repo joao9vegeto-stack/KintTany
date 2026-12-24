@@ -4,7 +4,18 @@ static id<MTLTexture> pv_image;
 enum { PV_INSTANCE_BYTES=1024*4*4, PV_X=448, PV_Y=192, PV_W=512, PV_H=256, PV_SIZE=PV_W*PV_H*8 };
 static int pv_sample(void) {
     uint64_t f=atomic_load(&g_cur_frame);
-    return f && f%48 < 2;
+    // Optional short consecutive-frame capture; ordinary sessions retain the original sampling rate.
+    static int init;
+    static uint64_t first, count;
+    if (!init) {
+        const char *a=getenv("DM_PRAG_TRACE_FIRST"), *b=getenv("DM_PRAG_TRACE_COUNT");
+        char *end=NULL;
+        if (a && *a && *a!='-') { uint64_t x=strtoull(a,&end,10); if (end && !*end && x) first=x; }
+        count=8;
+        if (b && *b && *b!='-') { uint64_t x=strtoull(b,&end,10); if (end && !*end && x && x<=24) count=x; }
+        init=1;
+    }
+    return f && ((first && f>=first && f-first<count) || f%48 < 2);
 }
 static int pv_focus(const char *key) {
     return key && (!strcmp(key,"0378a2fec9573850_b") || !strcmp(key,"1407398bf8cd8493_b"));

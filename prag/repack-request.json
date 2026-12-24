@@ -1,6 +1,6 @@
 {
   "source_run": 49879854079,
-  "revision": "prag-mesh-stream-1",
+  "revision": "prag-dec23-vertex-write-ranges-1",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -151,5 +151,14 @@
   "sparse_union_coverage": true,
   "mesh_directory_feedback": true,
   "lod_count_validation": true,
-  "isolate_host_test_sdk": true
+  "isolate_host_test_sdk": true,
+  "previous_successful_run": 50260532233,
+  "dec23_upstream_refs": [
+    "92e8db3f7a8f7481e45a1b33ef9e2eaad5e53cb1",
+    "57c74120b574435c036fbc1386d39e587e88d05e"
+  ],
+  "gpu_write_wide_cutoff_pages": 64,
+  "vertex_mapped_prefix": true,
+  "dec23_host_regression": true,
+  "device_flicker_validated": false
 }
