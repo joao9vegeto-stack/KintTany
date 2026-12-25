@@ -47,6 +47,7 @@ static void nvn_hm_del(nvn_hmap *t,const uint64_t *key){
 
 MAIN=r'''
 int main(void) {
+    p65_cached_mode=0; // exact upstream path by default
     uint64_t a=0xdffff0000ull,z=a+0x30000;
     pool_ent cells[2]={{.lo=a,.hi=a+65536,.flags=0x200,.gmem_skip=1},
                        {.lo=a+131072,.hi=z,.flags=0x200,.gmem_skip=1}};
@@ -74,13 +75,18 @@ int main(void) {
         for(int k=0;k<48;k++){
             int end=k+1+(int)((x+k)%(48-k));
             int full=memchr(set+k,0,end-k)==NULL;
+            p65_cached_mode=0;
+            assert(p48_tex_only(a+k*4096,a+end*4096)==full);
+            p65_cached_mode=1;
             assert(p48_tex_only(a+k*4096,a+end*4096)==full);
             assert(p48_tex_only(a+k*4096,a+end*4096)==full);
+            p65_cached_mode=0;
         }
         vrange_drop_pool(&g_vtex,NULL);
     }
     assert(p54_tex_hits>=196608);
     // Explicit cache invalidation after deleting and restoring the same range.
+    p65_cached_mode=1;
     vrange_put(&g_vtex,91,NULL,a,z);
     assert(p48_tex_only(a,z) && p48_tex_only(a,z));
     vrange_del(&g_vtex,91,NULL,NULL);
@@ -88,6 +94,7 @@ int main(void) {
     vrange_put(&g_vtex,91,NULL,a,z);
     assert(p48_tex_only(a,z));
     vrange_drop_pool(&g_vtex,NULL);
+    p65_cached_mode=0;
     // Reproduce the old loss, then use the new page path.
     vrange_put(&g_vbuf,37,NULL,a,z);
     assert(vrange_drop_range(&g_vbuf,a+65536,a+131072));
@@ -114,7 +121,7 @@ int main(void) {
     assert(p48_wakes==2 && !cells[0].gmem_skip && !cells[1].gmem_skip);
     assert(!vtouch_overlaps(a+65536,a+131072));
     p48_complete(p);assert(p48_wakes==2);
-    printf("\nmesh stream: lost declaration reproduced, remap, GPU feedback and 196608 coverage checks passed\n");
+    printf("\nmesh stream: lost declaration reproduced, remap, GPU feedback and 196608 differential upstream/cache coverage cases passed\n");
 }
 '''
 

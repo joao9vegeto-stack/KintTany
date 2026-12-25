@@ -345,21 +345,14 @@ jobs:
           test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
           brew install xcodegen zstd glslang
           python -m pip install lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash pillow zstandard
-      - name: Restore exact device-tested Run 49 IPA
+      - name: Restore exact successful Run 64 IPA
         uses: actions/download-artifact@v4
         with:
-          name: Prag2iOS-49
-          run-id: '50260532233'
+          name: Prag2iOS-64
+          run-id: '51699201974'
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/prag-original
-      - name: Restore exact Build 49 transformed Metal sources
-        uses: actions/download-artifact@v4
-        with:
-          name: Prag2iOS-repack-logs-49
-          run-id: '50260532233'
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/prag49-msl
-      - name: Recompile verified forensic-free shaders and relink host
+      - name: Relink host with NxNative issue 4035 A/B (reuse all shaders)
         run: python -u prag/perf_relink.py
       - name: Publish IPA and report
         uses: actions/upload-artifact@v4

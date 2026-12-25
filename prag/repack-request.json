@@ -1,7 +1,7 @@
 {
-  "source_run": 50260532233,
-  "revision": "prag49-perf63",
-  "shader_recompile": true,
+  "source_run": 51699201974,
+  "revision": "prag49-perf65-4035",
+  "shader_recompile": false,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
   "tested_run19_commit": "6008f2026db7d98dee4259d092c67519eed8a6a9",
@@ -152,7 +152,7 @@
   "mesh_directory_feedback": true,
   "lod_count_validation": true,
   "isolate_host_test_sdk": true,
-  "source_commit": "d87a9914baaf2f5624905c99435e2f0d82205dd7",
+  "source_commit": "cc5aeb13bed0cb8fac4e40e46949a7e6c2b50447",
   "performance_only": true,
   "frame_probe_period": 0,
   "frame_probe_window": 0,
@@ -167,7 +167,7 @@
   "framegen_thermal_guard": true,
   "framegen_recovery_frames": 120,
   "cpu_preflight": true,
-  "texture_coverage_cache": true,
+  "texture_coverage_cache": false,
   "fg_median_network": 19,
   "lean_shader_sources_run": 50260532233,
   "storage_range_upstream": "28fb2aad",
@@ -199,12 +199,13 @@
     "DM_PRAG_ADAPT": "30",
     "DM_PRESENT_LINK": "2",
     "DM_PRESENT_LATENCY": "0",
-    "DM_PRESENT_FIFO": "1"
+    "DM_PRESENT_FIFO": "1",
+    "DM_PRAG_4035_CACHED": "0"
   },
   "graphics_preferences_migration": "v1",
   "resolution_selection": "metal_drawable_actual_and_guest_sdk_budget",
-  "trigger_revision": "64-retry-runner-capacity",
-  "trigger_reason": "Run 63 portable preflight passed; Mac runner cancelled without executing any steps. Retry identical source.",
+  "trigger_revision": "65-issue4035-upstream-direct",
+  "trigger_reason": "Reuse successful Run 64 IPA byte-identical shaders; compare exact upstream coverage predicate to local cache.",
   "quiet_profiling_default": true,
   "sdr_midtone_lift_default": 0.25,
   "actual_metal_drawable_tiers": [
@@ -221,5 +222,9 @@
   ],
   "native_3d_resolution_override_verified": false,
   "adaptive_sdk_message": 300,
-  "adaptive_runtime_device_verified": false
+  "adaptive_runtime_device_verified": false,
+  "upstream_issue4035_commit": "3065f4422550a3adf9e8bddb92b953451e839047",
+  "issue4035_default": "upstream-direct",
+  "issue4035_ab_env": "DM_PRAG_4035_CACHED",
+  "local_cache_optional": true
 }
