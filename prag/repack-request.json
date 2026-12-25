@@ -1,6 +1,6 @@
 {
   "source_run": 50260532233,
-  "revision": "prag49-perf62",
+  "revision": "prag49-perf63",
   "shader_recompile": true,
   "reference": "4b1ddeba86a9b58cc1847fcdec8db00617552b51",
   "tested_run18_commit": "0a5bf508cc89dd04d28e729fd7c58dba2509724a",
@@ -197,12 +197,14 @@
     "DM_PRAG_BRIGHTNESS": "1",
     "DM_GFX_SCALE": "1",
     "DM_PRAG_ADAPT": "30",
-    "DM_PRESENT_LINK": "1"
+    "DM_PRESENT_LINK": "2",
+    "DM_PRESENT_LATENCY": "0",
+    "DM_PRESENT_FIFO": "1"
   },
   "graphics_preferences_migration": "v1",
   "resolution_selection": "metal_drawable_actual_and_guest_sdk_budget",
-  "trigger_revision": "62-adaptive-sdk-tier-notification",
-  "trigger_reason": "Run61 SD confirmed and native reduced tier 768x432 -> 1536x864; implement live SDK scale notifications with measured GPU hysteresis, restore useful HookLink-like controls.",
+  "trigger_revision": "63-pacing-advanced-controls",
+  "trigger_reason": "Restore actual advanced controls and use conservative startup tier plus completed GPU p90; enable selectable ProMotion pacing, do not force game timing.",
   "quiet_profiling_default": true,
   "sdr_midtone_lift_default": 0.25,
   "actual_metal_drawable_tiers": [

@@ -1,7 +1,7 @@
 """Runtime graphics budget adaptation via the SDK's notification 300."""
 import json,subprocess,tempfile,os
 from pathlib import Path
-HEADER="#ifndef PRAG_ADAPT_H\n#define PRAG_ADAPT_H\ntypedef struct { int slow,fast; unsigned long long last_change; } prag_adapt_state;\n/* One sample window of completed GPU work. Never change game timing. */\nstatic inline int prag_adapt_step(prag_adapt_state *s,int tier,double ms,double target,int hot,unsigned long long now) {\n    if(tier<0||tier>2||!(ms>0)||!(target>0))return tier;\n    if(hot || ms>target*0.90) {\n        s->fast=0;if(s->slow<3)++s->slow;\n        if(tier<2 && (hot || s->slow>=2) && now-s->last_change>=4000000000ull){\n            s->slow=s->fast=0;s->last_change=now;return tier+1;\n        }\n    } else if(ms<target*0.65) {\n        s->slow=0;if(s->fast<10)++s->fast;\n        if(tier>0 && s->fast>=8 && now-s->last_change>=20000000000ull){\n            s->slow=s->fast=0;s->last_change=now;return tier-1;\n        }\n    } else {s->slow=s->fast=0;}\n    return tier;\n}\n#endif\n"
+HEADER="#ifndef PRAG_ADAPT_H\n#define PRAG_ADAPT_H\ntypedef struct { int slow,fast; unsigned long long last_change; } prag_adapt_state;\n/* One sample window of completed GPU work. Never change game timing. */\nstatic inline int prag_adapt_step(prag_adapt_state *s,int tier,double ms,double target,int hot,unsigned long long now) {\n    if(tier<0||tier>2||!(ms>0)||!(target>0))return tier;\n    if(hot || ms>target*0.90) {\n        s->fast=0;if(s->slow<3)++s->slow;\n        if(tier<2 && (hot || s->slow>=2) && now-s->last_change>=4000000000ull){\n            s->slow=s->fast=0;s->last_change=now;return tier+1;\n        }\n    } else if(ms<target*0.65) {\n        s->slow=0;if(s->fast<10)++s->fast;\n        if(tier>0 && s->fast>=8 && now-s->last_change>=20000000000ull){\n            s->slow=s->fast=0;s->last_change=now;return tier-1;\n        }\n    } else {s->slow=s->fast=0;}\n    return tier;\n}\nstatic inline double prag_gpu_p90(double *samples,unsigned valid) {\n    if(!valid || valid>30)return 0;\n    for(unsigned j=1;j<valid;j++){\n        double v=samples[j];unsigned k=j;\n        while(k && samples[k-1]>v){samples[k]=samples[k-1];--k;}\n        samples[k]=v;\n    }\n    return samples[(valid*9+9)/10-1];\n}\n#endif\n"
 def apply(engine,once):
     p=engine/"dm/host/prag_adapt.h";p.write_text(HEADER)
     for path,a,b in json.loads(Path(__file__).with_name("perf62_hunks.json").read_text()):
@@ -12,6 +12,12 @@ def apply(engine,once):
 #include "prag_adapt.h"
 #include <assert.h>
 int main(void) {
+    double samples[30];
+    for(int i=0;i<30;i++)samples[i]=i%8==0?45:20;
+    assert(prag_gpu_p90(samples,30)==45);
+    for(int i=0;i<30;i++)samples[i]=30-i;
+    assert(prag_gpu_p90(samples,30)==27);
+    assert(prag_gpu_p90(samples,0)==0);
     prag_adapt_state s={0,0,1000000000ull};
     assert(prag_adapt_step(&s,1,35,33.333,0,2000000000ull)==1);
     assert(prag_adapt_step(&s,1,35,33.333,0,5000000000ull)==2);
