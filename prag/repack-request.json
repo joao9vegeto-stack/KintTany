@@ -203,8 +203,8 @@
   },
   "graphics_preferences_migration": "v1",
   "resolution_selection": "metal_drawable_actual_and_guest_sdk_budget",
-  "trigger_revision": "63-pacing-advanced-controls",
-  "trigger_reason": "Restore actual advanced controls and use conservative startup tier plus completed GPU p90; enable selectable ProMotion pacing, do not force game timing.",
+  "trigger_revision": "64-retry-runner-capacity",
+  "trigger_reason": "Run 63 portable preflight passed; Mac runner cancelled without executing any steps. Retry identical source.",
   "quiet_profiling_default": true,
   "sdr_midtone_lift_default": 0.25,
   "actual_metal_drawable_tiers": [
