@@ -205,8 +205,8 @@ def generate_and_build(engine,work,patch_dir,original_app_plist,original_binary)
 
 ROOT=Path(__file__).resolve().parent
 CHAIN="7752ec7001b4"
-SOURCE_RUN="51699201974"
-SOURCE_SHA="cc5aeb13bed0cb8fac4e40e46949a7e6c2b50447"
+SOURCE_RUN="51804017940"
+SOURCE_SHA="21ca0c5ccd28389a7e1e4d3bae9ccc659a8ea654"
 ICON_URL="https://shared.fastly.steamstatic.com/community_assets/images/apps/3357650/9e2b5cfcd2dcc25531f84135a994d1365daf7369.ico"
 
 def once(s,a,b):
@@ -298,15 +298,15 @@ def main():
     if os.environ["GITHUB_REF"]!="refs/heads/Prag2iOS":fail("Wrong branch")
     t=Path(os.environ["RUNNER_TEMP"])
     work=t/"prag-relink";out=t/"prag-output";engine=t/"prag-engine";srcdir=t/"prag-original"
-    print("[1/6] Verify exact successful Run 64 IPA and report",flush=True)
+    print("[1/6] Verify exact successful Run 66 IPA and report",flush=True)
     srcs=list(srcdir.glob("*.ipa"))
-    if len(srcs)!=1:fail("Expected exactly one Run 64 IPA")
+    if len(srcs)!=1:fail("Expected exactly one Run 66 IPA")
     src=srcs[0]
     for p in (work,out,engine,work/"original_dm",work/"original_rewritten"):p.mkdir(parents=True,exist_ok=True)
     old=json.loads((srcdir/"build-report.json").read_text())
     if old["project"]!="Prag2iOS" or old["title_id"]!=TITLE or str(old["run_id"])!=SOURCE_RUN or old["github_sha"]!=SOURCE_SHA:fail("Wrong source report")
-    if old.get("repack_revision")!="prag49-perf63" or not all(old.get(k) for k in ("sparse_union_coverage","mesh_directory_feedback","lod_count_validation")):fail("Source is missing verified geometry fixes")
-    if src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 64 IPA digest mismatch")
+    if old.get("repack_revision")!="prag49-perf65-4035" or not all(old.get(k) for k in ("sparse_union_coverage","mesh_directory_feedback","lod_count_validation")):fail("Source is missing verified geometry fixes")
+    if src.stat().st_size!=int(old["ipa_size"]) or sha256(src)!=old["ipa_sha256"]:fail("Verified Run 66 IPA digest mismatch")
     print("[2/6] Extract exact guest ARM64 sections, resources and existing shaders",flush=True)
     original=work/"original-DmIOS";patches=work/"original_rewritten";origdm=work/"original_dm"
     libname=BUNDLE+"msl/b-"+CHAIN+".img";exename=BUNDLE+"DmIOS"
@@ -343,6 +343,10 @@ def main():
     obj["settings"]=[r for r in obj["settings"] if r["env"]!=row["env"]]+[row]
     config.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
     launcher_defaults[row["env"]]="0"
+    row67={"env":"DM_PRAG_PERF67","kind":"choice","label":"Motor gráfico — sincronização","note":"Otimizado: dependências e aliases protegidos, menos cortes de submissão e commits vazios. Compatibilidade: política completa da build 66. Reinicie para trocar.","default":"1","section":"Performance","level":"advanced","options":[["1","Otimizado — build 67"],["0","Compatibilidade — build 66"]]}
+    obj["settings"]=[r for r in obj["settings"] if r["env"]!=row67["env"]]+[row67]
+    config.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
+    launcher_defaults[row67["env"]]="1"
     shutil.copy2(app/"dm/launcher.json",origdm/"launcher.json")
     print("[3/6] Restore pinned engine and all Build 49 fixes",flush=True)
     cmd(["git","init","-q",engine])
@@ -350,7 +354,7 @@ def main():
     cmd(["git","-C",engine,"checkout","--detach","FETCH_HEAD"])
     if subprocess.check_output(["git","-C",engine,"rev-parse","HEAD"],text=True).strip()!=PIN:fail("Engine mismatch")
     ident="Prag2iOS Run #"+os.environ["GITHUB_RUN_NUMBER"]+" / "+os.environ["GITHUB_SHA"][:8]
-    patch_runtime(engine,ident+"; issue4035 upstream-direct A/B; perf sampling and quality audit")
+    patch_runtime(engine,ident+"; issue4035 upstream-direct A/B; perf67 guarded GPU synchronization; perf sampling and quality audit")
     from prag_visibility import patch_native, compile_selected
     patch_native(engine,once)
     import quality_neon
@@ -373,6 +377,8 @@ def main():
     perf62.apply(engine,once)
     import perf65
     perf65.apply(engine,once)
+    import perf67
+    perf67.apply(engine,once)
     native=(engine/"dm/gfx/nvn/nvn_mtl.m").read_text()
     for marker in ("prag48_unmap_pages","p48_tex_only","p48_complete(p);","if (trace || kind==9)","DM_PRAG_FORENSIC"):
         if marker not in native:fail("Missing residency/diagnostic invariant: "+marker)
@@ -394,7 +400,7 @@ def main():
     if len(overrides)<5:fail("Build 49 shader manifest incomplete")
     for rel,meta in overrides.items():
         if sha256(app/rel)!=meta["sha256"]:fail("Build 49 shader identity mismatch "+rel)
-    # Run 64 already contains the verified lean shader libraries. Reuse byte-for-byte.
+    # Run 66 already contains the verified lean shader libraries. Reuse byte-for-byte.
     lean={}
     print("[6/6] Re-sign; verify guest, main shader image and unchanged members",flush=True)
     ent=work/"entitlements.plist"
@@ -424,7 +430,7 @@ def main():
         if b.testzip() is not None:fail("ZIP integrity failure")
         libhash=member_hash(b,libname)
     if libhash!=old["shader_image_sha256"]:fail("Build 49 shader image changed")
-    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag49-perf65-4035","upstream_issue4035_commit":"3065f4422550a3adf9e8bddb92b953451e839047","issue4035_default":"upstream-direct","issue4035_ab_env":"DM_PRAG_4035_CACHED","baseline_run64":51699201974,"local_cache_optional":True,"advanced_settings_restored":True,"adaptive_gpu_metric":"p90","adaptive_start_tier":2,"presentation_link_default":2,"adaptive_sdk_message":300,"adaptive_default_target":30,"adaptive_runtime_device_verified":False,"actual_metal_drawable_tiers":[480,720,1080,1440,2160],"guest_graphics_budget_tiers":[0,1,2],"native_3d_resolution_override_verified":False,"quiet_profiling_default":True,"sdr_midtone_lift_default":0.25,"launcher_defaults":launcher_defaults,"graphics_preferences_migration":"v1","resolution_selection":"guest_recommendation_and_display_tier","guest_resolution_recommendation":True,"adaptive_gpu_feedback":True,"pending_dependency_search":True,"gsb_range_tracking":"28fb2aad","lean_shader_count":old.get("lean_shader_count",0),"jittered_motion_option":True,"texture_coverage_cache":False,"fg_median_network":19,"framegen_thermal_guard":True,"framegen_recovery_frames":120,"cpu_preflight_required":True,"upstream_fast_lookup":"4ceb4384","display_aa_env":"DM_PRAG_EDGE_AA","host_present_shader_recompiled":True,"neon_index_minmax":True,"quality_audit_env":"DM_PRAG_AA_AUDIT=1","shader_image_sha256":libhash,"shader_overrides":overrides,"guest_sections_verified":checked,"game_shaders_recompiled":len({n.replace("_bx.metallib","_b.metallib") for n in lean}),"compiled_game_shaders":len({n.replace("_bx.metallib","_b.metallib") for n in lean}),"targeted_libraries":len(lean),"preserved_shader_members":True,"unchanged_shader_members_verified":True,"geometry_fixes_preserved":True,"native_trace_period":0,"native_trace_window":0,"forensic_env":"DM_PRAG_FORENSIC=1","device_validation":False,"build_identity":ident}
+    report={**old,"github_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"ipa_size":dst.stat().st_size,"ipa_sha256":sha256(dst),"source_run_id":int(SOURCE_RUN),"source_commit":SOURCE_SHA,"source_ipa_sha256":old["ipa_sha256"],"repack_revision":"prag49-perf67","baseline_run66":51804017940,"guarded_compute_dependencies":True,"guarded_render_dependencies":True,"residency_generation_upstream":"5a83688536","cut_draws_optimized":512,"pass_split_optimized":1024,"perf67_env":"DM_PRAG_PERF67","upstream_issue4035_commit":"3065f4422550a3adf9e8bddb92b953451e839047","issue4035_default":"upstream-direct","issue4035_ab_env":"DM_PRAG_4035_CACHED","baseline_run64":51699201974,"local_cache_optional":True,"advanced_settings_restored":True,"adaptive_gpu_metric":"p90","adaptive_start_tier":2,"presentation_link_default":2,"adaptive_sdk_message":300,"adaptive_default_target":30,"adaptive_runtime_device_verified":False,"actual_metal_drawable_tiers":[480,720,1080,1440,2160],"guest_graphics_budget_tiers":[0,1,2],"native_3d_resolution_override_verified":False,"quiet_profiling_default":True,"sdr_midtone_lift_default":0.25,"launcher_defaults":launcher_defaults,"graphics_preferences_migration":"v1","resolution_selection":"guest_recommendation_and_display_tier","guest_resolution_recommendation":True,"adaptive_gpu_feedback":True,"pending_dependency_search":True,"gsb_range_tracking":"28fb2aad","lean_shader_count":old.get("lean_shader_count",0),"jittered_motion_option":True,"texture_coverage_cache":False,"fg_median_network":19,"framegen_thermal_guard":True,"framegen_recovery_frames":120,"cpu_preflight_required":True,"upstream_fast_lookup":"4ceb4384","display_aa_env":"DM_PRAG_EDGE_AA","host_present_shader_recompiled":True,"neon_index_minmax":True,"quality_audit_env":"DM_PRAG_AA_AUDIT=1","shader_image_sha256":libhash,"shader_overrides":overrides,"guest_sections_verified":checked,"game_shaders_recompiled":len({n.replace("_bx.metallib","_b.metallib") for n in lean}),"compiled_game_shaders":len({n.replace("_bx.metallib","_b.metallib") for n in lean}),"targeted_libraries":len(lean),"preserved_shader_members":True,"unchanged_shader_members_verified":True,"geometry_fixes_preserved":True,"native_trace_period":0,"native_trace_window":0,"forensic_env":"DM_PRAG_FORENSIC=1","device_validation":False,"build_identity":ident}
     (out/"build-report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2),flush=True)
 if __name__=="__main__":main()
