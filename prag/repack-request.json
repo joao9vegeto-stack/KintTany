@@ -204,8 +204,8 @@
   },
   "graphics_preferences_migration": "v1",
   "resolution_selection": "metal_drawable_actual_and_guest_sdk_budget",
-  "trigger_revision": "65-issue4035-upstream-direct",
-  "trigger_reason": "Reuse successful Run 64 IPA byte-identical shaders; compare exact upstream coverage predicate to local cache.",
+  "trigger_revision": "66-retry-runner-capacity",
+  "trigger_reason": "Run 65 portable preflight passed; Mac runner cancelled before execution. Retry identical issue #4035 source and exact Run 64 IPA.",
   "quiet_profiling_default": true,
   "sdr_midtone_lift_default": 0.25,
   "actual_metal_drawable_tiers": [
