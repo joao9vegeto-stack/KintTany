@@ -1,0 +1,90 @@
+name: Prag2iOS - NextGen LiveContainer compatibility
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/nextgen-compat-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-nextgen-lc-compat
+  cancel-in-progress: true
+jobs:
+  select:
+    name: Preserve running restoration and select verified input
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      run: ${{ steps.choose.outputs.run }}
+      artifact: ${{ steps.choose.outputs.artifact }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: choose
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=52010254093
+          for ((i=1;i<=345;i++)); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$source" --jq .status)
+            conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$source" --jq .conclusion)
+            echo "[input $i/345] Restoration $status $conclusion"
+            if [ "$status" = completed ]; then
+              if [ "$conclusion" = success ]; then
+                artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$source/artifacts?per_page=100" --jq '.artifacts[] | select(.expired==false and (.name|startswith("Prag2iOS-NextGen-Restore-"))) | .name')
+                test -n "$artifact"
+                echo "run=$source" >> "$GITHUB_OUTPUT"
+                echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+              else
+                echo "::warning::Restoration did not finish successfully; building compatibility-only fallback, not claiming full restoration."
+                echo "run=52008197421" >> "$GITHUB_OUTPUT"
+                echo "artifact=Prag2iOS-NextGen-Poll-Diagnostic-1" >> "$GITHUB_OUTPUT"
+              fi
+              exit 0
+            fi
+            sleep 60
+          done
+          exit 1
+  relink:
+    name: Re-link with classic imports; generate native original icon; verify IPA
+    needs: select
+    runs-on: xcode-27
+    timeout-minutes: 110
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      PRAG_COMPAT_SOURCE_RUN: ${{ needs.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare host relink
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard pillow
+          python -m py_compile prag/nextgen_compat.py prag/nextgen.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.select.outputs.artifact }}
+          run-id: ${{ needs.select.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/compat-source
+      - name: Rebuild native executable only; enforce loader ABI and verify icon
+        run: python -u prag/nextgen_compat.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-LC-${{ github.run_number }}
+          path: ${{ runner.temp }}/compat-output/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-NextGen-LC-build-log
+          path: ${{ runner.temp }}/compat-work/native-xcodebuild.log
+          if-no-files-found: warn

@@ -1,0 +1,10 @@
+{
+  "revision": "lc-classic-dyld-1",
+  "error": "dlopen unknown imports format",
+  "prefer_source_run": 52010254093,
+  "fallback_run": 52008197421,
+  "shader_recompile": false,
+  "require_classic_dyld": true,
+  "require_native_icon_catalog": true,
+  "device_validation": false
+}

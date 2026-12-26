@@ -54,11 +54,18 @@ def once(s,a,b):
 def patch_host():
     from launcher_patch import apply
     apply(ENGINE)
+    # Use the same link mode as the device-tested legacy repacks.
+    shell=ENGINE/"dm/ios/tools/build_ipa.sh"
+    ss=shell.read_text()
+    a='echo "OTHER_LDFLAGS = \$(inherited) \$(DM_FRAMEWORKS) $F" >> Gen/dm.xcconfig'
+    b='echo "OTHER_LDFLAGS = \$(inherited) \$(DM_FRAMEWORKS) -Wl,-no_fixup_chains -Wl,-headerpad,0x4000 $F" >> Gen/dm.xcconfig'
+    shell.write_text(once(ss,a,b))
     # Upstream now supplies a proper exit request with save flushing.
     game_menu=ENGINE/"dm/ios/Sources/GameMenu.swift"
     require("front_ios_quit()" in game_menu.read_text(),"Upstream graceful exit missing")
     swift=ENGINE/"dm/ios/Sources/Launcher.swift"
     s=swift.read_text()
+    s=once(s,'    private func appIcon() -> UIImage? {','    private func appIcon() -> UIImage? {\n        if let p = Bundle.main.path(forResource: "PragIcon", ofType: "png"), let i = UIImage(contentsOfFile: p) { return i }')
     # Only expose switches verified to exist in this engine; do not carry the
     # old local DRS/scale/perf67 settings into a new engine ABI.
     rows=[
