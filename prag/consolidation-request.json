@@ -1,13 +1,25 @@
 {
-  "revision": "consolidation-2-native-quad-dataflow",
+  "revision": "consolidation-3-real-source-498-derivatives",
   "baseline": "ac0cb7f2f4f2749fdefd799866516bd01a3b7337",
   "new_engine": "31ea80c6207815b4fdbff10bc79a8029ce73a188",
   "preserve_runs": [
     52010254093,
     52011690543
   ],
-  "source_release_gate": "70/70 before Mac runner; evidence artifact always uploaded",
+  "source_release_gate": "70/70; replay 22 real failures; native source preflight; Metal compile; signed loader audit",
   "remaining": "semantic review of historical changed anchors; typed pipeline specialization, material residency and indirect retries; no assertion of complete migration",
-  "failed_run": 52014561813,
-  "failure": "15/70 source candidates, native QuadSwap replaced old helper; UV SSA aliases; typed wrapper duplicates discard"
+  "failed_run": 52017552758,
+  "failure": "15/70 source candidates, native QuadSwap replaced old helper; UV SSA aliases; typed wrapper duplicates discard",
+  "evidence_artifact": 17939505814,
+  "local_source_checks": {
+    "real_shader_keys": 22,
+    "verified_derivative_sites": 498,
+    "uv_varyings": 4,
+    "mask_uses_checked": 498
+  },
+  "gpu_hang_containment": {
+    "cut": 256,
+    "pass_split": 512,
+    "root_cause_confirmed": false
+  }
 }

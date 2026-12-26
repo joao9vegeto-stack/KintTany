@@ -22,6 +22,9 @@ def main():
     host=ng.patch_host
     def patch_host():
         host();r["host_transplants"]=patch(ng.ENGINE,r)
+        # Each materially different library set needs its own pipeline cache.
+        p=ng.ENGINE/"dm/gfx/nvn/nvn_mtl.m"
+        p.write_text(p.read_text().replace("17dcc21b8f59-restore1","17dcc21b8f59-consolidated3"))
         r["consolidated_host_groups"]=consolidation.apply(ng.ENGINE)
     ng.patch_host=patch_host
     # Single queue until the completion callback has been validated on iOS.
@@ -81,13 +84,19 @@ def main():
         infofile.write_bytes(plistlib.dumps(info));changed.add(B+"Info.plist")
     # Keep diagnostics conservative; restore settings user can vary.
     launcher=app/"dm/launcher.json";cfg=json.loads(launcher.read_text());rows={x["env"]:x for x in cfg["settings"]}
-    defaults={"DM_NVN_MTLQ2":"0","DM_NVN_SB_FITS":"0","DM_NVN_UB_DEFER":"0","DM_NVN_DISPATCH_BARRIER":"full","DM_NVN_BARRIER":"full","DM_NVN_CUT":"512","DM_NVN_PASS_SPLIT":"1024","DM_OPMODE":"0","DM_PSO_PREBUILD":"0","DM_FRAMEGEN":"0","DM_HDR":"0","DM_PRESENT_UPSCALE":"off"}
+    defaults={"DM_NVN_MTLQ2":"0","DM_NVN_SB_FITS":"0","DM_NVN_UB_DEFER":"0","DM_NVN_DISPATCH_BARRIER":"full","DM_NVN_BARRIER":"full","DM_NVN_CUT":"256","DM_NVN_PASS_SPLIT":"512","DM_OPMODE":"0","DM_PSO_PREBUILD":"0","DM_FRAMEGEN":"0","DM_HDR":"0","DM_PRESENT_UPSCALE":"off"}
     for k,v in defaults.items():
         if k in rows:rows[k]["default"]=v
         else:
             row={"env":k,"kind":"toggle" if v in ("0","1") else "choice","label":k,"note":"Perfil de validação do transplante.","default":v,"section":"Performance","level":"advanced"}
             if row["kind"]=="choice":row["options"]=[[v,v]]
             cfg["settings"].append(row)
+    # Smaller segments are a containment measure for the 516 ms GPU hang,
+    # not proof that the offending shader is fixed. Keep full ordering as
+    # the stable comparison point; allow A/B with upstream hazard tracking.
+    for k,opts in {"DM_NVN_BARRIER":[["full","Completa"],["game","Otimizada"]],"DM_NVN_DISPATCH_BARRIER":[["full","Completa"],["game","Otimizada"]],"DM_NVN_CUT":[["64","64"],["128","128"],["256","256"],["512","512"]],"DM_NVN_PASS_SPLIT":[["256","256"],["512","512"],["1024","1024"]]}.items():
+        for row in cfg["settings"]:
+            if row["env"]==k:row.update(kind="choice",options=opts)
     launcher.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n");changed.add(B+"dm/launcher.json")
     consolidation.launcher(launcher)
     env=app/"dm/env.txt";s=env.read_text() if env.exists() else ""

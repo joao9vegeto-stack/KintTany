@@ -67,7 +67,7 @@ def gradient_port(s,k,wanted):
     # bitcast of the new native QuadSwap expression. Do not cross a branch.
     pattern=re.compile(
         r"(?m)^    uint ("+ID+r") = \((102|90)u >> \(\(gl_SubgroupInvocationID & 3u\) << 1u\)\) & 3u;\n"
-        r"    float ("+ID+r") = \(as_type<float>\((.+?)\) \* float4\(1\.0, -1\.0, 1\.0, 0\.0\)\[\1\]\) "
+        r"    float ("+ID+r") = \((.+?) \* float4\(1\.0, -1\.0, 1\.0, 0\.0\)\[\1\]\) "
         r"\+ \(("+ID+r") \* float4\(1\.0, 1\.0, -1\.0, 1\.0\)\[\1\]\);")
     body=s.index("main0_out dm_body_main0(")
     d=defs(s);hits=Counter()
@@ -75,6 +75,7 @@ def gradient_port(s,k,wanted):
         mask=m[2];dest=m[3];other=m[4];x=m[5];axis="x" if mask=="102" else "y"
         block=s[body:m.start()]
         if m.start()<body or block.count("{")-block.count("}")!=1:return m[0]
+        if len(re.findall(r"\b"+m[1]+r"\b",s))!=3:return m[0]
         if not swap_proof(other,x,axis,d,s):return m[0]
         hits[axis]+=1
         return "    float "+dest+" = dfd"+axis+"("+x+");"
@@ -82,7 +83,7 @@ def gradient_port(s,k,wanted):
     need(hits==wanted,f"{k}: proven derivative sites {dict(hits)} != historical {dict(wanted)}")
     return out,dict(hits)
 
-def uv_port(s,k):
+def uv_port(s,k,old):
     d=defs(s)
     pat=re.compile(r"(?m)^    float ("+ID+r") = fma\(("+ID+r"), \(\*spvDescriptorSet0\.fp_c8\)\._m0\[17\]\.w, ("+ID+r")\);$")
     def delta(expr,a,b):
@@ -95,7 +96,15 @@ def uv_port(s,k):
             neg=resolve(left,d)
             if neg.startswith("-") and equal(neg[1:],a,d) and equal(right,b,d):return True
         return False
-    pairs=[("in.m_120.w","in.m_118.y"),("in.m_118.x","in.m_118.z")]
+    # The semantic locations are unchanged; generated member names are not.
+    def locations(t):
+        pairs=re.findall(r"float4 (m_\d+) \[\[user\(locn([01])\)\]\]",t)
+        need(len(pairs)==2 and {l for _,l in pairs}=={"0","1"},"Ambiguous UV varying layout")
+        return {l:"in."+v for v,l in pairs}
+    before=locations(old);now=locations(s)
+    need(before=={"0":"in.m_120","1":"in.m_118"},"Unexpected legacy UV locations")
+    a,b=now["0"],now["1"]
+    pairs=[(a+".w",b+".y"),(b+".x",b+".z")]
     chosen={}
     for m in pat.finditer(s):
         for a,b in pairs:
@@ -111,7 +120,7 @@ def uv_port(s,k):
 def apply(k,new,old,patched,ref):
     need(ref["stage"]=="ps","Not fragment shader")
     want=axes(patched)-axes(old);s=new;hits={}
-    if k in pair.UV_MIX:s=uv_port(s,k)
+    if k in pair.UV_MIX:s=uv_port(s,k,old)
     if want:s,hits=gradient_port(s,k,want)
     need(s.count(".sample(")==new.count(".sample("),"Texture sampling changed")
     need(s.count("discard_fragment(")==new.count("discard_fragment("),"Original discard changed")
@@ -136,4 +145,31 @@ def selftest():
     assert swap_proof("_7","_1","y",d,"")
     assert not swap_proof("_7","_3","y",d,"")
     print("Semantic quad/dataflow guards PASS",flush=True)
-if __name__=="__main__":selftest()
+def replay(root):
+    import json,hashlib
+    from pathlib import Path
+    root=Path(root);ev=root/"evidence"
+    report=json.loads((root/"restore-report.json").read_text())
+    need(report["chain"]=="17dcc21b8f59","Wrong evidence chain")
+    tested=0;derivatives=0;uv=0
+    for k,m in report["kernels"].items():
+        reason=m.get("reason","")
+        if "derivative sites" not in reason and "UV base" not in reason:continue
+        new=(ev/(k+".current.metal")).read_text()
+        old=(ev/(k+".legacy.metal")).read_text()
+        patched=(ev/(k+".patched.metal")).read_text()
+        raw=(ev/(k+".current.json")).read_bytes()
+        need(hashlib.sha256(new.encode()).hexdigest()==m["current_source_sha256"],"Current evidence changed")
+        need(hashlib.sha256(raw).hexdigest()==m["reflection_sha256"],"Reflection evidence changed")
+        result,details=apply(k,new,old,patched,json.loads(raw))
+        need(axes(result)-axes(new)==axes(patched)-axes(old),"Derivative regression "+k)
+        derivatives+=sum(details["native_gradients"].values())
+        uv+=int(details["uv_endpoint_fix"])*2
+        tested+=1
+        print("[material replay]",k,details,flush=True)
+    need((tested,derivatives,uv)==(22,498,4),"Incomplete actual-source regression")
+    print("22 real shaders, 498 derivative sites, 4 UV endpoints PASS",flush=True)
+if __name__=="__main__":
+    import sys
+    selftest()
+    if len(sys.argv)>1:replay(sys.argv[1])

@@ -27,12 +27,23 @@ jobs:
           python -m py_compile prag/consolidation*.py
           python prag/consolidation_shaders.py selftest
           python prag/consolidation_material.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-restore-source
+          run-id: '52017552758'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/failed-source-evidence
+      - name: Replay all 22 previously rejected real shader sources
+        run: python -u prag/consolidation_material.py "$RUNNER_TEMP/failed-source-evidence"
       - name: Inventory every historical patch against exact upstream source
         run: |
           git init "$RUNNER_TEMP/inventory-engine"
           git -C "$RUNNER_TEMP/inventory-engine" fetch --depth 1 https://github.com/seedds/nxnative.git 31ea80c6207815b4fdbff10bc79a8029ce73a188
           git -C "$RUNNER_TEMP/inventory-engine" checkout --detach FETCH_HEAD
           python -u prag/consolidation_inventory.py "$RUNNER_TEMP/inventory-engine" "$RUNNER_TEMP/migration-ledger"
+      - name: Preflight native host groups on pinned source before requesting Mac
+        run: |
+          PYTHONPATH=prag python -u -c 'import consolidation_host as h; from pathlib import Path; import os; h.apply(Path(os.environ["RUNNER_TEMP"])/"inventory-engine")'
       - uses: actions/upload-artifact@v4
         with:
           name: Prag2iOS-consolidation-inventory

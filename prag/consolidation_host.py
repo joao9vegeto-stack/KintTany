@@ -84,5 +84,15 @@ def launcher(config):
     rows=[x.copy() for x in legacy.ROWS if x["env"] in keep]
     for x in rows:
         if x["env"] in defaults:x["default"]=defaults[x["env"]]
-    cfg["settings"]=[x for x in cfg["settings"] if x["env"] not in keep]+rows
+    # Some historical controls were appended outside legacy.ROWS. Define
+    # them explicitly against the host implementation actually applied.
+    by={x["env"]:x for x in rows}
+    def choice(k,label,note,v,opts):
+        by[k]={"env":k,"kind":"choice","label":label,"note":note,"default":v,"section":"Game","level":"basic","options":opts}
+    choice("DM_DISPLAY_RES","Resolução de saída","Canvas de apresentação; não equivale à resolução 3D interna.","720",[["auto","Automática"],["480","SD"],["720","HD"],["1080","Full HD"],["1440","2K"],["2160","4K"]])
+    choice("DM_PRAG_ADAPT","Resolução adaptativa","Ajuste via notificação SDK; depende da aceitação do jogo.","0",[["0","Desativada"],["30","Meta 30 FPS"],["60","Meta 60 FPS"]])
+    choice("DM_GFX_SCALE","Qualidade interna","Orçamento gráfico solicitado ao jogo.","1",[["0","Original"],["1","Reduzido"],["2","Mínimo"]])
+    choice("DM_PRAG_BRIGHTNESS","Luminosidade SDR","Curva opcional; não altera HDR.","0",[["0","Original"],["1","Moderada"],["2","Forte"]])
+    by["DM_PRAG_FG_GUARD"]={"env":"DM_PRAG_FG_GUARD","kind":"toggle","label":"Proteção térmica do FrameGen","note":"Suspende apenas os quadros sintetizados quando necessário.","default":"1","section":"Game","level":"advanced"}
+    cfg["settings"]=[x for x in cfg["settings"] if x["env"] not in keep]+list(by.values())
     config.write_text(json.dumps(cfg,ensure_ascii=False,indent=2)+"\n")

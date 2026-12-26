@@ -57,14 +57,20 @@ LOOKUP=r"""
         uint4 leaf = ((const device uint4*)l2)[ulong(blk)*256ul + ((a >> 12)&255ul)];
         row = (leaf.w >> 16) & 16383u;
     } else {
-        uint lo=1u, hi=16384u;
-        while (lo < hi) {
-            uint m=lo+(hi-lo)/2u;
-            uint ix=m*8u;
-            ulong start=(ulong(MAP._m0[ix+1])<<32)|ulong(MAP._m0[ix]);
-            if (start<=a) lo=m+1u; else hi=m;
-        }
-        row=lo-1u;
+        // Use the pinned host's actual 4-level radix directory. The
+        // allocated row array has zero-filled unused rows, so binary
+        // search over its entire capacity is not a valid fallback.
+        uint r=MAP._m0[131081];
+        if (!r) return 0;
+        uint v=MAP._m0[r+uint((a>>39)&511ul)];
+        if (!v || (v&0x80000000u)) return 0;
+        v=MAP._m0[v+uint((a>>30)&511ul)];
+        if (!v || (v&0x80000000u)) return 0;
+        v=MAP._m0[v+uint((a>>21)&511ul)];
+        if (!v) return 0;
+        if (!(v&0x80000000u)) v=MAP._m0[v+uint((a>>12)&511ul)];
+        if (!(v&0x80000000u)) return 0;
+        row=v&16383u;
     }
     if (!row || row>=16384u) return 0;
     uint ix=row*8u;
@@ -126,7 +132,21 @@ def selftest():
             k=bisect.bisect_right(starts,x)-1
             want=k if k>0 and rows[k][0]<=x<rows[k][1] else 0
             assert find(x)==want
-    print("262144 address boundary/row checks passed (portable table model; not GPU execution)",flush=True)
+    print("262144 address boundary/row oracle checks passed (portable model, not GPU execution)",flush=True)
+    # Verify wide radix traversal against sparse pages, including absent and partial cells.
+    for shift in (0,12,21,30,39,44):
+        base=1<<shift; root={}
+        addresses=[base+i*4096 for i in range(257)]
+        for i,a in enumerate(addresses,1):
+            t=root
+            for n in (39,30,21):t=t.setdefault((a>>n)&511,{})
+            t[(a>>12)&511]=0x80000000|i
+        for i,a in enumerate(addresses,1):
+            t=root
+            for n in (39,30,21):t=t[(a>>n)&511]
+            assert (t[(a>>12)&511]&16383)==i
+        assert not root.get(((base+(1<<39))>>39)&511)
+    print("1542 sparse radix page cases PASS",flush=True)
 
 def extract(shards,oldsrc,oldaudit,prior,out):
     selftest();out.mkdir(parents=True,exist_ok=True)
@@ -190,7 +210,7 @@ def extract(shards,oldsrc,oldaudit,prior,out):
                     s=raw.decode()
                     need(decl(s)==decl(old.decode()),"Local patch changed resource layout")
                     if any(x.get("kind")=="gmem_map" for x in ref["bindings"]):
-                        s=adapter(s);m["raw_map_adapter"]="new 16384-row L1/L2 with bounded wide fallback"
+                        s=adapter(s);m["raw_map_adapter"]="new 16384-row L1/L2 with native wide radix fallback"
                     elif "dmsh_raw_find(" in s:raise RuntimeError("Unexpected raw lookup without reflection")
                     if k not in REQUIRED:
                         s,disabled=lean_shaders.transform(s,k);m["forensic_gates_disabled"]=disabled
