@@ -26,6 +26,7 @@ jobs:
           python -m pip install zstandard
           python -m py_compile prag/consolidation*.py
           python prag/consolidation_shaders.py selftest
+          python prag/consolidation_material.py
       - name: Inventory every historical patch against exact upstream source
         run: |
           git init "$RUNNER_TEMP/inventory-engine"

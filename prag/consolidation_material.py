@@ -1,38 +1,139 @@
-"""Recover material fixes directly on the current MSL. No old argument-buffer layout."""
+"""Semantic source rebase for the pinned translator's native quad lowering.
+The old SHFL helper was replaced by native QuadSwap in upstream 11c9ed572.
+Retain the current descriptor layout and control flow. Refuse unproved sites.
+"""
 import re
+from collections import Counter
 import paired_shading as pair, visibility_id as vid
+
 def need(ok,msg):
     if not ok:raise ValueError(msg)
-def count(s):return len(re.findall(r'\bdfd[xy]\s*\(',s))
+ID=r"_\d+"
+DECL=re.compile(r"(?m)^\s+(?:int|uint|float|half) ("+ID+r")\s*=\s*([^;\n]+);")
+def defs(s):return dict(DECL.findall(s))
+def strip(s):
+    s=s.strip()
+    while s.startswith("(") and s.endswith(")"):
+        depth=0
+        for i,c in enumerate(s):
+            if c=="(":depth+=1
+            elif c==")":depth-=1
+            if depth==0:break
+        if i!=len(s)-1:break
+        s=s[1:-1].strip()
+    return s
+def resolve(s,d,depth=0,bits=False):
+    need(depth<32,"SSA alias cycle")
+    s=strip(s)
+    if re.fullmatch(ID,s) and s in d:
+        return resolve(d[s],d,depth+1,bits)
+    if bits:
+        m=re.fullmatch(r"as_type<(?:int|uint|float)>\((.*)\)",s)
+        if m:return resolve(m[1],d,depth+1,bits)
+    return s
+def equal(a,b,d,bits=False):return resolve(a,d,bits=bits)==resolve(b,d,bits=bits)
+def scalar(s,d):
+    return re.sub(r"[uUlL]+$","",resolve(s,d))
+def swap_proof(other,x,axis,d,source):
+    expr=resolve(other,d,bits=True)
+    m=re.fullmatch(r"(spvQuadSwap|quad_shuffle_xor|spvSubgroupShuffleXor|simd_shuffle_xor)\(\s*(.+),\s*([^,]+)\s*\)",expr)
+    lane=1 if axis=="x" else 2
+    if m:
+        fn,val,idx=m.groups()
+        if fn=="spvQuadSwap":
+            # Verify actual helper semantics, not the name alone.
+            if not re.search(r"return\s+quad_shuffle_xor\(\s*value\s*,\s*dir\s*\+\s*1u?\s*\);",source):return False
+            expected=lane-1
+        elif fn=="quad_shuffle_xor":expected=lane
+        else:
+            # Full SIMD XOR of lanes 1/2 is not sufficient evidence of quad
+            # semantics if the original mask/quad provenance has been lost.
+            return False
+        return scalar(idx,d)==str(expected) and equal(val,x,d,True)
+    # Original masked SHFL helper. Check all original constraints.
+    m=re.fullmatch(r"(_\d+)\((_\d+), (_\d+), (_\d+), _\d+, gl_SubgroupInvocationID\)",expr)
+    if not m:return False
+    fn,val,idx,mask=m.groups()
+    if scalar(idx,d)!=str(lane) or scalar(mask,d)!="7171" or not equal(val,x,d,True):return False
+    sig="int "+fn+"(thread const int& "
+    if sig not in source:return False
+    helper=source.split(sig,1)[1].split("\n}",1)[0]
+    return " ^ " in helper and "spvSubgroupShuffle(" in helper
+
+def axes(s):
+    return Counter(re.findall(r"\bdfd([xy])\s*\(",s))
+def gradient_port(s,k,wanted):
+    # Match the two FSWZADD sign-mask equations, including optional direct
+    # bitcast of the new native QuadSwap expression. Do not cross a branch.
+    pattern=re.compile(
+        r"(?m)^    uint ("+ID+r") = \((102|90)u >> \(\(gl_SubgroupInvocationID & 3u\) << 1u\)\) & 3u;\n"
+        r"    float ("+ID+r") = \(as_type<float>\((.+?)\) \* float4\(1\.0, -1\.0, 1\.0, 0\.0\)\[\1\]\) "
+        r"\+ \(("+ID+r") \* float4\(1\.0, 1\.0, -1\.0, 1\.0\)\[\1\]\);")
+    body=s.index("main0_out dm_body_main0(")
+    d=defs(s);hits=Counter()
+    def native(m):
+        mask=m[2];dest=m[3];other=m[4];x=m[5];axis="x" if mask=="102" else "y"
+        block=s[body:m.start()]
+        if m.start()<body or block.count("{")-block.count("}")!=1:return m[0]
+        if not swap_proof(other,x,axis,d,s):return m[0]
+        hits[axis]+=1
+        return "    float "+dest+" = dfd"+axis+"("+x+");"
+    out=pattern.sub(native,s)
+    need(hits==wanted,f"{k}: proven derivative sites {dict(hits)} != historical {dict(wanted)}")
+    return out,dict(hits)
+
+def uv_port(s,k):
+    d=defs(s)
+    pat=re.compile(r"(?m)^    float ("+ID+r") = fma\(("+ID+r"), \(\*spvDescriptorSet0\.fp_c8\)\._m0\[17\]\.w, ("+ID+r")\);$")
+    def delta(expr,a,b):
+        expr=resolve(expr,d)
+        m=re.fullmatch(r"(.+?)\s*-\s*(.+)",expr)
+        if m and equal(m[1],b,d) and equal(m[2],a,d):return True
+        m=re.fullmatch(r"(.+?)\s*\+\s*(.+)",expr)
+        if not m:return False
+        for left,right in ((m[1],m[2]),(m[2],m[1])):
+            neg=resolve(left,d)
+            if neg.startswith("-") and equal(neg[1:],a,d) and equal(right,b,d):return True
+        return False
+    pairs=[("in.m_120.w","in.m_118.y"),("in.m_118.x","in.m_118.z")]
+    chosen={}
+    for m in pat.finditer(s):
+        for a,b in pairs:
+            if equal(m[3],a,d) and delta(m[2],a,b):
+                need((a,b) not in chosen,"Ambiguous UV interpolation")
+                chosen[a,b]=m
+    need(set(chosen)==set(pairs),"UV base/difference dataflow not proven")
+    for (a,b),m in sorted(chosen.items(),key=lambda q:q[1].start(),reverse=True):
+        expr=m[0].split(" = ",1)[1][:-1]
+        w="(*spvDescriptorSet0.fp_c8)._m0[17].w"
+        s=s[:m.start()]+"    float "+m[1]+" = ("+w+" == 0.0f ? "+a+" : "+w+" == 1.0f ? "+b+" : "+expr+");"+s[m.end():]
+    return s
 def apply(k,new,old,patched,ref):
-    need(ref["stage"]=="ps","Not a fragment shader")
-    # The old probes only collected diagnostic evidence. The new code retains
-    # real gameplay operations; no probe buffer required for derivative-only paths.
-    expect=count(patched)-count(old)
-    s=new
-    if k in pair.UV_MIX:
-        pat=r'(?m)^    float (_\d+) = fma\((_\d+), \(\*spvDescriptorSet0\.fp_c8\)\._m0\[17\]\.w, (_\d+)\);$'
-        matches=list(re.finditer(pat,s))
-        need(len(matches)==2,"Cannot prove UV interpolation pair in new MSL")
-        # Resolve the original dataflow, rather than assuming SSA register IDs.
-        defs=dict(re.findall(r'(?m)^    (?:float|float2|float4) (_\d+) = (.*?);$',s))
-        axes=[("in.m_120.w","in.m_118.y"),("in.m_118.x","in.m_118.z")]
-        for m,(a,b) in zip(matches,axes):
-            need(defs.get(m[3])==a and defs.get(m[2]) in (b+" - "+a,"("+b+" - "+a+")"),"New UV source dataflow differs")
-        for m,(a,b) in reversed(list(zip(matches,axes))):
-            expr=m[0].split(" = ",1)[1][:-1]
-            w="(*spvDescriptorSet0.fp_c8)._m0[17].w"
-            s=s[:m.start()]+"    float "+m[1]+" = ("+w+" == 0.0f ? "+a+" : "+w+" == 1.0f ? "+b+" : "+expr+");"+s[m.end():]
-    if expect:
-        s,n=pair.gradients(s,k,False)
-        need(n==expect,"Derivative coverage differs: "+str(n)+"/"+str(expect))
+    need(ref["stage"]=="ps","Not fragment shader")
+    want=axes(patched)-axes(old);s=new;hits={}
+    if k in pair.UV_MIX:s=uv_port(s,k)
+    if want:s,hits=gradient_port(s,k,want)
+    need(s.count(".sample(")==new.count(".sample("),"Texture sampling changed")
+    need(s.count("discard_fragment(")==new.count("discard_fragment("),"Original discard changed")
     if k in (vid.OPAQUE,vid.ALPHA):
-        s=vid.typed(s,k)
-        s=s.replace("prag_probe[0]","0u")
+        # typed() appends an extra wrapper, intentionally duplicating the
+        # wrapper's alpha discard. The original shared body stays identical.
+        pre=s
+        typed=vid.typed(s,k)
+        need(typed.startswith(pre+"\n"),"Original shader modified by typed entry")
+        extra=typed[len(pre):]
+        need(extra.count("dm_body_main0(")==1 and ".sample(" not in extra,"New wrapper changed material body")
+        s=pre+extra.replace("prag_probe[0]","0u")
         need("prag44_uint(" in s,"Typed visibility entry missing")
-    elif not expect and k!=vid.MATERIAL_Z:
+    elif not want and k!=vid.MATERIAL_Z and k not in pair.UV_MIX:
         need(False,"No verified gameplay transformation for changed material")
-    # MATERIAL_Z was a comparison-only trace; current unmodified body is kept.
-    need(s.count(".sample(")==new.count(".sample("),"Unexpected texture sampling change")
-    need(s.count("discard_fragment(")==new.count("discard_fragment("),"Unexpected discard change")
-    return s,{"native_gradients":expect,"uv_endpoint_fix":k in pair.UV_MIX,"typed_visibility":k in (vid.OPAQUE,vid.ALPHA),"diagnostic_only_retired":k==vid.MATERIAL_Z}
+    return s,{"native_gradients":hits,"uv_endpoint_fix":k in pair.UV_MIX,"typed_visibility":k in (vid.OPAQUE,vid.ALPHA),"diagnostic_only_retired":k==vid.MATERIAL_Z}
+def selftest():
+    d={"_1":"in.m_120.w","_2":"-_1","_3":"in.m_118.y","_4":"_2 + _3","_5":"as_type<int>(_1)","_6":"spvQuadSwap(_5, 0u)","_7":"quad_shuffle_xor(_5, 2u)"}
+    assert equal("_1","in.m_120.w",d)
+    assert swap_proof("_6","_1","x",d,"return quad_shuffle_xor(value, dir + 1);")
+    assert not swap_proof("_6","_1","y",d,"return quad_shuffle_xor(value, dir + 1);")
+    assert swap_proof("_7","_1","y",d,"")
+    assert not swap_proof("_7","_3","y",d,"")
+    print("Semantic quad/dataflow guards PASS",flush=True)
+if __name__=="__main__":selftest()

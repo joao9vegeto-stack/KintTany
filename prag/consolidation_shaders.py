@@ -130,6 +130,9 @@ def selftest():
 
 def extract(shards,oldsrc,oldaudit,prior,out):
     selftest();out.mkdir(parents=True,exist_ok=True)
+    from consolidation_material import selftest as material_test
+    material_test()
+    evidence=out/"evidence";evidence.mkdir()
     patches={p.stem[:-2]:p for p in oldsrc.rglob("*_b.metal")}
     need(set(REQUIRED)<=set(patches) and len(patches)==68,"Wrong Build49 source cohort")
     keys=set(patches)|POLLS;found={};identities=[]
@@ -159,6 +162,8 @@ def extract(shards,oldsrc,oldaudit,prior,out):
         try:
             need(k in found,"Missing current MSL")
             new,r=found[k];ref=json.loads(r)
+            (evidence/(k+".current.metal")).write_bytes(new)
+            (evidence/(k+".current.json")).write_bytes(r)
             need(ref["chain"]==CHAIN and ref["key"]==k+"_b","Current reflection")
             m.update(stage=ref["stage"],reflection_sha256=h(r),current_source_sha256=h(new))
             if k in POLLS:
@@ -169,6 +174,9 @@ def extract(shards,oldsrc,oldaudit,prior,out):
                 old=one(oldaudit,k+".metal").read_bytes();oref=json.loads(one(oldaudit,k+".json").read_text())
                 need(oref["chain"]==OLD and oref["key"]==k+"_b","Old reflection")
                 if k in REQUIRED:need(h(raw)==REQUIRED[k],"Critical patched MSL SHA")
+                (evidence/(k+".legacy.metal")).write_bytes(old)
+                (evidence/(k+".legacy.json")).write_bytes(one(oldaudit,k+".json").read_bytes())
+                (evidence/(k+".patched.metal")).write_bytes(raw)
                 diff=differences(oref,ref)
                 m["reflection_differences"]=diff
                 if diff or decl(old.decode())!=decl(new.decode()):
@@ -213,7 +221,9 @@ def extract(shards,oldsrc,oldaudit,prior,out):
                     if m["status"]=="ready":m.update(status="blocked",reason="Paired depth/material cohort incomplete");changed=True
     write(out/"restore-report.json",report)
     need(all(report["kernels"][k]["status"]=="ready" for k in set(REQUIRED)|POLLS),"Critical transplant incomplete; see report")
-    print("Consolidation source gate:",sum(x["status"]=="ready" for x in report["kernels"].values()),"/",len(keys),flush=True)
+    ready=sum(x["status"]=="ready" for x in report["kernels"].values())
+    print("Consolidation source gate:",ready,"/",len(keys),flush=True)
+    need(ready==len(keys),"Source migration incomplete: Mac job intentionally withheld. Download evidence and restore-report.")
 
 def compile_all(src,oldipa,out):
     out.mkdir(parents=True,exist_ok=True)
