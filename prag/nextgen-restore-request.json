@@ -1,0 +1,20 @@
+{
+  "revision": "restore-49-algorithms-new-map-v1",
+  "old_source_artifact": 17211940020,
+  "old_audit_artifact": 17211000283,
+  "baseline_run": 50260532233,
+  "source_run": 51958334041,
+  "recovery_run": 51961998274,
+  "poll_run": 52000131009,
+  "shader_chain": "17dcc21b8f59",
+  "critical": [
+    "251426e9d44fd558",
+    "8c48c7ffd257c63d",
+    "5318516d206dba46",
+    "12a52b683eec95c1",
+    "a39d5e8748386dea"
+  ],
+  "reuse_shards": true,
+  "no_old_metallibs": true,
+  "full_transplant_complete": false
+}
