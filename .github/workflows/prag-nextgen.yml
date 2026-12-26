@@ -1,0 +1,188 @@
+name: Prag2iOS - NextGen verified full shader rebuild
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/nextgen-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  linux:
+    name: Verify source and regenerate shader package (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Python and native patch anchors
+        run: |
+          python -m py_compile prag/*.py prag/colab/*.py
+          python prag/nextgen.py preflight
+          rm -rf "$RUNNER_TEMP/prag-engine"
+      - name: Free Linux disk and install portable tools
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zstd glslang-tools build-essential
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
+          df -h "$RUNNER_TEMP"
+      - name: Re-extract verified NUP and regenerate shader package
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u prag/nextgen.py linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-input
+          path: ${{ runner.temp }}/prag-nextgen-input/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-nextgen-linux-logs
+          path: ${{ runner.temp }}/prag-work/logs/
+          if-no-files-found: warn
+  shader:
+    name: New Metal chain shard ${{ matrix.index }}
+    needs: linux
+    runs-on: xcode-27
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        index: [0, 1, 2, 3]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      PRAG_SHARD_INDEX: ${{ matrix.index }}
+      PRAG_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_SHOW_FPS: '1'
+    steps:
+      - run: echo "PRAG_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-input
+          path: ${{ runner.temp }}/prag-nextgen-input
+      - name: Prepare Metal compiler and disk
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          xcrun simctl runtime delete all || true
+          for candidate in /Applications/Xcode*.app; do
+            [ -d "$candidate" ] || continue
+            if [ "$(cd "$candidate" && pwd -P)/Contents/Developer" = "$(cd "$DEVELOPER_DIR" && pwd -P)" ]; then continue; fi
+            sudo rm -rf "$candidate"
+          done
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
+          df -h "$RUNNER_TEMP"
+      - name: Compile assigned new-chain Metal shaders
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u prag/nextgen.py metal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-shard-${{ matrix.index }}
+          path: ${{ runner.temp }}/prag-shard/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Prag2iOS-nextgen-checkpoint-${{ matrix.index }}
+          path: ${{ runner.temp }}/prag-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-nextgen-shard-logs-${{ matrix.index }}
+          path: ${{ runner.temp }}/prag-work/logs/
+          if-no-files-found: warn
+  build:
+    name: Merge verified new-chain CAS and build native IPA
+    needs: [linux, shader]
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      PRAG_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_SHOW_FPS: '1'
+    steps:
+      - run: echo "PRAG_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-input
+          path: ${{ runner.temp }}/prag-nextgen-input
+      - name: Prepare Metal compiler and disk
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          xcrun simctl runtime delete all || true
+          for candidate in /Applications/Xcode*.app; do
+            [ -d "$candidate" ] || continue
+            if [ "$(cd "$candidate" && pwd -P)/Contents/Developer" = "$(cd "$DEVELOPER_DIR" && pwd -P)" ]; then continue; fi
+            sudo rm -rf "$candidate"
+          done
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
+          df -h "$RUNNER_TEMP"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-nextgen-shard-[0-3]
+          path: ${{ runner.temp }}/prag-shards
+          merge-multiple: false
+      - name: Merge shaders and compile host from same upstream revision
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u prag/nextgen.py metal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-output/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Prag2iOS-nextgen-checkpoint-final
+          path: ${{ runner.temp }}/prag-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-nextgen-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-work/logs/
+          if-no-files-found: warn

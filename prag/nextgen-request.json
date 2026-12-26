@@ -1,0 +1,13 @@
+{
+  "project": "Prag2iOS",
+  "revision": "nextgen-1",
+  "engine_pin": "31ea80c6207815b4fdbff10bc79a8029ce73a188",
+  "shader_chain": "17dcc21b8f59",
+  "source_sha256": "962b8f1e53b9abf96c489d91b3391f64365cbafb36006812be33e7646cb0fe82",
+  "baseline_run": 51820635948,
+  "shards": 4,
+  "shader_recompile": true,
+  "original_ipa_reused": false,
+  "device_validation": false,
+  "goal": "Native 60 FPS, no default frame generation, unchanged RomFS and saves. Upstream #4035 and FC223. Do not copy legacy ABI-specific fixes; validate rendering on device."
+}
