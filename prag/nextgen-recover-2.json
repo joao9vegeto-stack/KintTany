@@ -1,0 +1,15 @@
+{
+  "source_run": 51958334041,
+  "source_commit": "b174c431100328e36c42356b76d29c1103f0a39e",
+  "recover_shards": [
+    2
+  ],
+  "reuse_shards": [
+    0,
+    1,
+    3
+  ],
+  "source_artifact": 17916177599,
+  "shader_chain": "17dcc21b8f59",
+  "preserve_running_jobs": true
+}

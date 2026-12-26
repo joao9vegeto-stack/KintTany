@@ -1,0 +1,185 @@
+name: Prag2iOS - NextGen shard 2 recovery
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/nextgen-recover-2.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-nextgen-recover-51958334041
+  cancel-in-progress: false
+jobs:
+  recover:
+    name: Recover ONLY Metal shard 2
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      PRAG_SHARD_INDEX: '2'
+      PRAG_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_SHOW_FPS: '1'
+    steps:
+      - run: echo "PRAG_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: b174c431100328e36c42356b76d29c1103f0a39e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-input
+          run-id: '51958334041'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-nextgen-input
+      - name: Prepare Metal compiler and disk
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          xcrun simctl runtime delete all || true
+          for candidate in /Applications/Xcode*.app; do
+            [ -d "$candidate" ] || continue
+            if [ "$(cd "$candidate" && pwd -P)/Contents/Developer" = "$(cd "$DEVELOPER_DIR" && pwd -P)" ]; then continue; fi
+            sudo rm -rf "$candidate"
+          done
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
+          df -h "$RUNNER_TEMP"
+      - name: Compile assigned new-chain Metal shaders
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u prag/nextgen.py metal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-shard-2
+          path: ${{ runner.temp }}/prag-shard/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Prag2iOS-nextgen-checkpoint-2
+          path: ${{ runner.temp }}/prag-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-nextgen-shard-logs-2
+          path: ${{ runner.temp }}/prag-work/logs/
+          if-no-files-found: warn
+  originals:
+    name: Wait for original shards 0, 1 and 3 (Linux only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: '51958334041'
+    steps:
+      - name: Verify original run and wait for its successful artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq .head_sha)
+          test "$source_sha" = "b174c431100328e36c42356b76d29c1103f0a39e"
+          for (( attempt=1; attempt<=340; attempt++ )); do
+            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
+            missing=()
+            for i in 0 1 3; do
+              if ! grep -Fxq "Prag2iOS-nextgen-shard-$i" <<< "$artifacts"; then missing+=("$i"); fi
+            done
+            if [ "${#missing[@]}" -eq 0 ]; then
+              echo "Original shards 0, 1, 3 available. Ready for validated merge."
+              exit 0
+            fi
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq .status)
+            echo "Poll $attempt/340: original run $status; waiting on shard(s) ${missing[*]}"
+            if [ "$status" = completed ]; then
+              echo "::error::Original run finished without required shards: ${missing[*]}"
+              exit 1
+            fi
+            sleep 60
+          done
+          echo "::error::Original artifact wait budget exceeded"
+          exit 1
+  build:
+    name: Merge verified new-chain CAS and build native IPA
+    needs: [recover, originals]
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+      PRAG_SHARD_COUNT: '4'
+      DM_REWRITE_J: '1'
+      DM_SHOW_FPS: '1'
+    steps:
+      - run: echo "PRAG_MAC_DEADLINE=$(( $(date +%s) + 265 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: b174c431100328e36c42356b76d29c1103f0a39e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-input
+          run-id: '51958334041'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-nextgen-input
+      - name: Prepare Metal compiler and disk
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+          xcrun simctl runtime delete all || true
+          for candidate in /Applications/Xcode*.app; do
+            [ -d "$candidate" ] || continue
+            if [ "$(cd "$candidate" && pwd -P)/Contents/Developer" = "$(cd "$DEVELOPER_DIR" && pwd -P)" ]; then continue; fi
+            sudo rm -rf "$candidate"
+          done
+          brew install xcodegen zstd glslang
+          python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
+          df -h "$RUNNER_TEMP"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-nextgen-shard-[013]
+          run-id: '51958334041'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-shards
+          merge-multiple: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-shard-2
+          path: ${{ runner.temp }}/prag-shards/Prag2iOS-nextgen-shard-2
+      - name: Merge shaders and compile host from same upstream revision
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u prag/nextgen.py metal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-2-recovered
+          path: ${{ runner.temp }}/prag-output/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Prag2iOS-nextgen-checkpoint-final
+          path: ${{ runner.temp }}/prag-checkpoint/
+          if-no-files-found: warn
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-nextgen-logs-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-work/logs/
+          if-no-files-found: warn
