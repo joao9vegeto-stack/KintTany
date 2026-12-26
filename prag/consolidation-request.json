@@ -1,0 +1,11 @@
+{
+  "revision": "consolidation-1-inventory-and-source-rebase",
+  "baseline": "ac0cb7f2f4f2749fdefd799866516bd01a3b7337",
+  "new_engine": "31ea80c6207815b4fdbff10bc79a8029ce73a188",
+  "preserve_runs": [
+    52010254093,
+    52011690543
+  ],
+  "source_release_gate": "70/70 candidate compilation; native loader audit; original icon; no old binary ABI; device test still required",
+  "remaining": "semantic review of historical changed anchors; typed pipeline specialization, material residency and indirect retries; no assertion of complete migration"
+}
