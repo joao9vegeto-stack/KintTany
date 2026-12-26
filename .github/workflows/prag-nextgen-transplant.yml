@@ -1,0 +1,86 @@
+name: Prag2iOS - NextGen source-level culling transplant
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/nextgen-transplant-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  source:
+    name: Recover verified new MSL and transplant compatible old corrections
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install zstandard
+          python -m py_compile prag/nextgen_transplant.py
+          python prag/nextgen_transplant.py selftest
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Prag2iOS-nextgen-shard-[013]
+          run-id: '51958334041'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/new-shards
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-nextgen-shard-2
+          run-id: '51961998274'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/new-shards/Prag2iOS-nextgen-shard-2
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-batch-audit-49
+          run-id: '50260532233'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/old-audit
+      - name: Compare actual sources and apply verified source-level corrections
+        run: python -u prag/nextgen_transplant.py extract "$RUNNER_TEMP/new-shards" "$RUNNER_TEMP/old-audit" "$RUNNER_TEMP/transplant-source"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-NextGen-transplant-source
+          path: ${{ runner.temp }}/transplant-source/
+          if-no-files-found: warn
+          retention-days: 14
+  metal:
+    name: Compile selected new-chain corrected kernels (no full rebuild)
+    needs: source
+    runs-on: xcode-27
+    timeout-minutes: 80
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install zstandard
+          xcodebuild -version
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          xcrun --sdk iphoneos metal --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-transplant-source
+          path: ${{ runner.temp }}/transplant-source
+      - name: Compile candidates with original new ABI and produce verification report
+        run: python -u prag/nextgen_transplant.py compile "$RUNNER_TEMP/transplant-source" "$RUNNER_TEMP/transplant-metal"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Prag2iOS-NextGen-transplant-metal
+          path: ${{ runner.temp }}/transplant-metal/
+          if-no-files-found: warn
+          retention-days: 14

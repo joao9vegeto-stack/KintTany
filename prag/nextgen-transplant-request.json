@@ -1,0 +1,16 @@
+{
+  "revision": "nextgen-culling-source-port-1",
+  "original_run": 51958334041,
+  "recovery_run": 51961998274,
+  "build49_audit_run": 50260532233,
+  "shader_chain": "17dcc21b8f59",
+  "persistent_kernels": [
+    "251426e9d44fd558",
+    "12a52b683eec95c1",
+    "8c48c7ffd257c63d",
+    "a39d5e8748386dea"
+  ],
+  "instance_kernel": "5318516d206dba46",
+  "release_gate": "No IPA until instance/host feedback and remaining visibility corrections are ported and verified. No old ABI libraries.",
+  "evidence": "env verified: second queue disabled, full dispatch ordering and immediate updates; same kernel loop 13; 324 ms GPU."
+}
