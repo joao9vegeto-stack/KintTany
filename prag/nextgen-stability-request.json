@@ -1,0 +1,8 @@
+{
+  "source_run": 51961998274,
+  "icon_source_run": 51820635948,
+  "chain": "17dcc21b8f59",
+  "revision": "stability-2664-1",
+  "device_evidence": "loop cap hit 251426e9d44fd558_b site 13; GPU p50 314.16 ms; pipeline stalls up to 4913.74 ms",
+  "no_shader_recompile": true
+}

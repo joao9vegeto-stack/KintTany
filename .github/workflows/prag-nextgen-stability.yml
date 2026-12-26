@@ -1,0 +1,43 @@
+name: Prag2iOS - NextGen stability recovery repack
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/nextgen-stability-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  repack:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile prag/nextgen_stability.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-2-recovered
+          run-id: '51961998274'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-nextgen-original
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-67
+          run-id: '51820635948'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prag-icon-original
+      - name: Restore icon and conservative GPU ordering without shader rebuild
+        run: python -u prag/nextgen_stability.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-Stability-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-output/
+          if-no-files-found: error
+          compression-level: 0
