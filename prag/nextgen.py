@@ -1,5 +1,5 @@
 """Prag2iOS new engine generation. Old handoff is input provenance only.
-Linux: verified original NUP -> freshly extracted/re-written modules and shader package.
+Linux: verified original ExeFS/RomFS/DLC -> freshly rewritten modules and shader package.
 Mac: new-chain Metal CAS only, four disjoint shards, checked merge and thin IPA.
 No legacy shader override or host binary is copied across an incompatible ABI.
 """
@@ -124,27 +124,45 @@ def patch_host():
 def prepare():
     checkout()
     api,cred=drive()
-    q="'"+C["drive_folder_id"]+"' in parents and name = 'base.nup' and trashed = false"
-    items=api.files().list(q=q,fields="files(id,name,size,md5Checksum,parents),nextPageToken",pageSize=100,supportsAllDrives=True,includeItemsFromAllDrives=True).execute()
-    require(not items.get("nextPageToken") and len(items.get("files",[]))==1,"Expected exactly one original base.nup in Drive")
-    item=items["files"][0];item.update(sha256=BASE["source_sha256"],md5=item.get("md5Checksum"))
-    require(shutil.disk_usage(T).free>int(item["size"])+int(BASE["romfs"]["size"])+12*2**30,"Insufficient Linux disk for verified extraction")
-    source=T/"base.nup"
-    progress("2/6","Download original NUP with SHA-256 verification")
-    download_drive_file(api,item,source,credentials=cred)
-    require(digest(source)==BASE["source_sha256"],"NUP digest mismatch")
+    # Restore the original extracted game files from the authenticated
+    # handoff. No dependency on a retained NUP or any old compiled shader.
+    require(shutil.disk_usage(T).free>int(BASE["work"]["size"])*2+int(BASE["romfs"]["size"])+12*2**30,"Insufficient Linux storage")
+    WORK.mkdir()
+    def restore(key,dest):
+        item=BASE[key]
+        actual=api.files().get(fileId=item["id"],fields="id,name,size,md5Checksum,parents,trashed",supportsAllDrives=True).execute()
+        require(not actual.get("trashed") and C["drive_folder_id"] in actual.get("parents",[]) and int(actual["size"])==int(item["size"]),"Wrong verified Drive asset: "+key)
+        download_drive_file(api,{**actual,**item},dest,credentials=cred)
+        require(digest(dest)==item["sha256"],"SHA256 mismatch: "+key)
+    progress("2/6","Restore verified original ExeFS and DLC from Linux handoff")
+    original=T/"prag-original-work.tar"
+    restore("work",original)
+    with tarfile.open(original) as tar:
+        prior=json.load(tar.extractfile("linux-stage.json"))
+        for k in ("title_id","package_version","engine_pin","patch_id","source_sha256","shader_count"):
+            require(prior[k]==BASE[k],"Original handoff provenance mismatch: "+k)
+        require(prior["stage"]=="build_shaders","Original extraction incomplete")
+        members=[m for m in tar.getmembers() if (m.name=="extract" or m.name.startswith("extract/") or m.name=="aoc" or m.name.startswith("aoc/")) and not m.issym() and not m.islnk()]
+        tar.extractall(WORK,members=members,filter="data")
+    original.unlink()
+    rom=WORK/"extract/v196608/RomFS.img"
+    restore("romfs",rom)
+    require((WORK/"aoc/1.img").is_file(),"Original DLC missing")
+    require(not (WORK/"shader").exists() and not (WORK/"patched_v196608").exists(),"Old generated files leaked")
+    # Invalidate old extraction-derived survey/format memos. The builder
+    # checks the original image and ExeFS under its new readers.
+    for memo in ("RomFS.img.sources","RomFS.img.formats"):
+        (rom.parent/memo).unlink(missing_ok=True)
     sys.path.insert(0,str(ROOT/"colab"))
     import prepare_linux
     prepare_linux.C=C
-    WORK.mkdir()
-    progress("3/6","Regenerate ExeFS rewrite and shader split on Linux, using new engine")
-    stage=prepare_linux.run(ENGINE,source,WORK)
+    progress("3/6","Rewrite original ExeFS and regenerate complete shader split using the new engine")
+    stage=prepare_linux.run(ENGINE,WORK,WORK,verified_source_sha256=BASE["source_sha256"])
     require(stage["engine_pin"]==PIN and stage["source_sha256"]==BASE["source_sha256"],"Bad Linux provenance")
     require(stage["shader_count"]>=BASE["shader_count"],"Shader inventory regressed; inspect before compiling")
     rom=WORK/"extract/v196608/RomFS.img"
     # Do not silently require a replacement ROMFS on the device.
     require(rom.stat().st_size==int(BASE["romfs"]["size"]) and digest(rom)==BASE["romfs"]["sha256"],"New extraction changed the existing verified RomFS; stop before publishing incompatible IPA")
-    source.unlink()
     INPUT.mkdir()
     archive=INPUT/"linux-work.tar"
     def filt(t):
@@ -154,7 +172,7 @@ def prepare():
     with tarfile.open(archive,"w") as tar:
         for name in ("extract","profile","patched_v196608","patched_v196608.key","nro_v196608","nro_v196608.key","shader","aoc","aoc.key","logs","linux-stage.json"):
             if (WORK/name).exists():tar.add(WORK/name,arcname=name,filter=filt)
-    meta={**stage,"shader_chain":CHAIN,"work_sha256":digest(archive),"romfs_sha256":BASE["romfs"]["sha256"],"baseline_run":REQ["baseline_run"],"source_run":os.environ.get("GITHUB_RUN_ID")}
+    meta={**stage,"shader_chain":CHAIN,"work_sha256":digest(archive),"romfs_sha256":BASE["romfs"]["sha256"],"baseline_run":REQ["baseline_run"],"source_run":os.environ.get("GITHUB_RUN_ID"),"input_kind":"verified-original-extraction","original_work_sha256":BASE["work"]["sha256"]}
     (INPUT/"manifest.json").write_text(json.dumps(meta,indent=2)+"\n")
     progress("4/6",f'Linux verified: {stage["shader_count"]} shader keys, identical RomFS, {archive.stat().st_size:,} bytes of new inputs')
 def metal():

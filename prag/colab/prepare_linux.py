@@ -52,11 +52,24 @@ def validate_source(engine, source):
     finally:
         fam["nup"].close()
 
-def run(engine,source,work):
+def run(engine,source,work,*,verified_source_sha256=None):
     if platform.system()!="Linux" or sys.version_info<(3,12):
         raise RuntimeError("Linux Python 3.12+ required")
     engine,source,work=map(lambda p:Path(p).resolve(),(engine,source,work))
     b=load_builder(engine)
+    if verified_source_sha256 is not None:
+        import re
+        if not re.fullmatch(r"[a-f0-9]{64}",verified_source_sha256) or source!=work or not b.existing_build_folder(work):
+            raise RuntimeError("Invalid verified extracted-workspace input")
+        tid,fam=b.scan_existing_build(work,int(C["title_id"],16))
+        if tid!=int(C["title_id"],16) or [v for v,_ in fam["updates"]]!=[int(C["package_version"][1:])]:
+            raise RuntimeError("Wrong extracted title/version")
+        exe=work/"extract"/C["package_version"]/"ExeFS"
+        if {m:b.build_id(exe/m) for m in C["build_ids"]}!=C["build_ids"]:
+            raise RuntimeError("Wrong original ExeFS build IDs")
+        print("Verified original extracted input; no NUP required",flush=True)
+    elif not source.is_file():
+        raise RuntimeError("Original NUP required unless verified extracted provenance was supplied")
     original_scan=b.scan_nup
     def scan_verified(*args,**kwargs):
         tid,fam=original_scan(*args,**kwargs)
@@ -103,7 +116,9 @@ def run(engine,source,work):
         table=(local/"shader_map.tsv") if (local/"shader_map.tsv").is_file() else profile/"shader_map.tsv"
         rows={c[3] for line in table.read_text().splitlines() if len(c:=line.split("\t"))>4 and c[0].endswith(".bin")}
         if len(rows)<4: raise RuntimeError("Incomplete shader map: "+str(len(rows)))
-        with source.open("rb") as f: sha=hashlib.file_digest(f,"sha256").hexdigest()
+        if verified_source_sha256 is not None: sha=verified_source_sha256
+        else:
+            with source.open("rb") as f: sha=hashlib.file_digest(f,"sha256").hexdigest()
         result={**{k:C[k] for k in ("patch_id","engine_pin","title_id","package_version")},"stage":"build_shaders","shader_count":len(rows),"source_sha256":sha}
         (work/"linux-stage.json").write_text(json.dumps(result,indent=2)+"\n")
         print("Linux milestone:",result,flush=True)

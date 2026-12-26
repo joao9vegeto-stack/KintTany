@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   linux:
-    name: Verify source and regenerate shader package (Linux)
+    name: Verify extracted source and regenerate shader package (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -34,7 +34,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends zstd glslang-tools build-essential
           python -m pip install requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
           df -h "$RUNNER_TEMP"
-      - name: Re-extract verified NUP and regenerate shader package
+      - name: Restore verified ExeFS and RomFS; regenerate shader package
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u prag/nextgen.py linux
