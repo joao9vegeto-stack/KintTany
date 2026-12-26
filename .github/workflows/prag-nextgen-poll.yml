@@ -1,0 +1,49 @@
+name: Prag2iOS - NextGen four-kernel diagnostic repack
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/nextgen-poll-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  repack:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile prag/nextgen_poll_repack.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-Stability-1
+          run-id: '51991815019'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/poll-base
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-transplant-metal
+          run-id: '52000131009'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/poll-metal
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-transplant-source
+          run-id: '52000131009'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/poll-source
+      - name: Integrate four verified new-ABI kernels in experimental IPA
+        run: python -u prag/nextgen_poll_repack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-Poll-Diagnostic-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-output/
+          if-no-files-found: error
+          compression-level: 0

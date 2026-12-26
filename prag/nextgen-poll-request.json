@@ -1,0 +1,14 @@
+{
+  "revision": "poll-diagnostic-1",
+  "base_run": 51991815019,
+  "compiled_candidates_run": 52000131009,
+  "chain": "17dcc21b8f59",
+  "experimental": true,
+  "full_transplant_complete": false,
+  "remaining": [
+    "direct instance scheduler",
+    "LOD/mesh feedback",
+    "other local shader and host overrides"
+  ],
+  "reason": "Isolate the four validated read-only poll corrections from the unfinished direct traversal transplant."
+}
