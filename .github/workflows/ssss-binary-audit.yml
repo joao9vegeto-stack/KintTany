@@ -1,0 +1,75 @@
+name: SSSS2iOS Windows binary inventory
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-audit/**', '.github/workflows/ssss-binary-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  transfer:
+    runs-on: windows-2022
+    timeout-minutes: 210
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss
+            ssss-audit
+      - run: python -m pip install --disable-pip-version-check google-api-python-client cryptography requests pefile
+      - name: Inspect update package without executing it
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-audit/audit.py update-info
+      - name: Prepare encrypted source ISO
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss/transfer.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssss-input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ssss/input-publish/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive and validate binary inventory and private candidate files
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-audit/audit.py receive
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 185
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss
+            ssss-audit
+      - run: python -m pip install --disable-pip-version-check cryptography requests pefile
+      - name: Create ephemeral recipient key
+        run: python -u ssss/transfer.py windows-key
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssss-win-key-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ssss/key-publish/public.pem
+          retention-days: 1
+          if-no-files-found: error
+      - name: Inventory installed binaries and recover unverified candidates
+        run: python -u ssss-audit/audit.py inventory
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssss-bin-output-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ssss/binary-publish/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
