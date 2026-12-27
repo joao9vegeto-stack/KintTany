@@ -1,0 +1,66 @@
+name: SSSS2iOS native engineering
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-port/**', '.github/workflows/ssss-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pe-analysis:
+    name: PC executable static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ssss-port
+      - run: python -m pip install --disable-pip-version-check pefile capstone google-api-python-client
+      - name: Verify and inspect actual PE; no execution or binary publication
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-port/inspect_pe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SSSS2iOS-static-analysis-${{ github.run_number }}
+          path: build-ssss/pe-summary.json
+          retention-days: 7
+          if-no-files-found: error
+  arm64-aot:
+    name: AOT translation test on native ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ssss-port
+      - run: python -m pip install --disable-pip-version-check capstone
+      - name: Translate synthetic x86 routines to C and execute native ARM64 tests
+        run: |
+          test "$(uname -m)" = aarch64
+          python -u ssss-port/aot_probe.py --compiler cc
+  ios-object:
+    name: Compile AOT probe for iOS device
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ssss-port
+      - run: python3 -m venv "$RUNNER_TEMP/ssss-venv" && "$RUNNER_TEMP/ssss-venv/bin/pip" install capstone
+      - name: Test translated code and compile iOS ARM64 Mach-O
+        run: |
+          test "$(uname -m)" = arm64
+          "$RUNNER_TEMP/ssss-venv/bin/python" -u ssss-port/aot_probe.py --compiler clang --ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SSSS2iOS-aot-ios-probe-${{ github.run_number }}
+          path: build-ssss/probe-ios.o
+          retention-days: 7
+          if-no-files-found: error
