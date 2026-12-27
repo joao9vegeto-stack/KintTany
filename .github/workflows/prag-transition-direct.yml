@@ -1,0 +1,81 @@
+name: Prag2iOS - NextGen transition direct SDF recovery
+on:
+  push:
+    branches: [Prag2iOS]
+    paths: ['prag/transition-direct-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prag-Prag2iOS
+  cancel-in-progress: true
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-restore-source
+          run-id: '52024143200'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/consolidated-source
+      - name: Test actual source identities, direct coverage and histogram reduction
+        run: |
+          python -m py_compile prag/transition_direct.py prag/transition_direct_repack.py
+          python -u prag/transition_direct.py prepare "$RUNNER_TEMP/consolidated-source" "$RUNNER_TEMP/transition-source"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-transition-source
+          path: ${{ runner.temp }}/transition-source/
+          if-no-files-found: error
+  metal:
+    name: Compile the two SDF candidates and repack the verified Consolidation 3
+    needs: source
+    runs-on: xcode-27
+    timeout-minutes: 100
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare original toolchain
+        run: |
+          test "$(xcodebuild -version | head -1)" = "Xcode 27.2"
+          python -m pip install pillow requests google-api-python-client google-auth lz4 'capstone==5.0.7' fonttools zbic backports.zstd xxhash psutil zstandard
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-transition-source
+          path: ${{ runner.temp }}/poll-source
+      - name: Compile only the two direct traversal candidates
+        run: python -u prag/transition_direct.py compile "$RUNNER_TEMP/poll-source" "$RUNNER_TEMP/poll-metal"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-transition-metal
+          path: ${{ runner.temp }}/poll-metal/
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-Consolidated-3
+          run-id: '52024143200'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/poll-base
+      - name: Verify compiled candidates and replace exactly two libraries
+        run: python -u prag/transition_direct_repack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prag2iOS-NextGen-Transition-${{ github.run_number }}
+          path: ${{ runner.temp }}/prag-output/
+          if-no-files-found: error
+          compression-level: 0

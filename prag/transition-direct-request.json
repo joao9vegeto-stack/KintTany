@@ -1,0 +1,19 @@
+{
+  "revision": "transition-direct-sdf-1",
+  "base_commit": "39375a4a4196d5939933863a0ab6e86a9bb99dd3",
+  "base_run": 52024143200,
+  "source_artifact": 17941257605,
+  "shader_chain": "17dcc21b8f59",
+  "device_evidence": {
+    "kernel_sites": {
+      "12a52b683eec95c1": 12,
+      "a39d5e8748386dea": 10
+    },
+    "first_frame": 3895,
+    "gpu_max_observed_ms": 494.7
+  },
+  "candidate_only": true,
+  "unchanged_host": true,
+  "unchanged_other_libraries": true,
+  "device_validation": false
+}
