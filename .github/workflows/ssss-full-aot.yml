@@ -1,0 +1,53 @@
+name: SSSS2iOS full candidate AOT
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-full/**', '.github/workflows/ssss-full-aot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-full-aot-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-aot:
+    name: Entire PE32 candidate catalog to iOS ARM64
+    runs-on: macos-26
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-port
+            ssss-native
+            ssss-full
+      - name: Prepare pinned dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ssss-venv"
+          "$RUNNER_TEMP/ssss-venv/bin/pip" install capstone==5.0.9 pefile==2024.8.26 google-api-python-client
+          echo "$RUNNER_TEMP/ssss-venv/bin" >> "$GITHUB_PATH"
+      - name: Retrieve private source (30 MB, not CPKs)
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-full/full_aot.py fetch
+      - name: Fetch pinned recompiler
+        run: |
+          git init "$RUNNER_TEMP/pcrecomp"
+          git -C "$RUNNER_TEMP/pcrecomp" remote add origin https://github.com/sp00nznet/pcrecomp.git
+          git -C "$RUNNER_TEMP/pcrecomp" fetch --depth=1 origin a21419f672449b719a658c2edcc6c2bac198eaab
+          git -C "$RUNNER_TEMP/pcrecomp" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/pcrecomp" rev-parse HEAD)" = a21419f672449b719a658c2edcc6c2bac198eaab
+      - name: Full uncapped candidate translation, native compile, static registry and link check
+        run: python -u ssss-full/full_aot.py compile
+      - name: Preserve reusable native library privately
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-full/full_aot.py upload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-full-catalog-report-${{ github.run_number }}
+          path: build-ssss-full/*.json
+          if-no-files-found: warn
+          retention-days: 7
