@@ -1,0 +1,38 @@
+name: SSSS2iOS private CPK extraction
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-assets/**', '.github/workflows/ssss-assets.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-assets-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ssss-assets
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare cloud extraction
+        run: |
+          python -m pip install --disable-pip-version-check google-api-python-client google-auth
+          python -m py_compile ssss-assets/extract.py
+          df -h "${RUNNER_TEMP}"
+      - name: Verify and extract existing private archive directly to Drive
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-assets/extract.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: SSSS2iOS-cpk-extraction-report
+          path: ssss-assets-result.json
+          if-no-files-found: error
