@@ -47,8 +47,9 @@ def main():
     R,K,O,HERE=I.R,I.K,I.O,I.HERE
     original=R/"libssss_aot.a";test=R/"libssss_aot_macos_smoke.a"
     if not original.is_file() or not (R/"native_registry.inc").is_file():raise RuntimeError("iOS link prerequisites missing")
-    print("[1/3] Prepare independent macOS test archive; iOS code untouched",flush=True)
-    count=retarget(original,test)
+    from native_recovery import Recovery
+    recovery=Recovery()
+    recovery.recover(0x004a7f10)
     # ios() already installed the native recomp_call and registry. This is a
     # distinct build tree, linked against the null graphics host for startup.
     I.cmake_append("SSSS_REAL_STARTUP_SMOKE",f'''
@@ -64,22 +65,25 @@ endif()
 ''')
     print("[2/3] Compile native diagnostic host",flush=True)
     build=R/"smoke-build"
+    import re,hashlib
     I.config("macos-stub",build)
-    I.run(["cmake","--build",str(build),"--config","Release","--target","ssss_startup_smoke","--parallel","4"],cwd=K)
-    print("[3/3] Execute real guest entry point with deadline, no authentication substitutions",flush=True)
     binary=R/"ssss_startup_smoke"
-    log=O/"real-startup.log"
-    result={"object_members":count,"native_arm64":True,"ios_archive_unchanged":True,"gameplay_verified":False,"steam_substituted":False,"crt_initializers_completed":False}
-    try:
-        with log.open("w") as f:
-            p=subprocess.run([str(binary),str(I.EXE)],cwd=K,stdout=f,stderr=subprocess.STDOUT,timeout=90)
-        result["exit_code"]=p.returncode
-        s=log.read_text(errors="replace")
-        result["crt_initializers_completed"]=p.returncode==0 and "SSSS_REAL_STARTUP_COMPLETE:" in s
-        print(s[-18000:],flush=True)
-    except subprocess.TimeoutExpired:
-        result["timed_out"]=True
-        print(log.read_text(errors="replace")[-18000:],flush=True)
-    I.report("real-startup.json",result)
-    if not result["crt_initializers_completed"]:raise RuntimeError("Real startup failed. IPA publication blocked; inspect real-startup.log.")
+    for attempt in range(1,9):
+        print(f"[startup {attempt}/8] Retarget temporary archive and incrementally link",flush=True)
+        count=retarget(original,test)
+        I.run(["cmake","--build",str(build),"--config","Release","--target","ssss_startup_smoke","--parallel","4"],cwd=K)
+        log=O/f"real-startup-{attempt:02d}.log"
+        result={"object_members":count,"native_entries":len(recovery.known),"attempt":attempt,"native_arm64":True,"gameplay_verified":False,"steam_substituted":False,"crt_initializers_completed":False}
+        with original.open("rb") as f:result["ios_archive_sha256"]=hashlib.file_digest(f,"sha256").hexdigest()
+        try:
+            with log.open("w") as f:p=subprocess.run([str(binary),str(I.EXE)],cwd=K,stdout=f,stderr=subprocess.STDOUT,timeout=90)
+            result["exit_code"]=p.returncode
+        except subprocess.TimeoutExpired:result["timed_out"]=True
+        s=log.read_text(errors="replace");shutil.copyfile(log,O/"real-startup.log")
+        result["crt_initializers_completed"]=result.get("exit_code")==0 and "SSSS_REAL_STARTUP_COMPLETE:" in s
+        print(s[-18000:],flush=True);I.report("real-startup.json",result)
+        if result["crt_initializers_completed"]:recovery.report();return
+        match=re.search(r"(?:UNRESOLVED_NATIVE_TARGET|UNRESOLVED_ENTRY) ([0-9a-fA-F]{8})",s)
+        if not match or attempt==8:raise RuntimeError("Real startup failed; no safe automatic repair. Publication blocked.")
+        recovery.recover(int(match.group(1),16))
 if __name__=="__main__":main()

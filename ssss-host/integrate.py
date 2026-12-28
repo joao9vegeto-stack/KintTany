@@ -166,7 +166,7 @@ endif()
         run(["cmake","--build",str(b),"--config","Release","--target","recomp_app","launcher_tests","--parallel","4"],cwd=K)
         run(["ctest","--test-dir",str(b),"-R","^launcher_tests$","--output-on-failure"],cwd=K)
         report("portable-host.json",{"linux_portable_host_linked":True,"launcher_tests_passed":True,"game_executed":False})
-def ios():
+def prepare_native():
     print("[1/3] Reuse private AOT archive and regenerate dispatch",flush=True)
     ep,_=setup();lib=R/"libssss_aot.a"
     with zipfile.ZipFile(R/"cfg.zip") as z:
@@ -202,6 +202,27 @@ if(IOS AND TARGET recomp_app)
     XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET 26.0 XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
 endif()
 ''')
+    report("native-base.json",{"entries":len(addrs),"entrypoint":ep})
+
+def native_addresses(lib):
+    symbols=subprocess.check_output(["xcrun","nm","-gU",str(lib)],text=True)
+    return sorted({int(x,16) for x in re.findall(r'\b_L_([0-9A-Fa-f]{8})\s*$',symbols,re.M)})
+def write_registry(addrs):
+    with (R/"native_registry.inc").open("w") as f:
+        for a in sorted(addrs):f.write(f"extern void L_{a:08X}(CPU*);\n")
+        f.write("static const Entry registry[]={\n")
+        for a in sorted(addrs):f.write(f"{{0x{a:08X}u,L_{a:08X}}},\n")
+        f.write("};\n")
+def ios():
+    import hashlib
+    lib=R/"libssss_aot.a"
+    ep=json.loads((O/"native-base.json").read_text())["entrypoint"]
+    addrs=native_addresses(lib)
+    smoke=json.loads((O/"real-startup.json").read_text())
+    if not smoke["crt_initializers_completed"] or smoke["native_entries"]!=len(addrs):raise RuntimeError("Startup gate failed")
+    with lib.open("rb") as f:
+        if hashlib.file_digest(f,"sha256").hexdigest()!=smoke["ios_archive_sha256"]:raise RuntimeError("Archive changed after startup")
+    if len(addrs)<150512 or ep not in addrs:raise RuntimeError("Native registry regression")
     print("[2/3] Compile and link iOS Metal host and actual native library",flush=True)
     # The upstream iPad-only bundle defaults to 17.0; match our ARM64 iOS 26 objects.
     plist=K/"host/Info-ios.plist.in"

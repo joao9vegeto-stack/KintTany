@@ -110,10 +110,15 @@ jobs:
           python -u ssss-host/stl10.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/runtime15.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-streams/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
-      - name: Link recovered AOT library into native iOS host
-        run: python -u ssss-host/integrate.py ios
-      - name: Execute actual ARM64 game startup on macOS, require completion of C and C++ initializers
-        run: python -u ssss-host/smoke.py
+      - name: Retrieve pinned recompiler for missing native targets
+        run: |
+          git init "$RUNNER_TEMP/pcrecomp"
+          git -C "$RUNNER_TEMP/pcrecomp" remote add origin https://github.com/sp00nznet/pcrecomp.git
+          git -C "$RUNNER_TEMP/pcrecomp" fetch --depth=1 origin a21419f672449b719a658c2edcc6c2bac198eaab
+          git -C "$RUNNER_TEMP/pcrecomp" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/pcrecomp" rev-parse HEAD)" = a21419f672449b719a658c2edcc6c2bac198eaab
+      - name: Recover native code, run startup probes, then link iOS
+        run: python -u ssss-host/native_pipeline.py
       - name: Require integrated ABI preflight before packaging
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,7 +136,7 @@ jobs:
           name: SSSS2iOS-ios-report-${{ github.run_number }}
           path: |
             build-ssss-host/*.json
-            build-ssss-host/real-startup.log
+            build-ssss-host/real-startup*.log
           if-no-files-found: warn
 # Fresh scheduling request: replace prior queued attempt without changing build logic.
 # Fresh run replaces queued macOS attempt of 52312407966; source and build steps unchanged.

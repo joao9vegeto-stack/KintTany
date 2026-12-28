@@ -22,7 +22,7 @@ def report(name,data):
 def package():
     print("[1/5] Locate the verified native host and inspect bundle",flush=True)
     native=json.loads((O/"native-host.json").read_text())
-    if native.get("native_entries")!=150512 or not native.get("metal_host_linked") or not native.get("entrypoint_linked"):
+    if native.get("native_entries",0)<150512 or not native.get("metal_host_linked") or not native.get("entrypoint_linked"):
         raise RuntimeError("Native host validation missing")
     apps=list((R/"ios-build").rglob(BUNDLE))+list((R/"build").rglob(BUNDLE))
     app=next((p for p in apps if (p/"SSSS2iOS").is_file()),None)
@@ -38,7 +38,7 @@ def package():
     if not {1,2}.issubset(set(info.get("UIDeviceFamily",[]))):raise RuntimeError("iPhone support missing")
     info["CFBundleDisplayName"]="Saint Seiya"
     info["CFBundleVersion"]=os.environ.get("GITHUB_RUN_NUMBER","1")
-    info["CFBundleShortVersionString"]="0.1.6"
+    info["CFBundleShortVersionString"]="0.1.7"
     info["SSSSBuildCommit"]=os.environ.get("GITHUB_SHA","local")
     info["CFBundleDevelopmentRegion"]="pt-BR"
     info["UIFileSharingEnabled"]=True;info["LSSupportsOpeningDocumentsInPlace"]=True
