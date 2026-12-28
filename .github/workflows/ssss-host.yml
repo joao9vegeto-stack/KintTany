@@ -57,6 +57,8 @@ jobs:
           python -u ssss-streams/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
+      - name: Enforce approved integrated STL regression floor
+        run: python -u ssss-host/validate-integrated.py
       - name: Analyze next reachable import dependencies of real startup trace
         run: python -u ssss-host/startup-frontier.py
       - uses: actions/upload-artifact@v4
