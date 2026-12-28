@@ -48,6 +48,7 @@ jobs:
           python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-next/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/startup.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
       - uses: actions/upload-artifact@v4
@@ -93,6 +94,7 @@ jobs:
           python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-next/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/startup.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
       - name: Package experimental IPA (no game data)

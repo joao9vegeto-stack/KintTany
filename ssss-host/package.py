@@ -7,7 +7,7 @@ K=pathlib.Path(os.environ["RUNNER_TEMP"])/"ssss-kit"
 O=pathlib.Path("build-ssss-host")
 OUT=R/"ipa"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-DEST="11c8YtOQ5YjYQPlRBCfWBkatKcfQuEntJ"
+DEST="11GjIVc36WKnbE7DfUs0ngG3FMk3_VpfN"
 BUNDLE="SSSS2iOS.app"
 def run(args,**kw):return subprocess.run(args,check=True,**kw)
 def sha(path):
@@ -38,7 +38,7 @@ def package():
     if not {1,2}.issubset(set(info.get("UIDeviceFamily",[]))):raise RuntimeError("iPhone support missing")
     info["CFBundleDisplayName"]="Saint Seiya"
     info["CFBundleVersion"]=os.environ.get("GITHUB_RUN_NUMBER","1")
-    info["CFBundleShortVersionString"]="0.1.1"
+    info["CFBundleShortVersionString"]="0.1.2"
     info["SSSSBuildCommit"]=os.environ.get("GITHUB_SHA","local")
     info["CFBundleDevelopmentRegion"]="pt-BR"
     info["UIFileSharingEnabled"]=True;info["LSSupportsOpeningDocumentsInPlace"]=True
@@ -72,7 +72,7 @@ def package():
     desc=subprocess.check_output(["file",str(staged/"SSSS2iOS")],text=True)
     if "Mach-O" not in desc or "arm64" not in desc:raise RuntimeError("Invalid Mach-O")
     print("[4/5] Archive Payload and verify all ZIP members",flush=True)
-    name=f"SSSS2iOS-diagnostic-{os.environ.get('GITHUB_RUN_NUMBER','1')}-{os.environ.get('GITHUB_SHA','local')[:7]}.ipa"
+    name=f"SSSS2iOS-startup-{os.environ.get('GITHUB_RUN_NUMBER','1')}-{os.environ.get('GITHUB_SHA','local')[:7]}.ipa"
     ipa=OUT/name
     if ipa.exists():ipa.unlink()
     run(["ditto","-c","-k","--keepParent",str(payload),str(ipa)])
@@ -103,7 +103,7 @@ def upload():
     if before.get("trashed") or PARENT not in before.get("parents",[]):raise RuntimeError("Unexpected Drive destination")
     perms=before.get("permissions",[])
     if any(p.get("type") in {"anyone","domain"} for p in perms):raise RuntimeError("Destination is not private")
-    if before["name"]!="SSSS2iOS-diagnostic.pending":
+    if before["name"]!="SSSS2iOS-startup.pending":
         if before.get("sha256Checksum")==meta["sha256"] and before["name"]==meta["filename"]:
             print("Exact package already uploaded",flush=True)
             report("ipa-upload.json",{"uploaded":True,"id":DEST,"sha256":meta["sha256"],"bytes":meta["bytes"]})
