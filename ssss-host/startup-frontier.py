@@ -2,7 +2,7 @@
 """Bounded static dependency analysis from real build 13 startup addresses.
 No execution, no indirect target guessing, no game data in reports.
 """
-import os,pathlib,json,collections
+import os,pathlib,json,collections,struct
 import pefile,capstone
 from capstone.x86_const import X86_OP_IMM,X86_OP_MEM
 O=pathlib.Path("build-ssss-host")
@@ -15,12 +15,29 @@ cs=capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32);cs.detail=True
 # Start from the last observed constructor and the real entrypoint, including
 # previously reached initializer range. This is deliberately not a coverage claim.
 seeds=[0x00f2a060,0x004012a1,0x00f29fd0,0x00f2a000,base+pe.OPTIONAL_HEADER.AddressOfEntryPoint]
+# Recover complete observed C++ initializer pointer array rather than only
+# the previous crash point. Require the exact 3 known consecutive addresses.
+sig=struct.pack("<III",0x00e6c2af,0x01129595,0x00f28cb0)
+def codeptr(a):
+    return any(va<=a<va+len(data) for va,data in sections)
+for sec in pe.sections:
+    if sec.Characteristics&0x20000000:continue
+    raw=sec.get_data()
+    at=raw.find(sig)
+    if at<0:continue
+    for off in range(at,min(len(raw)-3,at+32768),4):
+        a=struct.unpack_from("<I",raw,off)[0]
+        if not a:break
+        if not codeptr(a):break
+        seeds.append(a)
+seeds.extend([0x00f2bd20,0x00f2bd00,0x00f2bcc0])
+seeds=list(dict.fromkeys(seeds))
 queue=collections.deque(seeds);seen=set();found=collections.defaultdict(set);unresolved=0
 def insn(addr):
     for va,data in sections:
         if va<=addr<va+len(data):
             return next(cs.disasm(data[addr-va:addr-va+15],addr,count=1),None)
-limit=60000
+limit=250000
 while queue and len(seen)<limit:
     addr=queue.popleft()
     if addr in seen:continue

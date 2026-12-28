@@ -26,6 +26,17 @@ static void strict(X86*c,uint32_t a){
     if(trace_imports++<4096||kind!=1)fprintf(stderr,"[guest-import] %s addr=%08x eip=%08x esp=%08x ecx=%08x class=%d\n",n?n:"unknown",a,c->eip,c->r[R_ESP],c->r[R_ECX],kind);
     if(kind!=1){fprintf(stderr,"IMPORT_NOT_READY %s\n",n?n:"unknown");fflush(stderr);abort();}
     if(!imports_dispatch(c,a)){fprintf(stderr,"IMPORT_DISPATCH_FAILED %s\n",n?n:"unknown");fflush(stderr);abort();}
+#ifdef SSSS_STARTUP_SMOKE
+    // This is a diagnostic executable only; never compiled into the IPA.
+    // Stop after the real top-level CRT initializer table has returned.
+    static thread_local bool locale_returned=false,init_e_returned=false;
+    if(n&&strstr(n,"!_create_locale")&&c->r[R_EAX])locale_returned=true;
+    if(n&&strstr(n,"!_initterm_e")&&c->r[R_EAX]==0)init_e_returned=true;
+    if(n&&strstr(n,"!_initterm")&&!strstr(n,"!_initterm_e")&&locale_returned&&init_e_returned){
+        fprintf(stderr,"SSSS_REAL_STARTUP_COMPLETE: original C and C++ initializer tables returned; gameplay and Steam not tested\n");
+        fflush(stdout);fflush(stderr);std::_Exit(0);
+    }
+#endif
 }
 extern "C" void ssss_host_import(Wire*w,uint32_t a){
     X86 c{};if(active)c=*active;else{c.eflags_misc=0x202;c.fpu_cw=0x37f;c.fpu_tag=0xffff;}
