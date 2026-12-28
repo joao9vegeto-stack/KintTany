@@ -1,0 +1,3 @@
+# SSSS2iOS compatibility lab
+
+Independent Linux-only experiment based on the actual import inventory of run 52329700997 (221 registered, 263 missing, 18 authentication-required). This does not replace the current IPA build or use its concurrency group. The runner applies the changes in its isolated checkout, reuses the original PE mapping audit, checks ABI and stack cleanup, and reports actual per-import coverage. No game execution, no Steam substitutions. MSVC 2010 C++ class layouts, exception handling and iostream vtables remain pending. After tests pass, the changes can be integrated in the next host build.
