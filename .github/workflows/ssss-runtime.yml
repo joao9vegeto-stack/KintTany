@@ -1,0 +1,40 @@
+name: SSSS2iOS PE loader and Win32 ABI
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-runtime/**', '.github/workflows/ssss-runtime.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-runtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  runtime:
+    name: Map actual PE and link native runtime against existing CFG library
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-port
+            ssss-runtime
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/ssss-venv"
+          "$RUNNER_TEMP/ssss-venv/bin/pip" install capstone==5.0.9 pefile==2024.8.26 google-api-python-client
+          echo "$RUNNER_TEMP/ssss-venv/bin" >> "$GITHUB_PATH"
+      - name: Retrieve existing private source and linked archive
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-runtime/validate.py fetch
+      - name: Map PE, validate ABI and compile native iOS link
+        run: python -u ssss-runtime/validate.py build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-runtime-report-${{ github.run_number }}
+          path: build-ssss-runtime/*.json
+          if-no-files-found: warn
+          retention-days: 7
