@@ -45,3 +45,4 @@ jobs:
           name: SSSS2iOS-host-report-${{ github.run_number }}
           path: build-ssss-host/*.json
           if-no-files-found: warn
+# Fresh scheduling request: replace prior queued attempt without changing build logic.
