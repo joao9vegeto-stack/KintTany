@@ -1,0 +1,3 @@
+# VC10 stream laboratory
+
+Independent Linux ABI tests for x86 MSVCP100 streambuf<char> and streambuf<wchar_t>, plus ios_base state/flags/width. Layout verified against Wine 11.0 msvcp90.h and ios.c (LGPL reference, independent implementation). Uses existing guest arena, exact thiscall receiver and 64-bit EDX:EAX streamsize. Virtual overflow/underflow remains dependent on native guest callbacks and is not covered by the synthetic in-buffer tests. Does not claim complete ostream/istream constructors, exception handling, locale facets, or gameplay. Do not merge into an IPA until tests and actual startup permit. No Steam substitution. Separate workflow and concurrency group from current IPA.
