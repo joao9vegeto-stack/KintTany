@@ -51,8 +51,11 @@ jobs:
           python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/startup.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/crt10.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/stl10.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
+      - name: Analyze next reachable import dependencies of real startup trace
+        run: python -u ssss-host/startup-frontier.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -98,6 +101,7 @@ jobs:
           python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/startup.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/crt10.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/stl10.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
       - name: Package experimental IPA (no game data)

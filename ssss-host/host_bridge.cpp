@@ -23,7 +23,7 @@ extern "C" void* ssss_guest_atomic32(uint32_t a){if(a&3u)abort();return ssss_gue
 extern "C" int ssss_host_is_import(uint32_t a){return imports_is_trampoline(a);}
 static void strict(X86*c,uint32_t a){
     const char*n=imports_describe(a);int kind=ssss_import_class(a);
-    if(trace_imports++<128||kind!=1)fprintf(stderr,"[guest-import] %s addr=%08x eip=%08x esp=%08x class=%d\n",n?n:"unknown",a,c->eip,c->r[R_ESP],kind);
+    if(trace_imports++<4096||kind!=1)fprintf(stderr,"[guest-import] %s addr=%08x eip=%08x esp=%08x ecx=%08x class=%d\n",n?n:"unknown",a,c->eip,c->r[R_ESP],c->r[R_ECX],kind);
     if(kind!=1){fprintf(stderr,"IMPORT_NOT_READY %s\n",n?n:"unknown");fflush(stderr);abort();}
     if(!imports_dispatch(c,a)){fprintf(stderr,"IMPORT_DISPATCH_FAILED %s\n",n?n:"unknown");fflush(stderr);abort();}
 }
@@ -32,7 +32,7 @@ extern "C" void ssss_host_import(Wire*w,uint32_t a){
     unpack(c,*w);X86*prev=active;active=&c;strict(&c,a);active=prev;pack(*w,c);
 }
 extern "C" void ssss_bridge_enter(X86*c,uint32_t a){
-    if(trace_entries++<64)fprintf(stderr,"[guest-entry] target=%08x eip=%08x esp=%08x\n",a,c->eip,c->r[R_ESP]);
+    if(trace_entries++<512)fprintf(stderr,"[guest-entry] target=%08x eip=%08x esp=%08x\n",a,c->eip,c->r[R_ESP]);
     if(imports_is_trampoline(a)){strict(c,a);return;}
     if(!ssss_aot_has(a)){fprintf(stderr,"UNRESOLVED_ENTRY %08x\n",a);abort();}
     uint32_t sp=c->r[R_ESP];if(sp<0x10000||!gm_valid(sp,4)){fprintf(stderr,"INVALID_GUEST_STACK target=%08x esp=%08x\n",a,sp);fflush(stderr);abort();}
