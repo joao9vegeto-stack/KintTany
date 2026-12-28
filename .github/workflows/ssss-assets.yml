@@ -36,3 +36,4 @@ jobs:
           name: SSSS2iOS-cpk-extraction-report
           path: ssss-assets-result.json
           if-no-files-found: error
+# Retry after user confirmed Drive storage was freed; preserve archive until both CPK checksums pass.
