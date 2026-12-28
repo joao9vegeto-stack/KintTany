@@ -22,6 +22,7 @@ jobs:
             ssss-port
             ssss-host
             launcher
+            ssss-next
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -45,6 +46,8 @@ jobs:
         run: |
           python -m py_compile launcher/prepare.py ssss-host/package.py
           python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-next/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
       - uses: actions/upload-artifact@v4
@@ -66,6 +69,7 @@ jobs:
             ssss-port
             ssss-host
             launcher
+            ssss-next
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -85,7 +89,10 @@ jobs:
           git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
       - name: Apply Cosmos launcher to pinned iOS host
-        run: python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+        run: |
+          python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-next/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
       - name: Package experimental IPA (no game data)

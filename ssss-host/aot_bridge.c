@@ -23,7 +23,7 @@ static void unpack(CPU*c,Wire*w){
 static size_t lookup(uint32_t a){size_t l=0,h=sizeof registry/sizeof registry[0];while(l<h){size_t m=l+(h-l)/2;if(registry[m].a<a)l=m+1;else h=m;}return l;}
 int ssss_aot_has(uint32_t a){size_t i=lookup(a);return i<sizeof registry/sizeof registry[0]&&registry[i].a==a;}
 void dispatch(CPU*c,uint32_t a){
-    if(g_image_delta)abort();
+    if(g_image_delta){fprintf(stderr,"IMAGE_DELTA_UNSUPPORTED %08x\n",g_image_delta);fflush(stderr);abort();}
     if(ssss_host_is_import(a)){Wire w={0};pack(&w,c);ssss_host_import(&w,a);unpack(c,&w);return;}
     if(ssss_aot_has(a)){registry[lookup(a)].fn(c);return;}
     fprintf(stderr,"UNRESOLVED_NATIVE_TARGET %08x\n",a);abort();

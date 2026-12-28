@@ -6,6 +6,7 @@
 #include <cstring>
 extern "C" int ssss_import_class(uint32_t);
 static thread_local X86* active=nullptr;
+static thread_local unsigned trace_imports=0,trace_entries=0;
 static void pack(Wire&w,const X86&c){
     memcpy(w.r,c.r,sizeof w.r);w.eip=c.eip;w.cf=c.eflags_cf;w.zf=c.eflags_zf;w.sf=c.eflags_sf;
     w.of=c.eflags_of;w.pf=c.eflags_pf;w.af=c.eflags_af;w.fs=c.fs_base;w.top=c.fpu_top;w.sw=c.fpu_sw;
@@ -21,17 +22,20 @@ extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){if(!g_mem||a<0x10000u||a>GU
 extern "C" void* ssss_guest_atomic32(uint32_t a){if(a&3u)abort();return ssss_guest_ptr(a,4);}
 extern "C" int ssss_host_is_import(uint32_t a){return imports_is_trampoline(a);}
 static void strict(X86*c,uint32_t a){
-    if(ssss_import_class(a)!=1){const char*n=imports_describe(a);fprintf(stderr,"IMPORT_NOT_READY %s\n",n?n:"unknown");abort();}
-    if(!imports_dispatch(c,a))abort();
+    const char*n=imports_describe(a);int kind=ssss_import_class(a);
+    if(trace_imports++<128||kind!=1)fprintf(stderr,"[guest-import] %s addr=%08x eip=%08x esp=%08x class=%d\n",n?n:"unknown",a,c->eip,c->r[R_ESP],kind);
+    if(kind!=1){fprintf(stderr,"IMPORT_NOT_READY %s\n",n?n:"unknown");fflush(stderr);abort();}
+    if(!imports_dispatch(c,a)){fprintf(stderr,"IMPORT_DISPATCH_FAILED %s\n",n?n:"unknown");fflush(stderr);abort();}
 }
 extern "C" void ssss_host_import(Wire*w,uint32_t a){
     X86 c{};if(active)c=*active;else{c.eflags_misc=0x202;c.fpu_cw=0x37f;c.fpu_tag=0xffff;}
     unpack(c,*w);X86*prev=active;active=&c;strict(&c,a);active=prev;pack(*w,c);
 }
 extern "C" void ssss_bridge_enter(X86*c,uint32_t a){
+    if(trace_entries++<64)fprintf(stderr,"[guest-entry] target=%08x eip=%08x esp=%08x\n",a,c->eip,c->r[R_ESP]);
     if(imports_is_trampoline(a)){strict(c,a);return;}
     if(!ssss_aot_has(a)){fprintf(stderr,"UNRESOLVED_ENTRY %08x\n",a);abort();}
-    uint32_t sp=c->r[R_ESP];if(sp<0x10000||!gm_valid(sp,4))abort();
+    uint32_t sp=c->r[R_ESP];if(sp<0x10000||!gm_valid(sp,4)){fprintf(stderr,"INVALID_GUEST_STACK target=%08x esp=%08x\n",a,sp);fflush(stderr);abort();}
     uint32_t ret=rd32(sp);Wire w{};pack(w,*c);X86*prev=active;active=c;
     ssss_aot_enter(&w,a);active=prev;unpack(*c,w);
     if(c->r[R_ESP]<sp+4u){fputs("RETURN_ABI_NOT_READY\n",stderr);abort();}c->eip=ret;
