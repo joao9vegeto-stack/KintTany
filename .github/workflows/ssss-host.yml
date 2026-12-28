@@ -82,3 +82,4 @@ jobs:
           if-no-files-found: warn
 # Fresh scheduling request: replace prior queued attempt without changing build logic.
 # Fresh run replaces queued macOS attempt of 52312407966; source and build steps unchanged.
+# Fresh scheduling request after macOS job cancellation in run 52317748985.
