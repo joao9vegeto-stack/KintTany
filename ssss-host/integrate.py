@@ -43,7 +43,17 @@ windows_version = "6.1"
 [controls]
 default_layout = "pad"
 pad = "native"
+[mods]
+builtin = "none"
+[translate]
+globals = "globals.toml"
 ''')
+    # Required by the pinned configuration generator. Do not import unrelated
+    # Populous addresses or invent game-specific hooks.
+    (G/"globals.toml").write_text("# No verified game-specific globals yet.\n[globals]\n",encoding="utf-8")
+    run([sys.executable,str(K/"tools/gen_game_config.py"),"--game-dir",str(G),
+         "--header",str(R/"preflight/game_config.h"),"--cmake",str(R/"preflight/game_config.cmake")],cwd=K)
+    print("GAME_CONFIG_PREFLIGHT_OK",flush=True)
     slots=[(i.address,d.dll.decode("ascii").lower(),i.name.decode("ascii") if i.name else "#"+str(i.ordinal)) for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports]
     with (R/"actual_imports.inc").open("w") as f:
         f.write("struct Actual{uint32_t iat;const char*dll,*name;};\nstatic const Actual actual_imports[]={\n")
@@ -89,7 +99,10 @@ endif()
     config("macos-stub",b);run(["cmake","--build",str(b),"--config","Release","--target","ssss_import_audit","--parallel","4"],cwd=K)
     exe=R/"ssss_import_audit"
     if not exe.exists():exe=R/"Release/ssss_import_audit"
-    result=run([str(exe),str(EXE)],cwd=K,capture_output=True,text=True,timeout=120)
+    result=subprocess.run([str(exe),str(EXE)],cwd=K,capture_output=True,text=True,timeout=120)
+    if result.returncode:
+        print(result.stderr[-6000:],flush=True)
+        raise RuntimeError(f"Import audit failed with status {result.returncode}")
     counts=collections.Counter();dlls=collections.defaultdict(collections.Counter)
     for line in result.stdout.splitlines():
         if line.startswith("SSSS_SLOT\t"):
@@ -129,10 +142,15 @@ if(IOS AND TARGET recomp_app)
  target_sources(recomp_app PRIVATE "{HERE/"aot_bridge.c"}" "{HERE/"host_bridge.cpp"}")
  target_include_directories(recomp_app PRIVATE "{HERE}" "{R}" "{K}")
  target_link_libraries(recomp_app PRIVATE "{lib}")
- set_target_properties(recomp_app PROPERTIES XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT NO XCODE_ATTRIBUTE_COPY_PHASE_STRIP NO)
+ set_target_properties(recomp_app PROPERTIES XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT NO XCODE_ATTRIBUTE_COPY_PHASE_STRIP NO
+    XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET 26.0 XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
 endif()
 ''')
     print("[2/3] Compile and link iOS Metal host and actual native library",flush=True)
+    # The upstream iPad-only bundle defaults to 17.0; match our ARM64 iOS 26 objects.
+    plist=K/"host/Info-ios.plist.in"
+    ptext=plist.read_text().replace("<key>MinimumOSVersion</key><string>17.0</string>","<key>MinimumOSVersion</key><string>26.0</string>").replace("<key>UIDeviceFamily</key><array><integer>2</integer></array>","<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>")
+    plist.write_text(ptext)
     b=R/"ios-build";config("ios-stub",b)
     run(["cmake","--build",str(b),"--config","Release","--target","recomp_app","--parallel","3","--","CODE_SIGNING_ALLOWED=NO"],cwd=K)
     print("[3/3] Verify linked entrypoint and bridge",flush=True)
