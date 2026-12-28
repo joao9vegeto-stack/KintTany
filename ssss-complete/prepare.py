@@ -30,6 +30,22 @@ def main(k):
     {"d3dx9_43.dll","D3DXFillCubeTexture",3,ssss_fill_texture<true>},
     {"d3dx9_43.dll","D3DXGetShaderInputSemantics",3,ssss_shader_semantics},''')
     p.write_text(s)
+    # The portable generator is intentionally link-only. It used to swallow
+    # every guest callback, including the audit's explicitly registered test
+    # trampoline. Route just that one via a weak audit-only C linkage hook.
+    # Normal hosts have no hook; production AOT dispatch is unchanged.
+    p=k/"tools/gen_stub_translation.py";s=p.read_text()
+    a='void recomp_call(X86 *c, uint32_t target) { stub_trap(c, "call", target); }'
+    s=rep(s,a,'''#if !defined(__APPLE__) && !defined(_WIN32)
+extern int ssss_audit_callback_dispatch(X86 *, uint32_t) __attribute__((weak));
+#endif
+void recomp_call(X86 *c, uint32_t target) {
+#if !defined(__APPLE__) && !defined(_WIN32)
+    if (ssss_audit_callback_dispatch && ssss_audit_callback_dispatch(c, target)) return;
+#endif
+    stub_trap(c, "call", target);
+}''')
+    p.write_text(s)
     p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
     s=rep(s,"static void abi_tests(){",(H/"test-callback.inc").read_text()+"\nstatic void abi_tests(){")
     s=rep(s,'    CHECK(!imports_resolve("msvcr100.dll","__SSSS_UNKNOWN_TEST_EXPORT"));',(H/"abi.inc").read_text()+'\n    CHECK(!imports_resolve("msvcr100.dll","__SSSS_UNKNOWN_TEST_EXPORT"));')

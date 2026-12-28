@@ -26,6 +26,7 @@
         uint32_t dev=com_view(fd,IF_D3DDEVICE9),out=gm,code=gm+64,count=gm+128,dst=gm+144;
         uint32_t fn=imports_alloc_trampoline("ssss_test.dll","FillEvaluator",ssss_test_fill,4);
         CHECK(fn&&dev);
+        ssss_test_fill_target=fn;ssss_test_fill_dispatches=0;
         CHECK(invoke(c,"d3dx9_43.dll","D3DXCreateTexture",{dev,2,2,1,0,21,1,out},8)==0);
         auto*t=com_this(rd32(out));CHECK(t);
         if(t){
@@ -43,6 +44,8 @@
             if(t->surfaces.size()==6){auto*s=com_get(t->surfaces[0]);uint32_t pixel=0;if(s&&s->blob.size()==4)memcpy(&pixel,s->blob.data(),4);CHECK(pixel==0xffff0000u);}
             com_release(t);
         }
+        CHECK(ssss_test_fill_dispatches==10);
+        ssss_test_fill_target=0;
         const uint32_t shader[]={0xfffe0300u,0x0200001fu,0x80000000u,0x900f0000u,0x0200001fu,0x80010005u,0x900f0001u,0x0000ffffu};
         memcpy(gm_ptr(code),shader,sizeof shader);
         CHECK(invoke(c,"d3dx9_43.dll","D3DXGetShaderInputSemantics",{code,0,count},3)==0&&rd32(count)==2);
