@@ -38,7 +38,7 @@ def package():
     if not {1,2}.issubset(set(info.get("UIDeviceFamily",[]))):raise RuntimeError("iPhone support missing")
     info["CFBundleDisplayName"]="Saint Seiya"
     info["CFBundleVersion"]=os.environ.get("GITHUB_RUN_NUMBER","1")
-    info["CFBundleShortVersionString"]="0.1.5"
+    info["CFBundleShortVersionString"]="0.1.6"
     info["SSSSBuildCommit"]=os.environ.get("GITHUB_SHA","local")
     info["CFBundleDevelopmentRegion"]="pt-BR"
     info["UIFileSharingEnabled"]=True;info["LSSupportsOpeningDocumentsInPlace"]=True

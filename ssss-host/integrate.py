@@ -158,7 +158,9 @@ endif()
     if not tests or int(tests.group(2)):raise RuntimeError("ABI tests did not pass")
     report("compat-abi.json",{"checks":int(tests.group(1)),"failures":0,"synthetic_only":True})
     (O/"import-inventory.json").write_text(json.dumps(inventory,indent=2))
-    if counts["registered"]<=154:raise RuntimeError("No registered-handler coverage improvement")
+    # Regression floor from successful integrated stream lab 52367937481.
+    if int(tests.group(1))<435 or counts["registered"]<364 or counts["data"]<6 or counts["missing"]>114:
+        raise RuntimeError("Integrated ABI coverage regressed below approved stream laboratory")
     print("[3/3] Exact registration coverage; not runtime semantic validation",flush=True)
     report("import-coverage.json",{"iat_slots":total,"coverage":dict(counts),"per_dll":{d:dict(c) for d,c in dlls.items()},"game_executed":False})
     if platform.system()=="Linux":

@@ -24,6 +24,7 @@ jobs:
             ssss-host
             launcher
             ssss-next
+            ssss-streams
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -53,6 +54,7 @@ jobs:
           python -u ssss-host/crt10.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/stl10.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/runtime15.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-streams/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
       - name: Analyze next reachable import dependencies of real startup trace
@@ -77,6 +79,7 @@ jobs:
             ssss-host
             launcher
             ssss-next
+            ssss-streams
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -104,17 +107,18 @@ jobs:
           python -u ssss-host/crt10.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/stl10.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/runtime15.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-streams/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
       - name: Execute actual ARM64 game startup on macOS, require completion of C and C++ initializers
         run: python -u ssss-host/smoke.py
-      - name: Package experimental IPA (no game data)
-        run: python -u ssss-host/package.py package
-      - name: Require independent ABI preflight before publishing
+      - name: Require integrated ABI preflight before packaging
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -u ssss-host/wait-audit.py
+      - name: Package experimental IPA (no game data)
+        run: python -u ssss-host/package.py package
       - name: Upload IPA to reserved private Drive file
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
