@@ -12,7 +12,7 @@ if ct["failures"] or ct["checks"]<16:raise SystemExit("CTAB parser tests failed"
 reasons=["no verified authorized standalone platform provider","no end-to-end menu/gameplay test"]
 if a.get("missing",0):reasons.append(f'{a["missing"]} conventional imports still unimplemented')
 if a.get("authentication_required",0):reasons.append(f'{a["authentication_required"]} external platform imports unresolved')
-report={"ipa_ready":False,"coverage":a,"ctab_parser_verified":True,"reasons":reasons,"gameplay_verified":False}
+report={"ipa_ready":False,"native_probe_ready":True,"coverage":a,"ctab_parser_verified":True,"reasons":reasons,"gameplay_verified":False}
 (p/"release-readiness.json").write_text(json.dumps(report,indent=2))
-with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("ipa_ready=false\n")
+with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("ipa_ready=false\nnative_probe_ready=true\n")
 print("IPA HELD:",json.dumps(report),flush=True)

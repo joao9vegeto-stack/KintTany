@@ -15,6 +15,7 @@ jobs:
     name: Linux import audit and portable host preflight
     outputs:
       ipa_ready: ${{ steps.release_gate.outputs.ipa_ready }}
+      native_probe_ready: ${{ steps.release_gate.outputs.native_probe_ready }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -85,7 +86,7 @@ jobs:
     name: iOS ARM64 and Metal link
     # Do not consume scarce Mac runners while known external imports are blocked.
     needs: preflight
-    if: ${{ needs.preflight.outputs.ipa_ready == 'true' }}
+    if: ${{ needs.preflight.outputs.native_probe_ready == 'true' }}
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -131,16 +132,22 @@ jobs:
           git -C "$RUNNER_TEMP/pcrecomp" fetch --depth=1 origin a21419f672449b719a658c2edcc6c2bac198eaab
           git -C "$RUNNER_TEMP/pcrecomp" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/pcrecomp" rev-parse HEAD)" = a21419f672449b719a658c2edcc6c2bac198eaab
-      - name: Recover native code, run startup probes, then link iOS
-        run: python -u ssss-host/native_pipeline.py
+      - name: Recover native code and run actual ARM64 startup probe
+        run: python -u ssss-host/native_pipeline.py probe
+      - name: Link iOS only when release prerequisites are met
+        if: ${{ needs.preflight.outputs.ipa_ready == 'true' }}
+        run: python -u ssss-host/native_pipeline.py link
       - name: Require integrated ABI preflight before packaging
+        if: ${{ needs.preflight.outputs.ipa_ready == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -u ssss-host/wait-audit.py
       - name: Package experimental IPA (no game data)
+        if: ${{ needs.preflight.outputs.ipa_ready == 'true' }}
         run: python -u ssss-host/package.py package
       - name: Upload IPA to reserved private Drive file
+        if: ${{ needs.preflight.outputs.ipa_ready == 'true' }}
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u ssss-host/package.py upload
