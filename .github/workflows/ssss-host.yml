@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ssss-host-${{ github.ref }}
   cancel-in-progress: true
@@ -49,6 +50,7 @@ jobs:
           python -u ssss-next/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/startup.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/crt10.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
       - uses: actions/upload-artifact@v4
@@ -59,7 +61,7 @@ jobs:
           if-no-files-found: warn
   host:
     name: iOS ARM64 and Metal link
-    needs: preflight
+    # Acquire Mac in parallel; upload remains gated on successful Linux preflight.
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -95,10 +97,16 @@ jobs:
           python -u ssss-next/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/diagnostics.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-host/startup.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-host/crt10.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
       - name: Package experimental IPA (no game data)
         run: python -u ssss-host/package.py package
+      - name: Require independent ABI preflight before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u ssss-host/wait-audit.py
       - name: Upload IPA to reserved private Drive file
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}

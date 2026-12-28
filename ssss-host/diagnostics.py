@@ -12,7 +12,7 @@ def main(k):
     patch(k/"host/sdl/platform_ui_ios.mm",[
         ('#include <string>','#include <string>\n#include <unistd.h>\n#include <fcntl.h>\n#include <ctime>\n#include <cstdlib>\n#include <vector>'),
         ('void platform_ui_init_hints() {',r'''// Begin logging before game path resolution and SDL initialization.
-// One unique file per launch; never overwrite the previous crash log.
+// Two rolling session logs; never append to or truncate the previous crash log.
 void ssss_ios_session_log() {
     @autoreleasepool {
         const std::string docs=documents_dir();
@@ -22,9 +22,13 @@ void ssss_ios_session_log() {
         if(ec)return;
         time_t now=time(nullptr);struct tm stamp{};gmtime_r(&now,&stamp);
         char date[32];strftime(date,sizeof date,"%Y%m%d-%H%M%S",&stamp);
-        std::string path=docs+"/SSSS2iOS-"+date+"-XXXXXX.log";
-        std::vector<char> writable(path.begin(),path.end());writable.push_back(0);
-        int fd=mkstemps(writable.data(),4);
+        const std::string path=docs+"/log.txt",prev=docs+"/log.prev.txt";
+        // POSIX rename replaces the previous log atomically on the same volume.
+        // If rotation fails, do not truncate the existing log.
+        if(fs::exists(path,ec)){
+            if(::rename(path.c_str(),prev.c_str())!=0){perror("SSSS2iOS log rotate");return;}
+        }else if(ec){fprintf(stderr,"[log] stat failed: %s\n",ec.message().c_str());return;}
+        int fd=::open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
         if(fd<0){perror("SSSS2iOS log open");return;}
         fflush(stdout);fflush(stderr);
         if(dup2(fd,STDERR_FILENO)<0){close(fd);return;}
@@ -34,7 +38,7 @@ void ssss_ios_session_log() {
         NSBundle *bundle=NSBundle.mainBundle;
         NSProcessInfo *proc=NSProcessInfo.processInfo;
         UIDevice *device=UIDevice.currentDevice;
-        fprintf(stderr,"SSSS2iOS diagnostic session UTC=%s\nlog=%s\n",date,writable.data());
+        fprintf(stderr,"SSSS2iOS diagnostic session UTC=%s\nlog=%s\n",date,path.c_str());
         NSString *build=[bundle objectForInfoDictionaryKey:@"CFBundleVersion"];
         NSString *commit=[bundle objectForInfoDictionaryKey:@"SSSSBuildCommit"];
         fprintf(stderr,"build=%s commit=%s ios=%s model=%s memory_bytes=%llu thermal=%ld low_power=%d\n",
@@ -204,7 +208,7 @@ int main(int argc, char **argv) {
         ('case kCosmosDiagnostics: screen_=Screen::Diagnostics;focus_=0;rebuild();break;',r'''case kCosmosDiagnostics:
         fprintf(stderr,"[diagnostic] root=%s state=%s missing=%zu\n",status_.root.c_str(),state_name(status_.state),status_.missing.size());
         for(const auto &name:status_.missing)fprintf(stderr,"[diagnostic] missing=%s\n",name.c_str());
-        show("Log salvo na raiz Documents: SSSS2iOS-*.log. Envie o arquivo mais recente.");
+        show("Log salvo na raiz Documents: log.txt. Sessão anterior: log.prev.txt.");
         break;''')])
     print("SSSS_DIAGNOSTICS_APPLIED",flush=True)
 if __name__=="__main__":
