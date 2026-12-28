@@ -1,0 +1,147 @@
+"""Private native host integration. Link and audit only: no guest execution."""
+import collections,json,os,pathlib,re,shutil,subprocess,sys,zipfile
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"ssss-port"))
+import inspect_pe as prior
+import pefile
+HERE=pathlib.Path(__file__).resolve().parent
+R=pathlib.Path(os.environ["RUNNER_TEMP"])/"ssss-host";R.mkdir(exist_ok=True)
+K=pathlib.Path(os.environ["RUNNER_TEMP"])/"ssss-kit"
+O=pathlib.Path("build-ssss-host");O.mkdir(exist_ok=True)
+G=R/"game";(G/"original").mkdir(parents=True,exist_ok=True)
+EXE=G/"original/SSSS.exe"
+CFG=("136q81FsiwtGDxWkRGEZfw4EMMQpNO13j",675342347,"e5d62d49ae2289401033f650e3e7c5d326ef0fec8f0dcd14f8993d1cc279a206")
+def run(args,**kw):return subprocess.run(args,check=True,**kw)
+def report(name,value):
+    (O/name).write_text(json.dumps(value,indent=2))
+    print(name,json.dumps(value),flush=True)
+def fetch():
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    secret=json.loads(os.environ.pop("GOOGLE_SERVICE_ACCOUNT_JSON"))
+    cred=service_account.Credentials.from_service_account_info(secret,scopes=["https://www.googleapis.com/auth/drive.readonly"])
+    api=build("drive","v3",credentials=cred,cache_discovery=False)
+    prior.get(api,prior.EXE,EXE);prior.get(api,CFG,R/"cfg.zip")
+def setup():
+    pe=pefile.PE(str(EXE))
+    if pe.FILE_HEADER.Machine!=0x14c:raise RuntimeError("Wrong PE architecture")
+    base=pe.OPTIONAL_HEADER.ImageBase;ep=base+pe.OPTIONAL_HEADER.AddressOfEntryPoint
+    heap=(base+pe.OPTIONAL_HEADER.SizeOfImage+0x10ffff)&~0xffff
+    (G/"game.toml").write_text(f'''[game]
+id = "ssss"
+name = "Saint Seiya Soldiers Soul"
+app_name = "SSSS2iOS"
+bundle_id = "dev.ssss2ios.native"
+executable = "SSSS.exe"
+sha256 = "{prior.EXE[2]}"
+image_base = {base}
+entry_point = {ep}
+heap_base = {heap}
+guest_size = 536870912
+guest_root = 'C:\\SSSS'
+developer_exe = "original/SSSS.exe"
+windows_version = "6.1"
+[controls]
+default_layout = "pad"
+pad = "native"
+''')
+    slots=[(i.address,d.dll.decode("ascii").lower(),i.name.decode("ascii") if i.name else "#"+str(i.ordinal)) for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports]
+    with (R/"actual_imports.inc").open("w") as f:
+        f.write("struct Actual{uint32_t iat;const char*dll,*name;};\nstatic const Actual actual_imports[]={\n")
+        for a,d,n in slots:f.write(f"{{0x{a:x}u,{json.dumps(d)},{json.dumps(n)}}},\n")
+        f.write("};\n")
+    pe.close()
+    p=K/"runtime/imports.cpp";s=p.read_text()
+    if "SSSS_STRICT_CLASSIFIER" not in s:
+        p.write_text(s+r'''
+// SSSS_STRICT_CLASSIFIER: registered exact handlers, not guessed fallback semantics.
+extern "C" int ssss_import_class(uint32_t a){
+    if(!imports_is_trampoline(a))return 0;
+    uint32_t i=(a-TRAMP_BASE)/TRAMP_STRIDE;
+    if(i>=tramps().size())return 0;
+    const Tramp&t=tramps()[i];
+    if(lower_dll(t.dll.c_str())=="steam_api.dll"||!t.fn)return 0;
+    auto it=registry().find(key_of(t.dll.c_str(),t.name.c_str()));
+    return it!=registry().end()&&it->second.fn==t.fn&&t.argc!=ARGC_UNKNOWN?1:2;
+}
+''')
+    return ep,len(slots)
+def cmake_append(marker,source):
+    p=K/"CMakeLists.txt";s=p.read_text()
+    if marker not in s:p.write_text(s+"\n"+source+"\n")
+def config(preset,b):
+    run(["cmake","--preset",preset,"-B",str(b),"-DRECOMP_GAME_DIR="+str(G),
+         "-DPOP_BUILD_ROOT="+str(R/"build"),"-DRECOMP_VIDEO=OFF","-DPython3_EXECUTABLE="+sys.executable,
+         "-DCMAKE_OSX_DEPLOYMENT_TARGET="+("26.0" if preset=="ios-stub" else "15.0")],cwd=K)
+def audit():
+    print("[1/3] Prepare exact PE and import metadata",flush=True)
+    _,total=setup()
+    cmake_append("SSSS_AUDIT",f'''
+# SSSS_AUDIT
+if(NOT IOS AND NOT ANDROID)
+ add_executable(ssss_import_audit "{HERE/"audit.cpp"}" "{K/"runtime/tests/stub_recomp_call.cpp"}")
+ target_include_directories(ssss_import_audit PRIVATE "{K}" "{R}")
+ target_link_libraries(ssss_import_audit PRIVATE recomp_platform recomp_runtime recomp_dx_null)
+ set_target_properties(ssss_import_audit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "{R}")
+endif()
+''')
+    b=R/"mac-build"
+    print("[2/3] Build and load actual PE with kit runtime",flush=True)
+    config("macos-stub",b);run(["cmake","--build",str(b),"--config","Release","--target","ssss_import_audit","--parallel","4"],cwd=K)
+    exe=R/"ssss_import_audit"
+    if not exe.exists():exe=R/"Release/ssss_import_audit"
+    result=run([str(exe),str(EXE)],cwd=K,capture_output=True,text=True,timeout=120)
+    counts=collections.Counter();dlls=collections.defaultdict(collections.Counter)
+    for line in result.stdout.splitlines():
+        if line.startswith("SSSS_SLOT\t"):
+            _,d,n,s=line.split("\t",3);counts[s]+=1;dlls[d][s]+=1
+    if sum(counts.values())!=total:raise RuntimeError("Incomplete audit")
+    print("[3/3] Exact registration coverage; not runtime semantic validation",flush=True)
+    report("import-coverage.json",{"iat_slots":total,"coverage":dict(counts),"per_dll":{d:dict(c) for d,c in dlls.items()},"game_executed":False})
+def ios():
+    print("[1/3] Reuse private AOT archive and regenerate dispatch",flush=True)
+    ep,_=setup();lib=R/"libssss_aot.a"
+    with zipfile.ZipFile(R/"cfg.zip") as z:
+        m=json.loads(z.read("cfg-result.json"))
+        if not m["link_check_passed"] or not m["entrypoint_compiled"] or m["source_sha256"]!=prior.EXE[2]:raise RuntimeError("Wrong library")
+        with z.open("libssss_aot.a") as f,lib.open("wb") as o:shutil.copyfileobj(f,o,8*1024**2)
+        (R/"cpu.h").write_bytes(z.read("cpu.h"))
+    symbols=subprocess.check_output(["xcrun","nm","-gU",str(lib)],text=True)
+    addrs=sorted({int(x,16) for x in re.findall(r'\b_L_([0-9A-Fa-f]{8})\s*$',symbols,re.M)})
+    if len(addrs)!=150512 or ep not in addrs:raise RuntimeError("Symbol mismatch")
+    members=subprocess.check_output(["xcrun","ar","-t",str(lib)],text=True).splitlines()
+    for n in ["cfg-dispatch.o","guest-memory-ios.o"]:
+        if members.count(n)!=1:raise RuntimeError("Unexpected member "+n)
+    run(["xcrun","ar","-d",str(lib),"cfg-dispatch.o","guest-memory-ios.o"])
+    with (R/"native_registry.inc").open("w") as f:
+        for a in addrs:f.write(f"extern void L_{a:08X}(CPU*);\n")
+        f.write("static const Entry registry[]={\n")
+        for a in addrs:f.write(f"{{0x{a:08X}u,L_{a:08X}}},\n")
+        f.write("};\n")
+    p=K/"tools/gen_stub_translation.py";s=p.read_text()
+    old='void recomp_call(X86 *c, uint32_t target) { stub_trap(c, "call", target); }'
+    if old not in s:raise RuntimeError("Pinned seam changed")
+    s=s.replace(old,'void ssss_bridge_enter(X86*,uint32_t);\nvoid recomp_call(X86 *c, uint32_t target) { ssss_bridge_enter(c,target); }')
+    s=s.replace('void recomp_jump(X86 *c, uint32_t target) { stub_trap(c, "jump", target); }','void recomp_jump(X86 *c, uint32_t target) { ssss_bridge_enter(c,target); }')
+    p.write_text(s)
+    cmake_append("SSSS_IOS_BRIDGE",f'''
+# SSSS_IOS_BRIDGE
+if(IOS AND TARGET recomp_app)
+ target_sources(recomp_app PRIVATE "{HERE/"aot_bridge.c"}" "{HERE/"host_bridge.cpp"}")
+ target_include_directories(recomp_app PRIVATE "{HERE}" "{R}" "{K}")
+ target_link_libraries(recomp_app PRIVATE "{lib}")
+ set_target_properties(recomp_app PROPERTIES XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT NO XCODE_ATTRIBUTE_COPY_PHASE_STRIP NO)
+endif()
+''')
+    print("[2/3] Compile and link iOS Metal host and actual native library",flush=True)
+    b=R/"ios-build";config("ios-stub",b)
+    run(["cmake","--build",str(b),"--config","Release","--target","recomp_app","--parallel","3","--","CODE_SIGNING_ALLOWED=NO"],cwd=K)
+    print("[3/3] Verify linked entrypoint and bridge",flush=True)
+    apps=list(b.rglob("SSSS2iOS.app"))+list((R/"build").rglob("SSSS2iOS.app"))
+    app=next((a for a in apps if (a/"SSSS2iOS").is_file()),None)
+    if not app:raise RuntimeError("App not found")
+    exe=app/"SSSS2iOS";nm=subprocess.check_output(["xcrun","nm",str(exe)],text=True)
+    if f"_L_{ep:08X}" not in nm or "_ssss_bridge_enter" not in nm:raise RuntimeError("Bridge not linked")
+    desc=subprocess.check_output(["file",str(exe)],text=True)
+    if "arm64" not in desc or "Mach-O" not in desc:raise RuntimeError("Wrong architecture")
+    report("native-host.json",{"native_entries":len(addrs),"entrypoint_linked":True,"metal_host_linked":True,"shared_guest_memory":True,"game_executed":False,"ipa_distributed":False,"limitations":["kit hook metadata still stub","x87, stack return ABI, threads and callbacks unvalidated","no authentication substitution"]})
+if __name__=="__main__":{"fetch":fetch,"audit":audit,"ios":ios}[sys.argv[1]]()
