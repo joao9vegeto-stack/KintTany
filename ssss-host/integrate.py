@@ -81,7 +81,7 @@ camera = 0
     missing=set(stub.get("hooks",{}))-set(conf.get("hooks",{}))
     if missing:raise RuntimeError("Missing disabled hooks: "+str(sorted(missing)))
     print("GAME_CONFIG_PREFLIGHT_OK",flush=True)
-    slots=[(i.address,d.dll.decode("ascii").lower(),i.name.decode("ascii") if i.name else "#"+str(i.ordinal)) for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports]
+    slots=[(i.address,d.dll.decode("ascii").lower(),i.name.decode("ascii") if i.name else "ord"+str(i.ordinal)) for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports]
     with (R/"actual_imports.inc").open("w") as f:
         f.write("struct Actual{uint32_t iat;const char*dll,*name;};\nstatic const Actual actual_imports[]={\n")
         for a,d,n in slots:f.write(f"{{0x{a:x}u,{json.dumps(d)},{json.dumps(n)}}},\n")
@@ -89,6 +89,13 @@ camera = 0
     pe.close()
     p=K/"runtime/imports.cpp";s=p.read_text()
     if "SSSS_STRICT_CLASSIFIER" not in s:
+        # Preserve distinction between explicit runtime COM methods and guessed CRT fallbacks.
+        for old,new in [("uint32_t calls = 0;","uint32_t calls = 0;\n    bool ssss_explicit_handler = false;"),
+                        ("t.fn = fn;\n            t.argc = argc_stdcall;","t.fn = fn;\n            t.ssss_explicit_handler = true;\n            t.argc = argc_stdcall;"),
+                        ("t.fn = fn;\n    t.argc = argc_stdcall;","t.fn = fn;\n    t.ssss_explicit_handler = fn != nullptr;\n    t.argc = argc_stdcall;"),
+                        ("    crt_register();","    crt_register();\n    extern void ssss_crt_compat_init();\n    ssss_crt_compat_init();")]:
+            if s.count(old)!=1:raise RuntimeError("Pinned import seam changed: "+old)
+            s=s.replace(old,new)
         p.write_text(s+r'''
 // SSSS_STRICT_CLASSIFIER: registered exact handlers, not guessed fallback semantics.
 extern "C" int ssss_import_class(uint32_t a){
@@ -98,9 +105,16 @@ extern "C" int ssss_import_class(uint32_t a){
     const Tramp&t=tramps()[i];
     if(lower_dll(t.dll.c_str())=="steam_api.dll"||!t.fn)return 0;
     auto it=registry().find(key_of(t.dll.c_str(),t.name.c_str()));
-    return it!=registry().end()&&it->second.fn==t.fn&&t.argc!=ARGC_UNKNOWN?1:2;
+    return t.argc!=ARGC_UNKNOWN&&(t.ssss_explicit_handler||(it!=registry().end()&&it->second.fn==t.fn))?1:2;
 }
-''')
+'''+(HERE/"compat.inc").read_text()+'\nvoid ssss_crt_compat_init(){ssss_register_crt_compat();}\n')
+    dx=K/"dx/dx.cpp";d=dx.read_text()
+    if "SSSS_DX_COMPAT" not in d:
+        anchor="void dx_register_shims() {"
+        if d.count(anchor)!=1 or d.count("    xinput_register();")!=1:raise RuntimeError("Pinned DX seam changed")
+        d=d.replace(anchor,'extern "C" void ssss_register_dx_compat();\n'+anchor)
+        d=d.replace("    xinput_register();","    xinput_register();\n    ssss_register_dx_compat(); // SSSS_DX_COMPAT")
+        dx.write_text(d)
     return ep,len(slots)
 def cmake_append(marker,source):
     p=K/"CMakeLists.txt";s=p.read_text()
@@ -132,13 +146,19 @@ endif()
     if not exe.exists():exe=R/"Release/ssss_import_audit"
     result=subprocess.run([str(exe),str(EXE)],cwd=K,capture_output=True,text=True,timeout=120)
     if result.returncode:
+        print(result.stdout[-4000:],flush=True)
         print(result.stderr[-6000:],flush=True)
         raise RuntimeError(f"Import audit failed with status {result.returncode}")
-    counts=collections.Counter();dlls=collections.defaultdict(collections.Counter)
+    counts=collections.Counter();dlls=collections.defaultdict(collections.Counter);inventory=[]
     for line in result.stdout.splitlines():
         if line.startswith("SSSS_SLOT\t"):
-            _,d,n,s=line.split("\t",3);counts[s]+=1;dlls[d][s]+=1
+            _,d,n,s=line.split("\t",3);counts[s]+=1;dlls[d][s]+=1;inventory.append({"dll":d,"name":n,"status":s})
     if sum(counts.values())!=total:raise RuntimeError("Incomplete audit")
+    tests=re.search(r"SSSS_COMPAT_ABI_TESTS (\d+) (\d+)",result.stdout)
+    if not tests or int(tests.group(2)):raise RuntimeError("ABI tests did not pass")
+    report("compat-abi.json",{"checks":int(tests.group(1)),"failures":0,"synthetic_only":True})
+    (O/"import-inventory.json").write_text(json.dumps(inventory,indent=2))
+    if counts["registered"]<=154:raise RuntimeError("No registered-handler coverage improvement")
     print("[3/3] Exact registration coverage; not runtime semantic validation",flush=True)
     report("import-coverage.json",{"iat_slots":total,"coverage":dict(counts),"per_dll":{d:dict(c) for d,c in dlls.items()},"game_executed":False})
     if platform.system()=="Linux":
