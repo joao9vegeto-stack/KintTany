@@ -1,56 +1,61 @@
-# KintTany iOS
+# SSSS2iOS · Saint Seiya: Soldiers' Soul
 
-## Versão atual
+**Port experimental para iPhone e iPad — iOS 26, ARM64, Direct3D 9 → Metal.**
 
-**KintTany v2.0 (build 20)**.
+Projeto de recompilação estática do executável Windows x86-32, sem JIT, usando um runtime de compatibilidade Win32 e um host gráfico Metal. Não é um produto oficial da Bandai Namco; não distribui os arquivos originais do jogo.
 
+## Estado técnico
 
-Projeto iOS nativo Swift/SwiftUI.
+| Etapa | Estado confirmado |
+| --- | --- |
+| Catálogo e recompilação AOT | 150.512 entradas ARM64 compiladas |
+| Recuperação do entrypoint | compilado e vinculado |
+| PE32 e memória convidada | carregamento validado |
+| Host Metal | integração inicial vinculada |
+| Importações | 221 de 502 registradas; 263 pendentes; 18 de autenticação |
+| Testes de compatibilidade | 40 verificações sintéticas, zero falhas |
+| Launcher Cosmos | código-fonte e adaptação ao host preparados; build pendente |
+| IPA jogável | ainda não validada |
 
-## Fluxo oficial sem Mac
+O número de entradas compiladas não mede a porcentagem de gameplay funcional. Chamadas registradas não garantem semântica completa. Threads, callbacks, x87, ABI C++ 2010, autenticação legítima e execução real ainda exigem validação.
 
-O repositório contém dois pipelines de compilação remota:
+## Arquitetura
 
-- `codemagic.yaml` — fluxo mais simples para compilar e baixar pelo iPhone usando Codemagic;
-- `.github/workflows/ios.yml` — pipeline equivalente no GitHub Actions.
+- `ssss/`: transferência privada de arquivos.
+- `ssss-audit/`: inventário do PE e dependências.
+- `ssss-port/`: análise estática e pré-requisitos.
+- `ssss-native/`: AOT inicial, memória convidada.
+- `ssss-full/`: catálogo amplo e compilação.
+- `ssss-cfg/`: recuperação incremental e biblioteca ARM64.
+- `ssss-runtime/`: carregador e testes Win32.
+- `ssss-host/`: integração com o host, importações e ponte CPU.
+- `launcher/`: identidade visual Cosmos, adaptação de UI e instruções.
+- `.github/workflows/`: oito workflows exclusivos do SSSS2iOS.
 
-Nenhum dos dois exige Mac ou Xcode local.
-Cada push ou pull request executa, em um runner macOS do GitHub:
+## Arquivos do jogo
 
-1. seleção da toolchain Xcode disponível;
-2. XCTest no simulador iOS;
-3. build `iphoneos` sem assinatura;
-4. geração de `KintTany-unsigned.ipa` e `KintTany.app`;
-5. upload dos arquivos na aba **Actions → Artifacts**.
+Use uma cópia legítima da instalação Windows, preservando a hierarquia original. O executável esperado é `SSSS.exe`; recursos incluem `resource.cpk` e `localize.cpk`. O SHA-256 do PE deve corresponder ao usado na recompilação. A localização exata dos CPKs deve seguir a instalação original; o launcher não cria arquivos ausentes. Binários, CPKs e biblioteca recompilada ficam em armazenamento privado, não no Git.
 
-Assim, o projeto pode ser compilado e baixado inteiramente pelo navegador do
-iPhone. Nenhuma etapa fundamental exige abrir o projeto no Xcode localmente.
+## Build e launcher
 
-## IPA assinado
+O workflow `ssss-host.yml` valida primeiro o runtime e as importações no Linux e, apenas se passar, compila o host ARM64/Metal em macOS. O fluxo recupera a biblioteca anterior do Drive e não recompila todo o catálogo. Os demais workflows são etapas de engenharia recuperáveis.
 
-Sem Secrets de assinatura, o workflow sempre gera o artefato não assinado para
-o fluxo posterior de sideload. Para gerar também `KintTany.ipa` assinado,
-configure no GitHub Actions os Secrets:
+O tema Cosmos usa a lógica de importação, validação de versão, navegação por controle, saves e saída do launcher original do host. A adaptação `python launcher/prepare.py --kit /caminho/do/host` deve ser chamada **antes do CMake** em um checkout isolado do host fixado. As preferências de resolução, FPS, HDR e HUD são pedidos persistidos, não recursos gráficos validados. A primeira build integrada precisa verificar orientação, safe areas, tipografia, seleção de pasta, inicialização e logs no iPhone.
 
-- `IOS_DISTRIBUTION_CERTIFICATE_BASE64`: certificado `.p12` em Base64;
-- `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`;
-- `IOS_PROVISIONING_PROFILE_BASE64`: perfil `.mobileprovision` em Base64;
-- `APPLE_TEAM_ID`;
-- `KEYCHAIN_PASSWORD` (opcional; há valor temporário para o runner).
+A execução atual não contém as alterações do launcher. Este commit de organização não toca nos caminhos de disparo de nenhum workflow.
 
-O certificado, o perfil e as credenciais nunca são incluídos no repositório ou
-nos artefatos não assinados.
+## Segurança e manutenção
 
-Não inclua cookies, chaves privadas, carteiras ou arquivos `.env` no projeto.
+- Não alterar outras branches.
+- Manter os oito workflows e seus filtros de caminho.
+- Não publicar arquivos proprietários do jogo ou segredos do Drive.
+- Usar autenticação legítima; não substituir verificações de licença.
+- Reaproveitar a biblioteca compilada e preservar saves.
+- Relatórios e logs devem distinguir compilação, link e execução efetiva.
 
+## Referências técnicas
 
-## Codemagic
+- [pcrecomp](https://github.com/sp00nznet/pcrecomp) — recompilação x86 estática.
+- [web-recomp-kit](https://github.com/A1isandr/web-recomp-kit) — host e camada de compatibilidade.
+- [Última integração em validação](https://github.com/joao9vegeto-stack/KintTany/actions/runs/52322297718).
 
-1. Suba o conteúdo desta pasta para a raiz do repositório GitHub.
-2. Conecte esse repositório ao Codemagic.
-3. Selecione a branch `main` e toque em **Check for configuration files**.
-4. O workflow **KintTany iOS - Unsigned IPA** será encontrado a partir de `codemagic.yaml`.
-5. Inicie o build. O runner Mac executará XCTest, compilará para `iphoneos` e publicará `KintTany-unsigned.ipa`.
-6. Baixe o artifact diretamente pelo navegador do iPhone e assine-o pelo seu fluxo de sideload.
-
-O workflow do Codemagic usa Xcode 26.5 em Mac mini M2 e não requer certificado Apple para o artifact sem assinatura.

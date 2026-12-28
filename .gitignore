@@ -1,0 +1,17 @@
+# Generated outputs and local game material
+build/
+build-*/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+*.ipa
+*.xcarchive
+*.cpk
+*.exe
+*.dll
+*.a
+*.o
+*.zip
+*.log
+.env
