@@ -1,5 +1,5 @@
 """Private native host integration. Link and audit only: no guest execution."""
-import collections,json,os,pathlib,re,shutil,subprocess,sys,zipfile
+import collections,json,os,pathlib,re,shutil,subprocess,sys,zipfile,platform,tomllib
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"ssss-port"))
 import inspect_pe as prior
 import pefile
@@ -20,7 +20,8 @@ def fetch():
     secret=json.loads(os.environ.pop("GOOGLE_SERVICE_ACCOUNT_JSON"))
     cred=service_account.Credentials.from_service_account_info(secret,scopes=["https://www.googleapis.com/auth/drive.readonly"])
     api=build("drive","v3",credentials=cred,cache_discovery=False)
-    prior.get(api,prior.EXE,EXE);prior.get(api,CFG,R/"cfg.zip")
+    prior.get(api,prior.EXE,EXE)
+    if not os.environ.get("SSSS_SOURCE_ONLY"):prior.get(api,CFG,R/"cfg.zip")
 def setup():
     pe=pefile.PE(str(EXE))
     if pe.FILE_HEADER.Machine!=0x14c:raise RuntimeError("Wrong PE architecture")
@@ -47,12 +48,38 @@ pad = "native"
 builtin = "none"
 [translate]
 globals = "globals.toml"
+[hooks]
+frame_clock_begin = 0
+frame_clock_wait = 0
+frame_clock_wait_clamp = 0
+frame_clock_clamp_deadline = 0
+frame_clock_wait_deadline = 0
+cursor_surface_ptrs = []
+mouse_vtable = 0
+mouse_device_ptr = 0
+mouse_device_right = 0
+camera = 0
 ''')
     # Required by the pinned configuration generator. Do not import unrelated
     # Populous addresses or invent game-specific hooks.
     (G/"globals.toml").write_text("# No verified game-specific globals yet.\n[globals]\n",encoding="utf-8")
     run([sys.executable,str(K/"tools/gen_game_config.py"),"--game-dir",str(G),
          "--header",str(R/"preflight/game_config.h"),"--cmake",str(R/"preflight/game_config.cmake")],cwd=K)
+    # The pinned kit still compiles Populous-only pacing even when its mods are disabled.
+    # Remove the entire address-dependent implementation for this unrelated game.
+    kernel=K/"runtime/kernel32.cpp"
+    source=kernel.read_text()
+    marker="static uint32_t native_frame_clock(X86 *c) {"
+    replacement="static uint32_t native_frame_clock(X86 *c) { (void)c; return 0; }\n"
+    if replacement not in source:
+        if source.count(marker)!=1:raise RuntimeError("Native pacing seam changed")
+        start=source.index(marker);end=source.index("\nvoid k_GetTickCount(X86 *c)",start)
+        kernel.write_text(source[:start]+replacement+source[end:])
+    # Check every stub-config hook has a definition in this config; no foreign VA is copied.
+    stub=tomllib.loads((K/"games/stub/game.toml").read_text())
+    conf=tomllib.loads((G/"game.toml").read_text())
+    missing=set(stub.get("hooks",{}))-set(conf.get("hooks",{}))
+    if missing:raise RuntimeError("Missing disabled hooks: "+str(sorted(missing)))
     print("GAME_CONFIG_PREFLIGHT_OK",flush=True)
     slots=[(i.address,d.dll.decode("ascii").lower(),i.name.decode("ascii") if i.name else "#"+str(i.ordinal)) for d in pe.DIRECTORY_ENTRY_IMPORT for i in d.imports]
     with (R/"actual_imports.inc").open("w") as f:
@@ -79,24 +106,28 @@ def cmake_append(marker,source):
     p=K/"CMakeLists.txt";s=p.read_text()
     if marker not in s:p.write_text(s+"\n"+source+"\n")
 def config(preset,b):
+    extra=[]
+    if platform.system()=="Darwin":extra+=["-DCMAKE_OSX_DEPLOYMENT_TARGET="+("26.0" if preset=="ios-stub" else "15.0")]
+    else:extra+=["-DSDL_X11=OFF","-DSDL_WAYLAND=OFF","-DSDL_UNIX_CONSOLE_BUILD=ON"]
     run(["cmake","--preset",preset,"-B",str(b),"-DRECOMP_GAME_DIR="+str(G),
-         "-DPOP_BUILD_ROOT="+str(R/"build"),"-DRECOMP_VIDEO=OFF","-DPython3_EXECUTABLE="+sys.executable,
-         "-DCMAKE_OSX_DEPLOYMENT_TARGET="+("26.0" if preset=="ios-stub" else "15.0")],cwd=K)
+         "-DPOP_BUILD_ROOT="+str(R/"build"),"-DRECOMP_VIDEO=OFF","-DPython3_EXECUTABLE="+sys.executable,*extra],cwd=K)
 def audit():
     print("[1/3] Prepare exact PE and import metadata",flush=True)
     _,total=setup()
     cmake_append("SSSS_AUDIT",f'''
 # SSSS_AUDIT
 if(NOT IOS AND NOT ANDROID)
- add_executable(ssss_import_audit "{HERE/"audit.cpp"}" "{K/"runtime/tests/stub_recomp_call.cpp"}")
+ add_executable(ssss_import_audit "{HERE/"audit.cpp"}")
  target_include_directories(ssss_import_audit PRIVATE "{K}" "{R}")
  target_link_libraries(ssss_import_audit PRIVATE recomp_platform recomp_runtime recomp_dx_null)
+ pop_link_gen(ssss_import_audit)
  set_target_properties(ssss_import_audit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "{R}")
 endif()
 ''')
     b=R/"mac-build"
     print("[2/3] Build and load actual PE with kit runtime",flush=True)
-    config("macos-stub",b);run(["cmake","--build",str(b),"--config","Release","--target","ssss_import_audit","--parallel","4"],cwd=K)
+    config("macos-stub" if platform.system()=="Darwin" else "linux-stub",b)
+    run(["cmake","--build",str(b),"--config","Release","--target","ssss_import_audit","--parallel","4"],cwd=K)
     exe=R/"ssss_import_audit"
     if not exe.exists():exe=R/"Release/ssss_import_audit"
     result=subprocess.run([str(exe),str(EXE)],cwd=K,capture_output=True,text=True,timeout=120)
@@ -110,6 +141,10 @@ endif()
     if sum(counts.values())!=total:raise RuntimeError("Incomplete audit")
     print("[3/3] Exact registration coverage; not runtime semantic validation",flush=True)
     report("import-coverage.json",{"iat_slots":total,"coverage":dict(counts),"per_dll":{d:dict(c) for d,c in dlls.items()},"game_executed":False})
+    if platform.system()=="Linux":
+        print("Linux preflight: compile full portable host before acquiring macOS runner",flush=True)
+        run(["cmake","--build",str(b),"--config","Release","--target","recomp_app","--parallel","4"],cwd=K)
+        report("portable-host.json",{"linux_portable_host_linked":True,"game_executed":False})
 def ios():
     print("[1/3] Reuse private AOT archive and regenerate dispatch",flush=True)
     ep,_=setup();lib=R/"libssss_aot.a"

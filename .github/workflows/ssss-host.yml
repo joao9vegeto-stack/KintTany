@@ -10,7 +10,44 @@ concurrency:
   group: ssss-host-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  preflight:
+    name: Linux import audit and portable host preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-port
+            ssss-host
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv-ssss"
+          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client
+          echo "$RUNNER_TEMP/venv-ssss/bin" >> "$GITHUB_PATH"
+      - name: Verify private executable (no native archive download)
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SSSS_SOURCE_ONLY: "1"
+        run: python -u ssss-host/integrate.py fetch
+      - name: Retrieve pinned Win32 and Metal host
+        run: |
+          git init "$RUNNER_TEMP/ssss-kit"
+          git -C "$RUNNER_TEMP/ssss-kit" remote add origin https://github.com/A1isandr/web-recomp-kit.git
+          git -C "$RUNNER_TEMP/ssss-kit" fetch --depth=1 origin 4a7da07447e59f02491484c17e4b35543f50f3dd
+          git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
+      - name: Map real executable and audit Win32 and D3D9 registrations
+        run: python -u ssss-host/integrate.py audit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-linux-report-${{ github.run_number }}
+          path: build-ssss-host/*.json
+          if-no-files-found: warn
   host:
+    name: iOS ARM64 and Metal link
+    needs: preflight
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -35,14 +72,13 @@ jobs:
           git -C "$RUNNER_TEMP/ssss-kit" fetch --depth=1 origin 4a7da07447e59f02491484c17e4b35543f50f3dd
           git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
-      - name: Map real executable and audit Win32 and D3D9 registrations
-        run: python -u ssss-host/integrate.py audit
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: SSSS2iOS-host-report-${{ github.run_number }}
+          name: SSSS2iOS-ios-report-${{ github.run_number }}
           path: build-ssss-host/*.json
           if-no-files-found: warn
 # Fresh scheduling request: replace prior queued attempt without changing build logic.
+
