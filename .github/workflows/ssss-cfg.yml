@@ -1,0 +1,53 @@
+name: SSSS2iOS CFG recovery and incremental native link
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-cfg/**', '.github/workflows/ssss-cfg.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-cfg-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cfg:
+    name: Recover entry point and rejected CFGs; reuse existing ARM64 library
+    runs-on: macos-26
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-port
+            ssss-native
+            ssss-full
+            ssss-cfg
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/ssss-venv"
+          "$RUNNER_TEMP/ssss-venv/bin/pip" install capstone==5.0.9 pefile==2024.8.26 google-api-python-client
+          echo "$RUNNER_TEMP/ssss-venv/bin" >> "$GITHUB_PATH"
+      - name: Verify source and existing private native archive
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-cfg/recover.py fetch
+      - name: Fetch pinned public recompiler
+        run: |
+          git init "$RUNNER_TEMP/pcrecomp"
+          git -C "$RUNNER_TEMP/pcrecomp" remote add origin https://github.com/sp00nznet/pcrecomp.git
+          git -C "$RUNNER_TEMP/pcrecomp" fetch --depth=1 origin a21419f672449b719a658c2edcc6c2bac198eaab
+          git -C "$RUNNER_TEMP/pcrecomp" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/pcrecomp" rev-parse HEAD)" = a21419f672449b719a658c2edcc6c2bac198eaab
+      - name: CFG-aware native recovery and link
+        run: python -u ssss-cfg/recover.py compile
+      - name: Preserve improved library privately
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-cfg/recover.py upload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-CFG-report-${{ github.run_number }}
+          path: build-ssss-cfg/*.json
+          retention-days: 7
+          if-no-files-found: warn
