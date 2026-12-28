@@ -63,6 +63,98 @@ void ssss_ios_session_log() {
     }
 }
 void platform_ui_init_hints() {''')])
+    # The device IPS shows objc_msgSend(fileSystemRepresentation) in the
+    # delayed picker/import path. Own scoped URLs by their copied paths and
+    # never call a method on an unretained pointer held in a C++ vector.
+    patch(k/"host/sdl/platform_ui_ios.mm",[
+        ('''std::string documents_dir() {
+    NSArray *paths =
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    return paths.count ? std::string([paths[0] fileSystemRepresentation]) : "";
+}''',r'''std::string documents_dir() {
+    static const std::string path=[]{
+        @autoreleasepool {
+            NSArray<NSString *> *paths=NSSearchPathForDirectoriesInDomains(
+                NSDocumentDirectory,NSUserDomainMask,YES);
+            NSString *value=paths.firstObject;
+            const char *raw=value ? value.fileSystemRepresentation : nullptr;
+            return raw ? std::string(raw) : std::string();
+        }
+    }();
+    return path;
+}'''),
+        ('std::vector<NSURL *> g_scoped; // security-scoped URLs held for an import',
+         'NSMutableDictionary<NSString *, NSURL *> *g_scoped; // owning, keyed by copied path'),
+        ('''    std::vector<launcher::Picked> picked;
+    for (NSURL *url in urls) {
+        if (self.scoped && [url startAccessingSecurityScopedResource])
+            g_scoped.push_back(url);
+        launcher::Picked p;
+        p.path = url.fileSystemRepresentation;
+        p.name = url.lastPathComponent.UTF8String;
+        picked.push_back(p);
+    }
+    if (self.done)
+        self.done(picked, "");
+    [g_delegates removeObject:self];''',r'''    __attribute__((objc_precise_lifetime)) RecompPickerDelegate *alive=self;
+    (void)alive;
+    std::vector<launcher::Picked> picked;
+    for (NSURL *url in urls) {
+        NSString *path=[url.path copy];
+        const char *raw=path ? path.fileSystemRepresentation : nullptr;
+        if(!raw || !*raw) {
+            fprintf(stderr,"[picker] ignored URL without a filesystem path\n");
+            continue;
+        }
+        launcher::Picked p;
+        p.path=raw;
+        NSString *key=[NSString stringWithUTF8String:p.path.c_str()];
+        if(!key)continue;
+        NSString *name=url.lastPathComponent;
+        const char *displayName=name.UTF8String;
+        p.name=displayName ? displayName : "Import";
+        if(self.scoped && [url startAccessingSecurityScopedResource]) {
+            if(!g_scoped)g_scoped=[NSMutableDictionary new];
+            NSURL *previous=g_scoped[key];
+            if(previous)[previous stopAccessingSecurityScopedResource];
+            g_scoped[key]=url;
+        }
+        fprintf(stderr,"[picker] selected name=%s scoped=%d\n",p.name.c_str(),int(self.scoped));
+        picked.push_back(std::move(p));
+    }
+    auto done=self.done;
+    self.done=launcher::PickDone{};
+    if(done)done(std::move(picked),"");
+    [g_delegates removeObject:self];'''),
+        ('''    if (self.done)
+        self.done({}, "");
+    [g_delegates removeObject:self];''',r'''    __attribute__((objc_precise_lifetime)) RecompPickerDelegate *alive=self;
+    (void)alive;
+    auto done=self.done;
+    self.done=launcher::PickDone{};
+    fprintf(stderr,"[picker] cancelled\n");
+    if(done)done({},"");
+    [g_delegates removeObject:self];'''),
+        ('''        for (auto it = g_scoped.begin(); it != g_scoped.end(); ++it)
+            if (p.path == (*it).fileSystemRepresentation) {
+                [*it stopAccessingSecurityScopedResource];
+                g_scoped.erase(it);
+                return;
+            }''',r'''        // Resolve by our own stable C++ path instead of messaging stale URLs.
+        NSString *key=[NSString stringWithUTF8String:p.path.c_str()];
+        if(!key || !g_scoped)return;
+        NSURL *url=g_scoped[key];
+        if(url){
+            [url stopAccessingSecurityScopedResource];
+            [g_scoped removeObjectForKey:key];
+            fprintf(stderr,"[picker] released retained scoped URL\n");
+        }'''),
+        ('        fprintf(stderr,"documents=%s\\nexpected_game_folder=%s/game\\n",docs.c_str(),docs.c_str());',
+         r'''        std::error_code game_ec;
+        fs::create_directories(fs::path(docs)/"game",game_ec);
+        fprintf(stderr,"documents=%s\nexpected_game_folder=%s/game\n",docs.c_str(),docs.c_str());
+        fprintf(stderr,"[storage] direct game directory ready=%d error=%s\n",int(!game_ec),game_ec.message().c_str());''')
+    ])
     patch(k/"host/sdl/main.cpp",[
         ('int main(int argc, char **argv) {',r'''#if defined(__APPLE__)
 #include <TargetConditionals.h>

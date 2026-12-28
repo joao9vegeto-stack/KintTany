@@ -190,7 +190,7 @@ void Launcher::draw(Canvas &c,int s){
         switch(status_.state){
           case State::Ready:label="EXECUTÁVEL VALIDADO";detail="Inicialização experimental • não é garantia de gameplay";accent=cosmos::aqua;break;
           case State::WrongVersion:label="VERSÃO INCOMPATÍVEL";detail="O SHA-256 do executável não corresponde à build.";break;
-          case State::Incomplete:label="ARQUIVOS INCOMPLETOS";detail="Confira a pasta do jogo e os arquivos necessários.";break;
+          case State::Incomplete:label="ARQUIVOS INCOMPLETOS";detail="Faltam ou estão inválidos:";for(const auto &name:status_.missing)detail+=" "+name;break;
           case State::NotFound:label="ARQUIVOS NÃO ENCONTRADOS";detail="Importe sua instalação original do jogo.";break;
         }
     }
