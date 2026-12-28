@@ -163,8 +163,9 @@ endif()
     report("import-coverage.json",{"iat_slots":total,"coverage":dict(counts),"per_dll":{d:dict(c) for d,c in dlls.items()},"game_executed":False})
     if platform.system()=="Linux":
         print("Linux preflight: compile full portable host before acquiring macOS runner",flush=True)
-        run(["cmake","--build",str(b),"--config","Release","--target","recomp_app","--parallel","4"],cwd=K)
-        report("portable-host.json",{"linux_portable_host_linked":True,"game_executed":False})
+        run(["cmake","--build",str(b),"--config","Release","--target","recomp_app","launcher_tests","--parallel","4"],cwd=K)
+        run(["ctest","--test-dir",str(b),"-R","^launcher_tests$","--output-on-failure"],cwd=K)
+        report("portable-host.json",{"linux_portable_host_linked":True,"launcher_tests_passed":True,"game_executed":False})
 def ios():
     print("[1/3] Reuse private AOT archive and regenerate dispatch",flush=True)
     ep,_=setup();lib=R/"libssss_aot.a"

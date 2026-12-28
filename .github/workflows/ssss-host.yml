@@ -2,7 +2,7 @@ name: SSSS2iOS DirectX host integration
 on:
   push:
     branches: [SSSS2iOS]
-    paths: ['ssss-host/**', '.github/workflows/ssss-host.yml']
+    paths: ['ssss-host/**', 'launcher/**', '.github/workflows/ssss-host.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,9 +21,13 @@ jobs:
           sparse-checkout: |
             ssss-port
             ssss-host
+            launcher
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv-ssss"
-          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client
+          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client pillow==12.0.0
           echo "$RUNNER_TEMP/venv-ssss/bin" >> "$GITHUB_PATH"
       - name: Verify private executable (no native archive download)
         env:
@@ -37,6 +41,10 @@ jobs:
           git -C "$RUNNER_TEMP/ssss-kit" fetch --depth=1 origin 4a7da07447e59f02491484c17e4b35543f50f3dd
           git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
+      - name: Apply Cosmos launcher and validate Python tooling
+        run: |
+          python -m py_compile launcher/prepare.py ssss-host/package.py
+          python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
       - uses: actions/upload-artifact@v4
@@ -57,9 +65,13 @@ jobs:
           sparse-checkout: |
             ssss-port
             ssss-host
+            launcher
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv-ssss"
-          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client
+          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client pillow==12.0.0
           echo "$RUNNER_TEMP/venv-ssss/bin" >> "$GITHUB_PATH"
       - name: Verify private source and existing ARM64 library
         env:
@@ -72,8 +84,16 @@ jobs:
           git -C "$RUNNER_TEMP/ssss-kit" fetch --depth=1 origin 4a7da07447e59f02491484c17e4b35543f50f3dd
           git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
+      - name: Apply Cosmos launcher to pinned iOS host
+        run: python -u launcher/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Link recovered AOT library into native iOS host
         run: python -u ssss-host/integrate.py ios
+      - name: Package experimental IPA (no game data)
+        run: python -u ssss-host/package.py package
+      - name: Upload IPA to reserved private Drive file
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-host/package.py upload
       - uses: actions/upload-artifact@v4
         if: always()
         with:

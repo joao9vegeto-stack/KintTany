@@ -59,7 +59,7 @@ static void background(Canvas&c,bool wide){
     }
     std::memcpy(c.mutable_pixels(),cache.data(),cache.size());
     uint32_t seed=0x53535353u;
-    const int starCount=std::min(300,std::max(60,w*h/9000));
+    const int starCount=int(std::min<int64_t>(300,std::max<int64_t>(60,int64_t(w)*h/9000)));
     for(int i=0;i<starCount;i++){
         int x=int(rng(seed)%uint32_t(w)),y=int(rng(seed)%uint32_t(h)),a=35+int(rng(seed)%125);
         int t=(i%13==0)?std::max(1,w/750):1;
@@ -84,7 +84,7 @@ public:
     explicit Type(Canvas &v):c(v){
 #if defined(__APPLE__) && TARGET_OS_IOS
         CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-        CGBitmapInfo bi=c.bgra()?(kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst):(kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
+        CGBitmapInfo bi=static_cast<CGBitmapInfo>(c.bgra()?(kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst):(kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast));
         ctx=CGBitmapContextCreate(c.mutable_pixels(),c.width(),c.height(),8,size_t(c.width())*4,cs,bi);
         CGColorSpaceRelease(cs);
         if(ctx){CGContextSetShouldAntialias(ctx,true);CGContextSetAllowsAntialiasing(ctx,true);CGContextSetTextMatrix(ctx,CGAffineTransformIdentity);}
@@ -141,7 +141,7 @@ void Launcher::layout(int w,int h,int s,int top){
     (void)s;(void)top;
     const bool wide=w>h*1.30;
     const int n=int(buttons_.size());if(!n)return;
-    const int margin=std::max(8,int(std::min(w,h)*.050));
+    const int margin=std::max(8,int(std::min(w,h)*.065));
     int x=margin,area=wide?int(w*.53)-2*margin:w-2*margin;
     const int upper=wide?int(h*.47):int(h*.48),bottom=h-margin*2;
     columns_=(n>4||wide)?2:1;
@@ -155,7 +155,7 @@ void Launcher::draw(Canvas &c,int s){
     (void)s;dirty_=false;
     int w=c.width(),h=c.height();if(w<1||h<1)return;
     bool wide=w>h*1.30;
-    int m=std::max(8,int(std::min(w,h)*.050)), left=wide?int(w*.53):w;
+    int m=std::max(8,int(std::min(w,h)*.065)), left=wide?int(w*.53):w;
     int body=std::max(10,int(std::min(w,h)*.035)),small=std::max(8,int(body*.77));
     cosmos::background(c,wide);
     // Dark foreground panel retains contrast over the constellations.
@@ -174,7 +174,7 @@ void Launcher::draw(Canvas &c,int s){
     if(screen_==Screen::Settings){
         label="PREFERÊNCIAS DE EXIBIÇÃO";detail="Salvas localmente • integração gráfica pendente";
     }else if(screen_==Screen::Diagnostics){
-        label="DIAGNÓSTICO";detail="150.512 entradas AOT • 221 imports registrados";
+        label="DIAGNÓSTICO";detail=status_.root.empty()?"Pasta do jogo ainda não localizada":display(status_.root);
     }else if(screen_==Screen::Importing){
         label="IMPORTANDO ARQUIVOS";Progress p;
         {std::lock_guard<std::mutex> lock(shared_->m);p=shared_->progress;}
