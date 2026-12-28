@@ -28,10 +28,10 @@ static void ssss_special_folder_w(X86*c){
 }
 static void ssss_typeinfo_compare(X86*c,bool unequal){
     uint32_t a=c->r[R_ECX],b=arg(c,0);
-    if(!ssss_dep_ptr(a,9)||!ssss_dep_ptr(b,9))fail("invalid VC10 type_info comparison");
+    if(!ssss_dep_ptr(a,9)||!ssss_dep_ptr(b,9))crt::fail("invalid VC10 type_info comparison");
     // x86 TypeDescriptor: vftable, cached demangled pointer, decorated name.
     const auto x=gm_str(a+8,4096),y=gm_str(b+8,4096);
-    if(x.empty()||y.empty()||x.size()>=4096||y.size()>=4096)fail("invalid VC10 type name");
+    if(x.empty()||y.empty()||x.size()>=4096||y.size()>=4096)crt::fail("invalid VC10 type name");
     set_eax(c,(x!=y)==unequal);
 }
 static void ssss_typeinfo_eq(X86*c){ssss_typeinfo_compare(c,false);}

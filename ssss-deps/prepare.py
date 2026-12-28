@@ -9,7 +9,7 @@ def rep(s,a,b):
 def main(k):
     # Append after next-stage code so ordinal aliases see all real handlers.
     p=HOST/"compat.inc";s=p.read_text()
-    p.write_text(s+'\n#include "win32.h"\n#include "platform/os.h"\n'+(H/"system.inc").read_text())
+    p.write_text(s+'\n#include "win32.h"\n#include "../platform/os.h"\n'+(H/"system.inc").read_text())
     p=k/"runtime/imports.cpp";s=p.read_text()
     a="    imports_register_baton_free(g_misc_free_shims, g_misc_free_shim_count);"
     s=rep(s,a,a+"\n    extern void ssss_register_dependency_compat_entry();\n    ssss_register_dependency_compat_entry();")
@@ -26,7 +26,7 @@ def main(k):
     s=rep(s,a,(H/"kernel.inc").read_text()+"\n"+a+'\n    {"KERNEL32.dll","GetFileTime",4,ssss_get_file_time},\n    {"KERNEL32.dll","SetHandleInformation",3,ssss_set_handle_info},')
     p.write_text(s)
     p=k/"runtime/misc.cpp";s=p.read_text()
-    s='#include <arpa/inet.h>\n'+s
+    s='#include <arpa/inet.h>\n#include <cstring>\n'+s
     a="void s_WSAGetLastError(X86 *c) {"
     s=rep(s,a,(H/"network.inc").read_text()+"\n"+a)
     a='    {"WS2_32.dll", "WSAGetLastError", 0, s_WSAGetLastError},'
