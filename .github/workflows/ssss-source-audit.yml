@@ -1,0 +1,40 @@
+name: SSSS2iOS new source archive verification
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-source-audit/**', '.github/workflows/ssss-source-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-source-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source:
+    name: Private archive and executable compatibility audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ssss-source-audit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare bounded static inspection
+        run: |
+          set -euo pipefail
+          python -m pip install pefile==2024.8.26 google-api-python-client
+          command -v 7z || command -v 7zz
+          python -m py_compile ssss-source-audit/audit.py
+      - name: Verify new archive and compare original binary identities
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-source-audit/audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-new-source-report-${{ github.run_number }}
+          path: build-source-audit/archive-audit.json
+          if-no-files-found: warn
