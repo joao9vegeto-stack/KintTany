@@ -10,8 +10,9 @@ concurrency:
   group: ssss-local-utils-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Independent diagnostic jobs: acquire macOS runner immediately.
+  # No IPA publication in this workflow; both results must be reviewed.
   host:
-    needs: graphics
     name: Execute original ARM64 startup with local utility adapter
     env:
       SSSS_VC10_SCOPED: '1'
