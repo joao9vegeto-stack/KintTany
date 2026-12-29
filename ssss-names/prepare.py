@@ -338,6 +338,156 @@ static void ssss_filter_test() {
     p.write_text(s)
     print("SSSS_XCPT_FILTER_APPLIED: synchronous signal dispatch, one-shot/reset tests",flush=True)
 
+
+def prepare_seh_context(k):
+    p=k/"runtime/msvc_eh.cpp";s=p.read_text()
+    # Native host_bridge.cpp uses temporary X86 copies for each imported call.
+    # Key long-lived CRT settings by guest TEB and arena, not host object address.
+    s=rep(s,"    std::map<X86*,uint32_t> ssss_translators;",
+          "    std::map<uint32_t,uint32_t> ssss_translators;\n    uint64_t ssss_crt_generation=0;")
+    s=rep(s,"    std::map<X86*,SsssSignals> ssss_signals;",
+          "    std::map<uint32_t,SsssSignals> ssss_signals;")
+    a="int ssss_signal_index(uint32_t sig) {"
+    s=rep(s,a,'''uint32_t ssss_crt_thread_key(X86*c) {
+    const uint64_t gen=mem_generation();
+    if(state.ssss_crt_generation!=gen){
+        state.ssss_crt_generation=gen;
+        state.ssss_translators.clear();
+        state.ssss_signals.clear();
+    }
+    if(!c || !c->fs_base || !gm_valid(c->fs_base,12))
+        fail("CRT exception state requires a valid guest TEB");
+    return c->fs_base;
+}
+'''+a)
+    for a,b in [
+        ("state.ssss_signals[c]","state.ssss_signals[ssss_crt_thread_key(c)]"),
+        ("state.ssss_signals.find(c)","state.ssss_signals.find(ssss_crt_thread_key(c))"),
+        ("state.ssss_translators.find(c)","state.ssss_translators.find(ssss_crt_thread_key(c))"),
+        ("state.ssss_translators[c]","state.ssss_translators[ssss_crt_thread_key(c)]"),
+        ("state.ssss_translators.erase(c)","state.ssss_translators.erase(c->fs_base)"),
+        ("state.ssss_signals.erase(c)","state.ssss_signals.erase(c->fs_base)")]:
+        if a not in s:raise RuntimeError("CRT thread identity seam: "+a)
+        s=s.replace(a,b)
+    # Use bounded, prevalidated scope chains before executing any guest cleanup.
+    # The Windows SEH3/4 entry layout is three 32-bit words; SEH4 callers must
+    # separately validate the security cookie and supply its decoded table.
+    a="void ssss_set_se_translator(X86 *c) {"
+    s=rep(s,a,'''struct SsssScopeEntry {
+    int32_t level,outer;
+    uint32_t filter,handler;
+};
+static bool ssss_scope_decode(uint32_t table,int32_t level,int32_t stop,
+                             SsssScopeEntry*out,uint32_t&count) {
+    count=0;
+    if(stop!=-1&&stop!=-2)return false;
+    while(level!=stop) {
+        if(level<0||level>4095||count>=256)return false;
+        uint64_t at64=uint64_t(table)+uint64_t(uint32_t(level))*12u;
+        if(at64>0xfffffff3u||!gm_valid(uint32_t(at64),12))return false;
+        uint32_t at=uint32_t(at64);
+        int32_t outer=int32_t(rd32(at));
+        uint32_t filter=rd32(at+4),handler=rd32(at+8);
+        // An enclosing scope must precede its child. This rejects cycles,
+        // malformed terminators and outward jumps into unallocated memory.
+        if(outer!=stop&&(outer<0||outer>=level))return false;
+        if(!handler||(!gm_valid(handler,1)&&!imports_is_trampoline(handler)))return false;
+        if(filter&&!gm_valid(filter,1)&&!imports_is_trampoline(filter))return false;
+        out[count++]={level,outer,filter,handler};
+        level=outer;
+    }
+    return true;
+}
+'''+a)
+    a="#ifdef POPM_TESTING\nuint32_t recomp_msvc_test_frame_count"
+    s=rep(s,a,'''#ifdef POPM_TESTING
+int ssss_test_scope_decode(uint32_t table,int32_t level,int32_t stop,
+                           uint32_t *levels,uint32_t capacity) {
+    SsssScopeEntry entries[256];uint32_t count=0;
+    if(!ssss_scope_decode(table,level,stop,entries,count)||count>capacity)return -1;
+    for(uint32_t i=0;i<count;++i)levels[i]=uint32_t(entries[i].level);
+    return int(count);
+}
+uint32_t recomp_msvc_test_frame_count''')
+    p.write_text(s)
+    p=k/"runtime/tests/msvc_eh_tests.cpp";s=p.read_text()
+    a="static void nested(bool rethrow, bool fresh = false) {"
+    s=rep(s,a,'''extern "C" int ssss_test_scope_decode(uint32_t,int32_t,int32_t,uint32_t*,uint32_t);
+static void ssss_scope_and_identity_test() {
+    reset();cpu.r[R_ESP]=outer_reg-512;
+    uint32_t table=alloc(48),code=alloc(16),levels[4]={};
+    wr8(code,0xc3);
+    // Three nested scopes: finally, except filter, finally.
+    wr32(table,0xffffffffu);wr32(table+4,0);wr32(table+8,code);
+    wr32(table+12,0);wr32(table+16,code);wr32(table+20,code);
+    wr32(table+24,1);wr32(table+28,0);wr32(table+32,code);
+    CHECK(ssss_test_scope_decode(table,2,-1,levels,4)==3);
+    CHECK(levels[0]==2&&levels[1]==1&&levels[2]==0);
+    CHECK(ssss_test_scope_decode(table,2,-1,levels,2)==-1);
+    CHECK(ssss_test_scope_decode(table,-1,-1,levels,4)==0);
+    wr32(table,0xfffffffeu);
+    CHECK(ssss_test_scope_decode(table,2,-2,levels,4)==3);
+    CHECK(ssss_test_scope_decode(table,2,-1,levels,4)==-1);
+    wr32(table+24,2);CHECK(ssss_test_scope_decode(table,2,-2,levels,4)==-1);
+    wr32(table+24,1);wr32(table+20,0);
+    CHECK(ssss_test_scope_decode(table,2,-2,levels,4)==-1);
+    CHECK(ssss_test_scope_decode(0xfffffffc,2,-2,levels,4)==-1);
+    CHECK(ssss_test_scope_decode(table,4096,-2,levels,4)==-1);
+    // Simulate native bridge import copies: same TEB, different X86 address.
+    const uint32_t target=imports_resolve("msvcr100.dll",translator_name);
+    CHECK(translator_set(code)==0);
+    CHECK(signal_reg(11,1)==0);
+    X86 mirror=cpu;uint32_t zero=0;
+    CHECK(guest_call(&mirror,target,&zero,1)==code);
+    const uint32_t sigargs[]={11,0};
+    CHECK(guest_call(&mirror,imports_resolve("msvcr100.dll","signal"),sigargs,2)==1);
+    CHECK(translator_set(0)==0);
+    CHECK(signal_reg(11,0)==0);
+    CHECK(translator_set(code)==0);
+    CHECK(signal_reg(11,1)==0);
+    // A separate valid TEB is independent even on the same host thread.
+    mirror.fs_base=alloc(64);wr32(mirror.fs_base,0xffffffffu);
+    wr32(mirror.fs_base+4,STACK_TOP);wr32(mirror.fs_base+8,STACK_TOP-STACK_SIZE);
+    CHECK(guest_call(&mirror,target,&zero,1)==0);
+    CHECK(guest_call(&mirror,imports_resolve("msvcr100.dll","signal"),sigargs,2)==0);
+    CHECK(translator_set(0)==code);CHECK(signal_reg(11,0)==1);
+    recomp_seh_reset(&mirror);
+}
+'''+a)
+    a="    ssss_filter_test();"
+    s=rep(s,a,a+"\n    ssss_scope_and_identity_test();")
+    p.write_text(s)
+    # Report actual IAT direct call candidates and their required continuation.
+    # This deliberately does not claim the old native archive supports them.
+    p=ROOT/"ssss-names/validate.py";s=p.read_text()
+    s+='''
+# Nonlocal jump prerequisites: x86 return addresses must survive AOT lowering.
+# The static scan cannot certify instruction reachability or a live host frame.
+pairs=[]
+for row in evidence["pending"]:
+    if row["dll"]!="msvcr100.dll" or row["symbol"] not in ("_setjmp3","longjmp"):continue
+    candidates=[]
+    with pefile.PE(str(exe)) as pe:
+        base=pe.OPTIONAL_HEADER.ImageBase
+        for item in row["candidate_references"]:
+            if item["kind"]!="direct_call":continue
+            va=int(item["va"],16)
+            raw=pe.get_data(va-base,15)
+            dec=capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32)
+            ins=next(dec.disasm(raw,va,count=1),None)
+            if ins is None or ins.mnemonic!="call":continue
+            candidates.append({"site":item["va"],"fallthrough":f"{va+ins.size:08x}",
+                               "native_checkpoint_verified":False})
+    pairs.append({"symbol":row["symbol"],"direct_candidates":candidates})
+(p/"nonlocal-jump-prerequisites.json").write_text(json.dumps({
+    "pairs":pairs,"native_archive_continuations_verified":False,
+    "registration_allowed":False,"scope_table_decoder_tested_by_msvc_eh_suite":True
+},indent=2))
+print("SSSS_NONLOCAL_JUMP_PREREQUISITES",json.dumps(pairs),flush=True)
+'''
+    p.write_text(s)
+    print("SSSS_SEH_CONTEXT_APPLIED: bounded SEH scope parser, TEB identity and AOT continuation prerequisites",flush=True)
+
 def main(k):
     dest=k/"runtime/ssss-demangle"
     shutil.copytree(H/"vendor",dest,dirs_exist_ok=False)
@@ -361,6 +511,7 @@ def main(k):
     p.write_text(rep(s,a,(H/"abi.inc").read_text()+"\n"+a))
     prepare_translator(k)
     prepare_exception_filter(k)
+    prepare_seh_context(k)
     print("SSSS_NAMES_APPLIED: pinned Microsoft demangler, cached guest type names and scoped cleanup",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=pathlib.Path,required=True);main(p.parse_args().kit)
