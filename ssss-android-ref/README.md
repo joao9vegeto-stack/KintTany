@@ -1,0 +1,6 @@
+# Android reference: locally inspected APKVision beta 1.2
+
+SHA-256: 23838adf587f5934edef0c4eb46decb3fc4d7cc6c43cd7309245bd619854fdac.
+Eight ARM64 ELF libraries; Android NDK r28c. Two game variants have identical 143457 sub_<address> exports, 141375 within the original SSSS PE executable range and 2082 outside it. Both contain the original entrypoint and two previously identified VC10 callers. Separate XAudio2 mappings and continuation table, D3D9 DXVK dependency, custom Win32 runtime. The APKVision signing certificate identifies the redistributor, not the original author. The licenses text refers to NSUNS4.exe and DXVK D3D11, so it may have been reused from another title. Observed ELF dependencies take precedence. The symbol naming and context/memory ABI resemble XboxRecomp/XboxRecomp2 (https://sewer56.dev/XboxRecomp2/recompiling-functions/); exact upstream attribution unverified. Neither binary is executed or incorporated.
+
+Drive reference 1.1.62 BETA differs in checksum and size; it exceeds the connector download limit, so CI attempts read-only access. No game binary, proprietary code, or address list is uploaded. Report compares symbols to the existing private AOT archive, not gameplay coverage. Platform authorization remains unresolved. VC10 run 4 succeeded; no changes to previously approved archive or release gate.

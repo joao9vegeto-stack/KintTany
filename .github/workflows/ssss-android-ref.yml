@@ -1,0 +1,49 @@
+name: SSSS2iOS Android reference and native catalog reconciliation
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-android-ref/**', '.github/workflows/ssss-android-ref.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-android-ref-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-android-ref
+            ssss-host
+            ssss-port
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate audit tooling
+        run: |
+          python -m py_compile ssss-android-ref/audit.py ssss-android-ref/download.py
+          python -m pip install pefile==2024.8.26 capstone==5.0.9 google-api-python-client
+          command -v readelf
+          command -v llvm-nm || command -v llvm-nm-18 || command -v llvm-nm-19 || command -v llvm-nm-17
+      - name: Retrieve user-supplied reference with private read-only credentials
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-android-ref/download.py
+      - name: Retrieve existing native archive and exact executable
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-host/integrate.py fetch
+      - name: Reconcile native symbols without executing the Android binary
+        run: |
+          python -u ssss-android-ref/audit.py --apk "$RUNNER_TEMP/ssss-reference.apk" --exe "$RUNNER_TEMP/ssss-host/game/original/SSSS.exe" --archive "$RUNNER_TEMP/ssss-host/cfg.zip" --out build-ssss-reference/reconciliation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-reference-report-${{ github.run_number }}
+          path: build-ssss-reference/*.json
+          if-no-files-found: warn
