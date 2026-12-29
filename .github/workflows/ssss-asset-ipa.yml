@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ssss-asset-ipa-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Gate private device-test packaging on the actual Linux ABI regression tests.
+  # Acquire macOS and Linux independently; require current Linux success before packaging.
   host:
-    needs: graphics
     name: ARM64 real CPK startup, iOS Metal link and private test IPA
     env:
       SSSS_VC10_SCOPED: '1'
@@ -130,6 +130,11 @@ jobs:
           python -u ssss-asset-ipa/gate.py
       - name: Link verified native archive into the iOS Metal host
         run: python -u ssss-host/native_pipeline.py link
+      - name: Require successful Linux ABI preflight from this exact workflow attempt
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u ssss-asset-ipa/require-linux.py
       - name: Package explicitly experimental device-test IPA
         run: python -u ssss-host/package.py package
       - name: Upload experimental IPA privately (never overwrite an earlier IPA)
