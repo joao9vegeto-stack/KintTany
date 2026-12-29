@@ -190,6 +190,154 @@ static void ssss_translator_test() {
     p.write_text(s)
     print("SSSS_SE_TRANSLATOR_APPLIED: guest callback, live SEH translation and reset tests",flush=True)
 
+
+def prepare_exception_filter(k):
+    p=k/"runtime/msvc_eh.cpp";s=p.read_text()
+    s=rep(s,'#include "seh.h"','#include "seh.h"\n#include "crt_internal.h"')
+    a="    std::map<X86*,uint32_t> ssss_translators;"
+    s=rep(s,a,a+'''
+    struct SsssSignals {uint32_t handler[3]={};};
+    std::map<X86*,SsssSignals> ssss_signals;''')
+    a="void ssss_set_se_translator(X86 *c) {"
+    s=rep(s,a,'''// VC10 synchronous CRT signal families, kept separate from host signals.
+// Asynchronous console/abort signals and arbitrary host fault recovery
+// are not provided by this seam.
+struct SsssSignalMapping {uint32_t code;int signal;uint32_t fpe;};
+static constexpr SsssSignalMapping ssss_signal_map[]={
+    {0xc0000005u,11,0},{0xc000001du,4,0},{0xc0000096u,4,0},
+    {0xc000008du,8,0x82},{0xc000008eu,8,0x83},{0xc000008fu,8,0x86},
+    {0xc0000090u,8,0x81},{0xc0000091u,8,0x84},{0xc0000092u,8,0x8a},
+    {0xc0000093u,8,0x85}
+};
+int ssss_signal_index(uint32_t sig) {
+    switch(sig){case 4:return 0;case 8:return 1;case 11:return 2;default:return -1;}
+}
+void ssss_signal_register(X86*c) {
+    const uint32_t sig=arg(c,0),next=arg(c,1);
+    const int index=ssss_signal_index(sig);
+    if(index<0 || (next>1 && next<0x10000u) ||
+       (next>1 && !gm_valid(next,1) && !imports_is_trampoline(next))) {
+        crt::set_errno(c,22);
+        set_eax(c,0xffffffffu);return;
+    }
+    auto &slot=state.ssss_signals[c].handler[index];
+    uint32_t prev=slot;slot=next;set_eax(c,prev);
+}
+void ssss_xcpt_filter(X86*c) {
+    const uint32_t code=arg(c,0),ptr=arg(c,1);
+    const SsssSignalMapping *mapping=nullptr;
+    for(const auto &m:ssss_signal_map)if(m.code==code){mapping=&m;break;}
+    if(!mapping){set_eax(c,0);return;}
+    const int index=ssss_signal_index(mapping->signal);
+    uint32_t action=0;
+    {
+        auto it=state.ssss_signals.find(c);
+        if(it!=state.ssss_signals.end())action=it->second.handler[index];
+    }
+    if(!action){set_eax(c,0);return;}
+    if(!ptr || !gm_valid(ptr,8)){set_eax(c,0);return;}
+    const uint32_t record=rd32(ptr),context=rd32(ptr+4);
+    if(!record||!context||!gm_valid(record,80)||!gm_valid(context,0x2cc)||
+       rd32(record)!=code){set_eax(c,0);return;}
+    if(action==1){set_eax(c,0xffffffffu);return;} // SIG_IGN persists
+    // Reset before invocation; recursive occurrences see SIG_DFL.
+    state.ssss_signals[c].handler[index]=0;
+    const uint32_t args[]={uint32_t(mapping->signal),mapping->fpe};
+    guest_call(c,action,args,mapping->signal==8?2:1);
+    set_eax(c,0xffffffffu);
+}
+'''+a)
+    a="    if(c)state.ssss_translators.erase(c);"
+    s=rep(s,a,'''    if(c)state.ssss_signals.erase(c);
+    else state.ssss_signals.clear();
+'''+a)
+    a='        {"msvcr100.dll","?_set_se_translator@@YAP6AXIPAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z",ARGC_CDECL,ssss_set_se_translator},'
+    s=rep(s,a,a+'''
+        {"msvcr100.dll","_XcptFilter",ARGC_CDECL,ssss_xcpt_filter},
+        {"msvcr100.dll","signal",ARGC_CDECL,ssss_signal_register},''')
+    p.write_text(s)
+    p=k/"runtime/tests/msvc_eh_tests.cpp";s=p.read_text()
+    a="static void nested(bool rethrow, bool fresh = false) {"
+    s=rep(s,a,'''static unsigned signal_calls=0;
+static uint32_t expected_signal=0,expected_fpe=0,filter_record=0,filter_ptr=0;
+static uint32_t signal_reg(uint32_t sig,uint32_t handler) {
+    const uint32_t args[]={sig,handler};
+    const uint32_t target=imports_resolve("msvcr100.dll","signal");
+    CHECK(target&&imports_argc(target)==ARGC_CDECL);
+    return guest_call(&cpu,target,args,2);
+}
+static uint32_t run_filter(uint32_t code,uint32_t ptr) {
+    const uint32_t args[]={code,ptr};
+    const uint32_t target=imports_resolve("msvcr100.dll","_XcptFilter");
+    CHECK(target&&imports_argc(target)==ARGC_CDECL);
+    return guest_call(&cpu,target,args,2);
+}
+static void filter_signal_callback(X86*c) {
+    ++signal_calls;CHECK(arg(c,0)==expected_signal);
+    if(expected_signal==8)CHECK(arg(c,1)==expected_fpe);
+    CHECK(run_filter(rd32(filter_record),filter_ptr)==0);
+    set_eax(c,0);
+}
+static void ssss_filter_test() {
+    reset();cpu.r[R_ESP]=outer_reg-512;
+    filter_record=alloc(80);filter_ptr=alloc(8);
+    const uint32_t ctx=alloc(0x2cc);
+    wr32(filter_ptr,filter_record);wr32(filter_ptr+4,ctx);
+    wr32(filter_record,0xc0000005u);
+    signal_calls=0;
+    const uint32_t fn=imports_alloc_trampoline("tests.dll","crt signal",filter_signal_callback,ARGC_CDECL);
+    CHECK(run_filter(0xc0000005u,filter_ptr)==0);
+    CHECK(signal_reg(11,1)==0);
+    CHECK(run_filter(0xc0000005u,filter_ptr)==0xffffffffu);
+    CHECK(run_filter(0xc0000005u,filter_ptr)==0xffffffffu);
+    CHECK(run_filter(0xc000001du,filter_ptr)==0);
+    CHECK(signal_reg(11,fn)==1);
+    CHECK(run_filter(0xc0000005u,0)==0);
+    expected_signal=11;
+    CHECK(run_filter(0xc0000005u,filter_ptr)==0xffffffffu&&signal_calls==1);
+    CHECK(run_filter(0xc0000005u,filter_ptr)==0&&signal_calls==1);
+    wr32(filter_record,0xc000008eu);expected_signal=8;expected_fpe=0x83;
+    CHECK(signal_reg(8,fn)==0);
+    CHECK(run_filter(0xc000008eu,filter_ptr)==0xffffffffu&&signal_calls==2);
+    CHECK(run_filter(0xc000008eu,filter_ptr)==0);
+    wr32(filter_record,0xc0000096u);expected_signal=4;
+    CHECK(signal_reg(4,fn)==0);
+    CHECK(run_filter(0xc0000096u,filter_ptr)==0xffffffffu&&signal_calls==3);
+    CHECK(signal_reg(11,1)==0);
+    CHECK(signal_reg(999,fn)==0xffffffffu);
+    reset();cpu.r[R_ESP]=outer_reg-512;
+    CHECK(signal_reg(11,0)==0);
+}
+'''+a)
+    a="    ssss_translator_test();"
+    s=rep(s,a,a+"\n    ssss_filter_test();")
+    p.write_text(s)
+    p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
+    a='    CHECK(!imports_resolve("msvcr100.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
+    s=rep(s,a,'''    {
+        uint32_t rec=heap_alloc(80,true),ctx=heap_alloc(0x2cc,true),ptr=heap_alloc(8,true);
+        CHECK(rec&&ctx&&ptr);
+        if(rec&&ctx&&ptr){
+            wr32(rec,0xc0000005u);wr32(ptr,rec);wr32(ptr+4,ctx);
+            CHECK(invoke(c,crt,"_XcptFilter",{0xc0000005u,ptr},ARGC_CDECL)==0);
+            CHECK(invoke(c,crt,"signal",{11,1},ARGC_CDECL)==0);
+            CHECK(invoke(c,crt,"_XcptFilter",{0xc0000005u,ptr},ARGC_CDECL)==0xffffffffu);
+            CHECK(invoke(c,crt,"_XcptFilter",{0xc000001du,ptr},ARGC_CDECL)==0);
+            CHECK(invoke(c,crt,"signal",{11,0},ARGC_CDECL)==1);
+            CHECK(invoke(c,crt,"_XcptFilter",{0xc0000005u,ptr},ARGC_CDECL)==0);
+        }
+        if(rec)heap_free(rec);
+        if(ctx)heap_free(ctx);
+        if(ptr)heap_free(ptr);
+    }
+'''+a)
+    p.write_text(s)
+    p=ROOT/"ssss-names/validate.py";s=p.read_text()
+    s=rep(s,'s.get("registered",0)<474','s.get("registered",0)<475')
+    s=rep(s,'s.get("missing",0)>5','s.get("missing",0)>4')
+    p.write_text(s)
+    print("SSSS_XCPT_FILTER_APPLIED: synchronous signal dispatch, one-shot/reset tests",flush=True)
+
 def main(k):
     dest=k/"runtime/ssss-demangle"
     shutil.copytree(H/"vendor",dest,dirs_exist_ok=False)
@@ -212,6 +360,7 @@ def main(k):
     a='    CHECK(!imports_resolve("msvcr100.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
     p.write_text(rep(s,a,(H/"abi.inc").read_text()+"\n"+a))
     prepare_translator(k)
+    prepare_exception_filter(k)
     print("SSSS_NAMES_APPLIED: pinned Microsoft demangler, cached guest type names and scoped cleanup",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=pathlib.Path,required=True);main(p.parse_args().kit)
