@@ -1,0 +1,40 @@
+name: SSSS2iOS native bridge safety regression
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-bridge-safety/**', '.github/workflows/ssss-bridge-safety.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-bridge-safety-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-bridge-safety
+            ssss-host
+      - name: Apply and test actual native host bridge
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          mkdir -p build-ssss-host
+          cp ssss-host/host_bridge.cpp "$RUNNER_TEMP/host_bridge.cpp"
+          python3 -u ssss-bridge-safety/prepare.py "$RUNNER_TEMP/host_bridge.cpp"
+          for cc in g++ clang++; do
+            "$cc" -std=c++17 -O2 -Wall -Wextra -Werror -Issss-bridge-safety/fixture -Issss-host "$RUNNER_TEMP/host_bridge.cpp" ssss-bridge-safety/test.cpp -o "$RUNNER_TEMP/bridge-test"
+            "$RUNNER_TEMP/bridge-test" 2>&1 | tee "build-ssss-host/bridge-$cc.log"
+          done
+          clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Issss-bridge-safety/fixture -Issss-host "$RUNNER_TEMP/host_bridge.cpp" ssss-bridge-safety/test.cpp -o "$RUNNER_TEMP/bridge-san"
+          "$RUNNER_TEMP/bridge-san" 2>&1 | tee build-ssss-host/bridge-san.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-bridge-safety-${{ github.run_number }}
+          path: build-ssss-host/bridge-*.log
