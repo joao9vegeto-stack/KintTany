@@ -62,6 +62,16 @@ jobs:
           done
           clang -std=gnu11 -O1 -g -fsanitize=address,undefined -DSSSS_JUMP_TESTING -I"$inc" -Issss-jumps ssss-jumps/checkpoint.c ssss-jumps/abi-test.c -o "$RUNNER_TEMP/checkpoint-abi-san"
           "$RUNNER_TEMP/checkpoint-abi-san" | tee build-ssss-jumps/abi-sanitizer.log
+      - name: Test guest VC10 buffer layout and callback / SEH boundary rejection
+        run: |
+          set -euo pipefail
+          inc="$RUNNER_TEMP/pcrecomp/runtime/recomp32_cpu"
+          for cc in gcc clang; do
+            "$cc" -std=gnu11 -O2 -I"$inc" -Issss-jumps ssss-jumps/checkpoint.c ssss-jumps/guest-test.c -o "$RUNNER_TEMP/guest-jump"
+            "$RUNNER_TEMP/guest-jump" | tee "build-ssss-jumps/$cc-guest.log"
+          done
+          clang -std=gnu11 -O1 -g -fsanitize=address,undefined -I"$inc" -Issss-jumps ssss-jumps/checkpoint.c ssss-jumps/guest-test.c -o "$RUNNER_TEMP/guest-jump-san"
+          "$RUNNER_TEMP/guest-jump-san" | tee build-ssss-jumps/guest-sanitizer.log
       - name: Regenerate both real setjmp callers and compile isolated objects
         run: |
           set -euo pipefail

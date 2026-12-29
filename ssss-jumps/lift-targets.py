@@ -46,7 +46,7 @@ def main():
             idx=[n for n,line in enumerate(lines) if f"/* {site:08X}: call" in line]
             if len(idx)!=1 or "push32(c," not in lines[idx[0]] or "dispatch(c," not in lines[idx[0]]:
                 raise ValueError("unexpected generated call")
-            lines[idx[0]]=("    if (setjmp(*ssss_checkpoint_arm(scope,c,rd32(c->esp))) == 0)"
+            lines[idx[0]]=(f"    if (setjmp(*ssss_checkpoint_arm_vc10(scope,c,rd32(c->esp),rd32(c->esp+4),0x{site+calls[0].size:08X}u,rd32,wr32)) == 0)"
                            " { c->eax=0; } else { ssss_checkpoint_resume(scope,c); }")
             body="\n".join(lines)
             if body.count("return;")!=retcount:
