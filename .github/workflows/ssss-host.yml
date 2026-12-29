@@ -75,6 +75,8 @@ jobs:
         run: |
           python -m py_compile launcher/prepare.py ssss-host/package.py
           python -u ssss-host/prepare-all.py --kit "$RUNNER_TEMP/ssss-kit"
+      - name: Verify prepared Linux and native dispatch modes without modifying source
+        run: python -u ssss-host/dispatch_modes.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Map real executable and audit Win32 and D3D9 registrations
         run: python -u ssss-host/integrate.py audit
       - name: Verify consolidated dependency regression floor
@@ -135,6 +137,8 @@ jobs:
       - name: Apply Cosmos launcher to pinned iOS host
         run: |
           python -u ssss-host/prepare-all.py --kit "$RUNNER_TEMP/ssss-kit"
+      - name: Verify prepared native dispatch before archive preparation
+        run: python -u ssss-host/dispatch_modes.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Retrieve pinned recompiler for missing native targets
         run: |
           git init "$RUNNER_TEMP/pcrecomp"

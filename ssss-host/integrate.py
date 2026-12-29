@@ -186,12 +186,10 @@ def prepare_native():
         f.write("static const Entry registry[]={\n")
         for a in addrs:f.write(f"{{0x{a:08X}u,L_{a:08X}}},\n")
         f.write("};\n")
-    p=K/"tools/gen_stub_translation.py";s=p.read_text()
-    old='void recomp_call(X86 *c, uint32_t target) { stub_trap(c, "call", target); }'
-    if old not in s:raise RuntimeError("Pinned seam changed")
-    s=s.replace(old,'void ssss_bridge_enter(X86*,uint32_t);\nvoid recomp_call(X86 *c, uint32_t target) { ssss_bridge_enter(c,target); }')
-    s=s.replace('void recomp_jump(X86 *c, uint32_t target) { stub_trap(c, "jump", target); }','void recomp_jump(X86 *c, uint32_t target) { ssss_bridge_enter(c,target); }')
-    p.write_text(s)
+    from dispatch_modes import select_native
+    p=K/"tools/gen_stub_translation.py"
+    p.write_text(select_native(p.read_text()))
+    print("SSSS_NATIVE_DISPATCH_SELECTED",flush=True)
     cmake_append("SSSS_IOS_BRIDGE",f'''
 # SSSS_IOS_BRIDGE
 if(IOS AND TARGET recomp_app)
