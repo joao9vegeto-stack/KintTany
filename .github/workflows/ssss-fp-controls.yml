@@ -1,0 +1,43 @@
+name: SSSS2iOS native CRT floating point state
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-fp-controls/**', '.github/workflows/ssss-fp-controls.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-fp-controls-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-host
+            ssss-bridge-safety
+            ssss-fp-controls
+      - name: Apply both bridge overlays and validate live context controls
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host "$RUNNER_TEMP/fixture/runtime"
+          cp ssss-bridge-safety/fixture/runtime/imports.h "$RUNNER_TEMP/fixture/runtime/"
+          cp ssss-fp-controls/guest.h "$RUNNER_TEMP/fixture/runtime/"
+          cp ssss-host/host_bridge.cpp "$RUNNER_TEMP/host_bridge.cpp"
+          python3 -u ssss-bridge-safety/prepare.py "$RUNNER_TEMP/host_bridge.cpp"
+          python3 -u ssss-fp-controls/prepare.py "$RUNNER_TEMP/host_bridge.cpp"
+          for cc in g++ clang++; do
+            "$cc" -std=c++17 -O2 -Wall -Wextra -Werror -I"$RUNNER_TEMP/fixture" -Issss-host "$RUNNER_TEMP/host_bridge.cpp" ssss-fp-controls/test.cpp -o "$RUNNER_TEMP/fp-test"
+            "$RUNNER_TEMP/fp-test" | tee "build-ssss-host/fp-$cc.log"
+          done
+          clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$RUNNER_TEMP/fixture" -Issss-host "$RUNNER_TEMP/host_bridge.cpp" ssss-fp-controls/test.cpp -o "$RUNNER_TEMP/fp-san"
+          "$RUNNER_TEMP/fp-san" | tee build-ssss-host/fp-san.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-fp-controls-${{ github.run_number }}
+          path: build-ssss-host/fp-*.log
