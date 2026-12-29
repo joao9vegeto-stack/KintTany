@@ -195,6 +195,11 @@ def prepare_native():
 if(IOS AND TARGET recomp_app)
  target_sources(recomp_app PRIVATE "{HERE/"aot_bridge.c"}" "{HERE/"host_bridge.cpp"}")
  target_include_directories(recomp_app PRIVATE "{HERE}" "{R}" "{K}")
+ if(DEFINED ENV{{SSSS_VC10_SCOPED}} AND "$ENV{{SSSS_VC10_SCOPED}}" STREQUAL "1")
+  target_sources(recomp_app PRIVATE "{R.parent/'ssss-jump-check'/'candidate.c'}" "{HERE.parent/'ssss-jumps'/'checkpoint.c'}")
+  target_include_directories(recomp_app PRIVATE "{HERE.parent/'ssss-jumps'}")
+  target_compile_definitions(recomp_app PRIVATE SSSS_VC10_SCOPED=1)
+ endif()
  target_link_libraries(recomp_app PRIVATE "{lib}")
  set_target_properties(recomp_app PROPERTIES XCODE_ATTRIBUTE_STRIP_INSTALLED_PRODUCT NO XCODE_ATTRIBUTE_COPY_PHASE_STRIP NO
     XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET 26.0 XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")

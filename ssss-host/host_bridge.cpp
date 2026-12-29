@@ -25,6 +25,15 @@ static void unpack(X86&c,const Wire&w){
 extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){if(!g_mem||a<0x10000u||a>GUEST_SIZE||n>GUEST_SIZE-a){fprintf(stderr,"GUEST_MEMORY_FAULT %08x %zu\n",a,n);abort();}return g_mem+a;}
 extern "C" void* ssss_guest_atomic32(uint32_t a){if(a&3u)abort();return ssss_guest_ptr(a,4);}
 extern "C" int ssss_host_is_import(uint32_t a){return imports_is_trampoline(a);}
+#ifdef SSSS_VC10_SCOPED
+extern "C" int ssss_guest_range_valid(uint32_t a,size_t n){
+    return g_mem && a>=0x10000u && a<=GUEST_SIZE && n<=GUEST_SIZE-a && gm_valid(a,n);
+}
+extern "C" int ssss_host_is_vc10_longjmp(uint32_t a){
+    const char*n=imports_describe(a);
+    return n && (!strcmp(n,"MSVCR100.dll!longjmp") || !strcmp(n,"msvcr100.dll!longjmp"));
+}
+#endif
 static void strict(X86*c,uint32_t a){
     const char*n=imports_describe(a);int kind=ssss_import_class(a);
     if(trace_imports++<4096||kind!=1)fprintf(stderr,"[guest-import] %s addr=%08x eip=%08x esp=%08x ecx=%08x class=%d\n",n?n:"unknown",a,c->eip,c->r[R_ESP],c->r[R_ECX],kind);
