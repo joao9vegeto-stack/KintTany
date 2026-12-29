@@ -1,0 +1,7 @@
+# Android reference, exact platform registration finding
+
+Reference APK beta 1.2 SHA-256 23838adf587f5934edef0c4eb46decb3fc4d7cc6c43cd7309245bd619854fdac. Both ARM64 ELF game libraries were inspected statically. Both have 1762 candidate native named API registrations, including 26 Steam exports, and cover all 18 direct named steam_api.dll imports of the original Windows executable. Among 474 named PE slots the heuristic matches 288; ordinal/data imports and alternative registration routes are excluded. These are registration observations, not behavior coverage.
+
+The native Steam initialization handler was examined and is a stub, not a call to a real Steam client. This does not establish authorization, a legitimate standalone provider, or end-to-end Android gameplay. No implementation bytes, addresses, authorization substitutions, or APK files are included. Native ARM64 host VC10 run 52451611470 reached the Metal link stage; existing source, archive, IPA and release hold remain intact.
+
+The scanner reads the exact local APK and original PE, reports aggregate registration coverage using standard Python and GNU objdump. Do not interpret unobserved registrations as missing functions. This research establishes a native module registration model, not a usable Steamworks provider. The official developer lists PS3, PS4 and Steam editions; a legally obtained console executable is another platform option, not an interchangeable PC binary. See https://www.dimps.co.jp/en-product/id-311/ and https://partner.steamgames.com/doc/api/steam_api .
