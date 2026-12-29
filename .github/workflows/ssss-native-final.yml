@@ -23,6 +23,7 @@ jobs:
             ssss-host
             ssss-jumps
             ssss-native-final
+            ssss-bridge-safety
       - name: Test actual bridge with checked synthetic guest memory
         run: |
           set -euo pipefail
@@ -43,6 +44,18 @@ jobs:
           "$RUNNER_TEMP/checked-san" | tee build-ssss-host/vc10-checked-san.log
           clang "${args[@]}" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/dispatch-test-san"
           "$RUNNER_TEMP/dispatch-test-san" | tee build-ssss-host/vc10-sanitizer.log
+      - name: Regress native host bridge stack and return safety
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          cp ssss-host/host_bridge.cpp "$RUNNER_TEMP/host_bridge.cpp"
+          python3 -u ssss-bridge-safety/prepare.py "$RUNNER_TEMP/host_bridge.cpp"
+          for cc in g++ clang++; do
+            "$cc" -std=c++17 -O2 -Wall -Wextra -Werror -Issss-bridge-safety/fixture -Issss-host "$RUNNER_TEMP/host_bridge.cpp" ssss-bridge-safety/test.cpp -o "$RUNNER_TEMP/bridge-test"
+            "$RUNNER_TEMP/bridge-test" 2>&1 | tee "build-ssss-host/vc10-bridge-$cc.log"
+          done
+          clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Issss-bridge-safety/fixture -Issss-host "$RUNNER_TEMP/host_bridge.cpp" ssss-bridge-safety/test.cpp -o "$RUNNER_TEMP/bridge-san"
+          "$RUNNER_TEMP/bridge-san" 2>&1 | tee build-ssss-host/vc10-bridge-san.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -79,6 +92,7 @@ jobs:
             ssss-platform-native
             ssss-seh
             ssss-native-final
+            ssss-bridge-safety
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -105,6 +119,7 @@ jobs:
           python -u ssss-names/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-platform-native/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-seh/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-bridge-safety/prepare.py ssss-host/host_bridge.cpp
       - name: Verify prepared native dispatch before archive preparation
         run: python -u ssss-host/dispatch_modes.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Retrieve pinned recompiler for missing native targets
