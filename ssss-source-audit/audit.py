@@ -108,6 +108,48 @@ def classify(name,data):
     else:row["format"]="other"
     return row
 
+
+def verify_platform_pair(exe,dll,root):
+    """Compare actual declared PE import/export ABI; verify Authenticode.
+    Never execute a binary or infer a license from signature/export coverage.
+    """
+    report={"same_exe_as_aot":hashlib.sha256(exe).hexdigest()==BASE_EXE,
+            "dll_sha256":hashlib.sha256(dll).hexdigest(),
+            "authorization_verified":False,"gameplay_verified":False}
+    with pefile.PE(data=exe) as game, pefile.PE(data=dll) as steam:
+        required=[i for d in game.DIRECTORY_ENTRY_IMPORT
+                  if d.dll.lower()==b"steam_api.dll" for i in d.imports]
+        exported=getattr(getattr(steam,"DIRECTORY_ENTRY_EXPORT",None),"symbols",[])
+        by_name={e.name:e for e in exported if e.name is not None}
+        by_ord={e.ordinal:e for e in exported}
+        coverage=[]
+        for i in required:
+            e=by_name.get(i.name) if i.name is not None else by_ord.get(i.ordinal)
+            section=steam.get_section_by_rva(e.address) if e is not None and not e.forwarder else None
+            executable=bool(section is not None and section.Characteristics & 0x20000000)
+            coverage.append({"name":i.name.decode("ascii","replace") if i.name else "ordinal "+str(i.ordinal),
+                             "present":e is not None,"forwarded":bool(e and e.forwarder),
+                             "executable_section":executable})
+        report.update(machine_compatible=game.FILE_HEADER.Machine==steam.FILE_HEADER.Machine==0x14c,
+                      direct_imports=len(required),matched=sum(x["present"] for x in coverage),
+                      executable_exports=sum(x["executable_section"] for x in coverage),
+                      import_export_coverage=coverage)
+        report["certificate_table_present"]=bool(steam.OPTIONAL_HEADER.DATA_DIRECTORY[4].Size)
+    tool=shutil.which("osslsigncode")
+    if not tool:raise RuntimeError("Authenticode verifier unavailable")
+    path=root/"candidate-steam-api.dll";path.write_bytes(dll)
+    try:
+        p=subprocess.run([tool,"verify","-CAfile","/etc/ssl/certs/ca-certificates.crt","-in",str(path)],
+                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=90,check=False)
+        msg=p.stdout.decode("utf-8","replace")
+        # Only verifier output, never user-controlled file paths or binary bytes.
+        report["authenticode_exit_code"]=p.returncode
+        report["authenticode_verified_with_system_trust"]=p.returncode==0
+        report["authenticode_summary"]=msg.replace(str(path),"<candidate>")[:16000]
+    finally:path.unlink(missing_ok=True)
+    print("PLATFORM_PAIR_REPORT",json.dumps(report),flush=True)
+    return report
+
 def main():
     OUT.mkdir(exist_ok=True)
     tool=shutil.which("7z") or shutil.which("7zz")
@@ -134,15 +176,27 @@ def main():
         (OUT/"archive-audit.json").write_text(json.dumps(report,indent=2))
         print("[4/5] Inspect bounded candidate binaries without executing them",flush=True)
         candidates=select(rows)
+        pair={}
         for i,(n,size,encrypted) in enumerate(candidates,1):
             print(f"[{i}/{len(candidates)}] {basename(n)} | {size} bytes",flush=True)
             if encrypted or size>LIMIT:
                 item={"name":basename(n),"size":size,"status":"not inspected: encrypted or oversized"}
             else:
-                try:item=classify(basename(n),extract(tool,p,n,size))
+                try:
+                    data=extract(tool,p,n,size)
+                    item=classify(basename(n),data)
+                    key=basename(n)
+                    if key in {"ssss.exe","steam_api.dll"}:
+                        if key in pair:raise RuntimeError("Ambiguous platform pair")
+                        pair[key]=data
                 except (ValueError,RuntimeError,subprocess.TimeoutExpired) as e:item={"name":basename(n),"size":size,"status":"inspection failed","reason":str(e)}
             report["candidates"].append(item)
             (OUT/"archive-audit.json").write_text(json.dumps(report,indent=2))
-        print("[5/5] Report only metadata; discard archive from runner",flush=True)
+        print("[5/5] Verify imported exports and Authenticode; discard private files",flush=True)
+        if set(pair)=={"ssss.exe","steam_api.dll"}:
+            report["platform_pair"]=verify_platform_pair(pair["ssss.exe"],pair["steam_api.dll"],pathlib.Path(td))
+        else:
+            report["platform_pair"]={"status":"missing candidate pair","authorization_verified":False}
+        (OUT/"archive-audit.json").write_text(json.dumps(report,indent=2))
         print("SSSS_NEW_SOURCE_AUDIT",json.dumps(report),flush=True)
 if __name__=="__main__":main()

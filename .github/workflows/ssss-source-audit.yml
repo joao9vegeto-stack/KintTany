@@ -27,6 +27,7 @@ jobs:
           set -euo pipefail
           python -m pip install pefile==2024.8.26 google-api-python-client
           command -v 7z || command -v 7zz
+          if ! command -v osslsigncode; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends osslsigncode; fi
           python -m py_compile ssss-source-audit/audit.py
       - name: Verify new archive and compare original binary identities
         env:
