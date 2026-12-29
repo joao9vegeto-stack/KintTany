@@ -1,0 +1,52 @@
+name: SSSS2iOS targeted VC10 continuation validation
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-jumps/**', '.github/workflows/ssss-jumps.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ssss-jumps-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checkpoint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-jumps
+            ssss-host
+            ssss-port
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test caller-owned nonlocal jumps in portable C
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-jumps
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -O"$opt" ssss-jumps/checkpoint-test.c -o "$RUNNER_TEMP/checkpoint"
+              "$RUNNER_TEMP/checkpoint" | tee "build-ssss-jumps/$cc-O$opt.log"
+            done
+          done
+          clang -std=c11 -O1 -g -fsanitize=address,undefined ssss-jumps/checkpoint-test.c -o "$RUNNER_TEMP/checkpoint-san"
+          "$RUNNER_TEMP/checkpoint-san" | tee build-ssss-jumps/sanitizer.log
+      - name: Get pinned executable for read-only call-site analysis
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SSSS_SOURCE_ONLY: "1"
+        run: |
+          python -m pip install pefile==2024.8.26 capstone==5.0.9 google-api-python-client
+          python -u ssss-host/integrate.py fetch
+      - name: Locate direct and thunked VC10 calls in exact PE
+        run: python -u ssss-jumps/scan.py "$RUNNER_TEMP/ssss-host/game/original/SSSS.exe" --out build-ssss-jumps/continuations.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-continuations-${{ github.run_number }}
+          path: build-ssss-jumps/
