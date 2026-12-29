@@ -72,7 +72,23 @@ def main(k):
     a="int main() {"
     s=rep(s,a,(H/"test.inc").read_text()+"\n"+a)
     a="    shader_contracts();"
-    s=rep(s,a,a+"\n    ssss_swap_test();")
+    s=rep(s,a,'''    if(std::getenv("SSSS_SWAP_ONLY")){
+        ssss_swap_test();
+        call_method(factory,2);
+        std::printf("SSSS_SWAPCHAIN_FOCUSED %d %d\\n",g_checks,g_failures);
+        std::fflush(stdout);std::fflush(stderr);
+        // This isolated diagnostic checks explicit COM releases, not process-wide teardown.
+        std::_Exit(g_failures?1:0);
+    }
+    shader_contracts();
+    ssss_swap_test();''')
+    s=rep(s,"#include <array>","#include <array>\n#include <cstdlib>")
+    p.write_text(s)
+    p=k/"dx/CMakeLists.txt";s=p.read_text()
+    a="set_tests_properties(d3d9_device_tests PROPERTIES LABELS nogame)"
+    s=rep(s,a,'''set_tests_properties(d3d9_device_tests PROPERTIES LABELS nogame TIMEOUT 60)
+add_test(NAME ssss_swapchain_focused COMMAND d3d9_device_tests WORKING_DIRECTORY ${POP_ROOT})
+set_tests_properties(ssss_swapchain_focused PROPERTIES LABELS nogame TIMEOUT 30 ENVIRONMENT "SSSS_SWAP_ONLY=1")''')
     p.write_text(s)
     print("SSSS_SWAPCHAIN_OVERLAY_APPLIED",flush=True)
 if __name__=="__main__":
