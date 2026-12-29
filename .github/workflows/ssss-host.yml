@@ -40,6 +40,20 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv-ssss"
           "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client pillow==12.0.0
           echo "$RUNNER_TEMP/venv-ssss/bin" >> "$GITHUB_PATH"
+      - name: Validate shader parser with GCC, Clang and memory sanitizers before host compilation
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          for compiler in g++ clang++; do
+            for standard in c++17 c++20; do
+              echo "::group::$compiler $standard"
+              "$compiler" -std="$standard" -O2 -Wall -Wextra -Werror -pedantic ssss-host/ctab-test.cpp -o "$RUNNER_TEMP/ssss-ctab-test"
+              "$RUNNER_TEMP/ssss-ctab-test" | tee build-ssss-host/ctab-tests.json
+              echo "::endgroup::"
+            done
+          done
+          clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer ssss-host/ctab-test.cpp -o "$RUNNER_TEMP/ssss-ctab-sanitized"
+          "$RUNNER_TEMP/ssss-ctab-sanitized" | tee build-ssss-host/ctab-tests.json
       - name: Compile and test independent local services
         run: |
           mkdir -p build-ssss-host
@@ -65,10 +79,6 @@ jobs:
         run: python -u ssss-host/integrate.py audit
       - name: Verify consolidated dependency regression floor
         run: python -u ssss-host/validate-family.py
-      - name: Validate shader constant table parsing and malformed input
-        run: |
-          c++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic ssss-host/ctab-test.cpp -o "$RUNNER_TEMP/ssss-ctab-test"
-          "$RUNNER_TEMP/ssss-ctab-test" | tee build-ssss-host/ctab-tests.json
       - name: Analyze next reachable import dependencies of real startup trace
         run: python -u ssss-host/startup-frontier.py
       - name: Reconcile every real PE import, ordinal and unresolved family

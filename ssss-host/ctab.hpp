@@ -13,7 +13,8 @@ namespace ssss::ctab {
 struct Type{
     uint16_t cls=0,kind=0,rows=0,columns=0,elements=0;
     uint32_t logical_bytes=0;
-    std::vector<std::pair<std::string,Type>> members;
+    std::string member_name;
+    std::vector<Type> members;
 };
 struct Constant{
     std::string name;
@@ -52,7 +53,7 @@ class Reader{
             for(unsigned i=0;i<members;++i){
                 std::string name=str(u32(list+i*8));if(name.empty())throw std::runtime_error("CTAB member name");
                 Type child=type(u32(list+i*8+4),depth+1);bytes+=child.logical_bytes;
-                t.members.emplace_back(std::move(name),std::move(child));
+                child.member_name=std::move(name);t.members.emplace_back(std::move(child));
             }
         }else{
             if(members||!t.rows||!t.columns||t.rows>4||t.columns>4)throw std::runtime_error("CTAB dimensions");

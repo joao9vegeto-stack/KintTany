@@ -25,7 +25,7 @@ int main(){
     CHECK(t.creator=="compiler"&&t.target=="vs_3_0"&&t.constants.size()==2);
     CHECK(t.constants[0].name=="color"&&t.constants[0].index==3&&t.constants[0].type.logical_bytes==16);
     CHECK(t.constants[1].type.members.size()==1&&t.constants[1].type.logical_bytes==8);
-    CHECK(t.constants[1].type.members[0].first=="x"&&t.constants[1].type.members[0].second.elements==2);
+    CHECK(t.constants[1].type.members[0].member_name=="x"&&t.constants[1].type.members[0].elements==2);
     auto x=b;w32(x,0,27);CHECK(rejects(x));
     x=b;w32(x,12,0xffffffff);CHECK(rejects(x));
     x=b;w32(x,16,0xfffffff0);CHECK(rejects(x));
