@@ -7,6 +7,10 @@
 extern "C" int ssss_import_class(uint32_t);
 static thread_local X86* active=nullptr;
 static thread_local unsigned trace_imports=0,trace_entries=0;
+#ifdef SSSS_STARTUP_SMOKE
+static thread_local bool ssss_crt_returned=false;
+static bool beyond_crt(){const char*p=std::getenv("SSSS_PROBE_BEYOND_CRT");return p&&strcmp(p,"1")==0;}
+#endif
 static void pack(Wire&w,const X86&c){
     memcpy(w.r,c.r,sizeof w.r);w.eip=c.eip;w.cf=c.eflags_cf;w.zf=c.eflags_zf;w.sf=c.eflags_sf;
     w.of=c.eflags_of;w.pf=c.eflags_pf;w.af=c.eflags_af;w.fs=c.fs_base;w.top=c.fpu_top;w.sw=c.fpu_sw;
@@ -24,7 +28,16 @@ extern "C" int ssss_host_is_import(uint32_t a){return imports_is_trampoline(a);}
 static void strict(X86*c,uint32_t a){
     const char*n=imports_describe(a);int kind=ssss_import_class(a);
     if(trace_imports++<4096||kind!=1)fprintf(stderr,"[guest-import] %s addr=%08x eip=%08x esp=%08x ecx=%08x class=%d\n",n?n:"unknown",a,c->eip,c->r[R_ESP],c->r[R_ECX],kind);
-    if(kind!=1){fprintf(stderr,"IMPORT_NOT_READY %s\n",n?n:"unknown");fflush(stderr);abort();}
+    if(kind!=1){
+        fprintf(stderr,"IMPORT_NOT_READY %s\n",n?n:"unknown");fflush(stderr);
+#ifdef SSSS_STARTUP_SMOKE
+        if(beyond_crt()&&ssss_crt_returned&&n){
+            fprintf(stderr,"SSSS_POST_CRT_IMPORT_BOUNDARY: %s\n",n);
+            fflush(stderr);std::_Exit(42);
+        }
+#endif
+        abort();
+    }
     if(!imports_dispatch(c,a)){fprintf(stderr,"IMPORT_DISPATCH_FAILED %s\n",n?n:"unknown");fflush(stderr);abort();}
 #ifdef SSSS_STARTUP_SMOKE
     // This is a diagnostic executable only; never compiled into the IPA.
@@ -32,9 +45,10 @@ static void strict(X86*c,uint32_t a){
     static thread_local bool locale_returned=false,init_e_returned=false;
     if(n&&strstr(n,"!_create_locale")&&c->r[R_EAX])locale_returned=true;
     if(n&&strstr(n,"!_initterm_e")&&c->r[R_EAX]==0)init_e_returned=true;
-    if(n&&strstr(n,"!_initterm")&&!strstr(n,"!_initterm_e")&&locale_returned&&init_e_returned){
+    if(!ssss_crt_returned&&n&&strstr(n,"!_initterm")&&!strstr(n,"!_initterm_e")&&locale_returned&&init_e_returned){
+        ssss_crt_returned=true;
         fprintf(stderr,"SSSS_REAL_STARTUP_COMPLETE: original C and C++ initializer tables returned; gameplay and Steam not tested\n");
-        fflush(stdout);fflush(stderr);std::_Exit(0);
+        fflush(stdout);fflush(stderr);if(!beyond_crt())std::_Exit(0);
     }
 #endif
 }

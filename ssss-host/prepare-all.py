@@ -6,7 +6,7 @@ STEPS=("launcher/prepare.py","ssss-next/prepare.py","ssss-host/diagnostics.py",
        "ssss-host/startup.py","ssss-host/crt10.py","ssss-host/stl10.py",
        "ssss-host/runtime15.py","ssss-streams/prepare.py","ssss-deps/prepare.py",
        "ssss-graphics/prepare.py","ssss-complete/prepare.py","ssss-local-runtime/prepare.py",
-       "ssss-host/prepare-family.py","ssss-host/prepare-render-crt.py")
+       "ssss-host/prepare-family.py","ssss-host/prepare-render-crt.py","ssss-host/prepare-win32-rtti.py")
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=pathlib.Path,required=True);a=p.parse_args()
     for s in STEPS:py_compile.compile(str(ROOT/s),doraise=True)

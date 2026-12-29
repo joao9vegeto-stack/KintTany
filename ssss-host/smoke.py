@@ -82,7 +82,37 @@ endif()
         s=log.read_text(errors="replace");shutil.copyfile(log,O/"real-startup.log")
         result["crt_initializers_completed"]=result.get("exit_code")==0 and "SSSS_REAL_STARTUP_COMPLETE:" in s
         print(s[-18000:],flush=True);I.report("real-startup.json",result)
-        if result["crt_initializers_completed"]:recovery.report();return
+        if result["crt_initializers_completed"]:
+            # A separate diagnostic invocation starts from the original PE,
+            # continues after CRT, and stops BEFORE an unresolved import.
+            # A known boundary is evidence, not a functional game or a license.
+            postlog=O/f"real-startup-post-crt-{attempt:02d}.log"
+            post={"attempt":attempt,"native_entries":len(recovery.known),
+                  "ios_archive_sha256":result["ios_archive_sha256"],
+                  "gameplay_verified":False,"platform_substituted":False}
+            env=dict(os.environ,SSSS_PROBE_BEYOND_CRT="1")
+            try:
+                with postlog.open("w") as f:
+                    q=subprocess.run([str(binary),str(I.EXE)],cwd=K,env=env,stdout=f,stderr=subprocess.STDOUT,timeout=90)
+                post["exit_code"]=q.returncode
+            except subprocess.TimeoutExpired:
+                post["timed_out"]=True
+            ps=postlog.read_text(errors="replace")
+            print(ps[-24000:],flush=True)
+            boundary=re.search(r"SSSS_POST_CRT_IMPORT_BOUNDARY: ([^\r\n]+)",ps)
+            target=re.search(r"(?:UNRESOLVED_NATIVE_TARGET|UNRESOLVED_ENTRY) ([0-9a-fA-F]{8})",ps)
+            post["crt_reached"]="SSSS_REAL_STARTUP_COMPLETE:" in ps
+            if post.get("exit_code")==42 and boundary and post["crt_reached"]:
+                post["status"]="blocked_import_observed";post["first_blocked_import"]=boundary.group(1)
+                I.report("post-crt.json",post);recovery.report();return
+            if target and attempt<8 and post["crt_reached"]:
+                post["status"]="recoverable_native_target";post["target"]=target.group(1)
+                I.report("post-crt.json",post)
+                recovery.recover(int(target.group(1),16))
+                continue
+            post["status"]="unexpected_post_crt_stop"
+            I.report("post-crt.json",post);recovery.report()
+            raise RuntimeError("Post-CRT probe did not reach an identified import boundary; inspect its log.")
         match=re.search(r"(?:UNRESOLVED_NATIVE_TARGET|UNRESOLVED_ENTRY) ([0-9a-fA-F]{8})",s)
         if not match or attempt==8:raise RuntimeError("Real startup failed; no safe automatic repair. Publication blocked.")
         recovery.recover(int(match.group(1),16))
