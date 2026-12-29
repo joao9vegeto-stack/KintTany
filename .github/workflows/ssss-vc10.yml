@@ -10,7 +10,39 @@ concurrency:
   group: ssss-vc10-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  portable:
+    name: Portable dispatch and memory sanitizer regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-vc10
+            ssss-host
+            ssss-jumps
+      - name: Test actual bridge with checked synthetic guest memory
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          python3 -m py_compile ssss-host/integrate.py ssss-host/smoke.py ssss-jumps/lift-targets.py
+          args=(-std=c11 -DSSSS_VC10_SCOPED -Issss-vc10/fixture -Issss-vc10 -Issss-host -Issss-jumps ssss-host/aot_bridge.c ssss-jumps/checkpoint.c ssss-vc10/dispatch-test.c)
+          for cc in gcc clang; do
+            for opt in 0 2; do
+              "$cc" "${args[@]}" -O"$opt" -Wall -Wextra -Werror -o "$RUNNER_TEMP/dispatch-test"
+              "$RUNNER_TEMP/dispatch-test" | tee "build-ssss-host/vc10-$cc-O$opt.log"
+            done
+          done
+          clang "${args[@]}" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/dispatch-test-san"
+          "$RUNNER_TEMP/dispatch-test-san" | tee build-ssss-host/vc10-sanitizer.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-vc10-portable-${{ github.run_number }}
+          path: build-ssss-host/vc10-*.log
   host:
+    needs: portable
     name: ARM64 VC10 integration and startup regression
     env:
       SSSS_VC10_SCOPED: '1'

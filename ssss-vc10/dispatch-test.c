@@ -13,7 +13,7 @@ static uint8_t memory[0x4000];
 static unsigned checks,host_calls;
 #define CHECK(x) do{++checks;if(!(x)){fprintf(stderr,"check failed: %s\n",#x);abort();}}while(0)
 int ssss_guest_range_valid(uint32_t a,size_t n){return a>=BASE && a-BASE<=sizeof memory && n<=sizeof memory-(a-BASE);}
-void* ssss_guest_ptr(uint32_t a,size_t n){if(!ssss_guest_range_valid(a,n))abort();return memory+a-BASE;}
+void* ssss_guest_ptr(uint32_t a,size_t n){if(!ssss_guest_range_valid(a,n))abort();return memory+(a-BASE);}
 void* ssss_guest_atomic32(uint32_t a){return ssss_guest_ptr(a,4);}
 int ssss_host_is_import(uint32_t a){return a==LONGJMP||a==NORMAL;}
 int ssss_host_is_vc10_longjmp(uint32_t a){return a==LONGJMP;}
