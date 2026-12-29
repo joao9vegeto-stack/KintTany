@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   host:
-    name: ARM64 VC10 integration and startup regression
+    name: Build ARM64 host, package and upload experimental IPA
     env:
       SSSS_VC10_SCOPED: '1'
     runs-on: macos-26
