@@ -54,6 +54,14 @@ jobs:
           done
           clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer ssss-host/ctab-test.cpp -o "$RUNNER_TEMP/ssss-ctab-sanitized"
           "$RUNNER_TEMP/ssss-ctab-sanitized" | tee build-ssss-host/ctab-tests.json
+      - name: Validate classic numeric formatter before host compile
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          for c in g++ clang++; do
+            "$c" -std=c++17 -Wall -Wextra -Werror -pedantic ssss-host/local-numeric-test.cpp -o "$RUNNER_TEMP/ssss-numeric-test"
+            "$RUNNER_TEMP/ssss-numeric-test" | tee build-ssss-host/numeric-tests.json
+          done
       - name: Compile and test independent local services
         run: |
           mkdir -p build-ssss-host
