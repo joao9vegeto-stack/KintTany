@@ -1,0 +1,373 @@
+name: SSSS2iOS C++ RTTI multiple inheritance and first-frame Metal IPA
+on:
+  push:
+    branches: [SSSS2iOS]
+    paths: ['ssss-rtti-mi/**', '.github/workflows/ssss-rtti-mi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ssss-rtti-mi-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Acquire macOS and Linux independently; require current Linux success before packaging.
+  host:
+    name: ARM64 real CPK startup, iOS Metal link and private test IPA
+    env:
+      SSSS_VC10_SCOPED: '1'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-port
+            ssss-host
+            launcher
+            ssss-next
+            ssss-streams
+            ssss-deps
+            ssss-platform
+            ssss-graphics
+            ssss-complete
+            ssss-local-runtime
+            ssss-objects
+            ssss-final
+            ssss-names
+            ssss-jumps
+            ssss-device
+            ssss-vc10
+            ssss-platform-native
+            ssss-seh
+            ssss-native-final
+            ssss-bridge-safety
+            ssss-init-unavailable
+            ssss-fp-controls
+            ssss-swapchain
+            ssss-device-next
+            ssss-local-utils
+            ssss-real-assets
+            ssss-asset-ipa
+            ssss-metal-sm3
+            ssss-first-frame
+            ssss-cpu-query
+            ssss-rtti-mi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv-ssss"
+          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client pillow==12.0.0
+          echo "$RUNNER_TEMP/venv-ssss/bin" >> "$GITHUB_PATH"
+      - name: Verify private source and existing ARM64 library
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-host/integrate.py fetch
+      - name: Retrieve pinned Win32 and Metal host
+        run: |
+          git init "$RUNNER_TEMP/ssss-kit"
+          git -C "$RUNNER_TEMP/ssss-kit" remote add origin https://github.com/A1isandr/web-recomp-kit.git
+          git -C "$RUNNER_TEMP/ssss-kit" fetch --depth=1 origin 4a7da07447e59f02491484c17e4b35543f50f3dd
+          git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
+      - name: Apply Cosmos launcher to pinned iOS host
+        run: |
+          python -u ssss-host/prepare-all.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-objects/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-final/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-names/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-platform-native/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-seh/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-swapchain/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-device-next/resource-types.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-local-utils/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-real-assets/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-asset-ipa/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-metal-sm3/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-first-frame/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-rtti-mi/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-bridge-safety/prepare.py ssss-host/host_bridge.cpp
+          python -u ssss-fp-controls/prepare.py ssss-host/host_bridge.cpp
+          python -u ssss-init-unavailable/prepare.py ssss-host/host_bridge.cpp --smoke ssss-host/smoke.py
+          python -u ssss-device-next/prepare.py
+          python -u ssss-asset-ipa/prepare.py --package
+          python -u ssss-metal-sm3/prepare.py --package
+          python -u ssss-first-frame/prepare.py --native
+          python -u ssss-cpu-query/prepare.py
+      - name: Test actual SM3 bytecode translation and compile generated Metal shaders
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host "$RUNNER_TEMP/ssss-msl"
+          dx="$RUNNER_TEMP/ssss-kit/dx"
+          clang++ -std=c++17 -O2 -pthread -I"$dx" ssss-metal-sm3/generator-test.cpp "$dx/d3d9_shader.cpp" "$dx/d3d9_shadergen.cpp" -o "$RUNNER_TEMP/ssss-shader-test"
+          "$RUNNER_TEMP/ssss-shader-test" "$RUNNER_TEMP/ssss-msl" | tee build-ssss-host/sm3-generator.log
+          if xcrun --sdk iphoneos -f metal >/dev/null 2>&1; then
+            for src in "$RUNNER_TEMP"/ssss-msl/*.metal; do
+              xcrun --sdk iphoneos metal -c "$src" -o "$src.air"
+            done
+            echo 'SSSS_MSL_OFFLINE_COMPILE_OK' | tee build-ssss-host/sm3-metal.log
+          else
+            echo 'SSSS_MSL_OFFLINE_COMPILER_UNAVAILABLE' | tee build-ssss-host/sm3-metal.log
+          fi
+      - name: Verify prepared native dispatch before archive preparation
+        run: python -u ssss-host/dispatch_modes.py --kit "$RUNNER_TEMP/ssss-kit"
+      - name: Retrieve pinned recompiler for missing native targets
+        run: |
+          git init "$RUNNER_TEMP/pcrecomp"
+          git -C "$RUNNER_TEMP/pcrecomp" remote add origin https://github.com/sp00nznet/pcrecomp.git
+          git -C "$RUNNER_TEMP/pcrecomp" fetch --depth=1 origin a21419f672449b719a658c2edcc6c2bac198eaab
+          git -C "$RUNNER_TEMP/pcrecomp" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/pcrecomp" rev-parse HEAD)" = a21419f672449b719a658c2edcc6c2bac198eaab
+      - name: Compile the two real VC10 callers for Apple ARM64 with the exact archive ABI
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host "$RUNNER_TEMP/ssss-jump-check"
+          python -u ssss-device/prepare.py abi
+          work="$RUNNER_TEMP/ssss-jump-check"
+          xcrun clang -std=gnu11 -O2 -DSSSS_JUMP_TESTING -I"$work" -Issss-jumps ssss-jumps/checkpoint.c ssss-jumps/abi-test.c -o "$work/checkpoint-abi"
+          "$work/checkpoint-abi" | tee build-ssss-host/vc10-arm64.log
+          python -u ssss-jumps/lift-targets.py "$RUNNER_TEMP/ssss-host/game/original/SSSS.exe" "$RUNNER_TEMP/pcrecomp" "$work/candidate.c" build-ssss-host/vc10-candidates.json
+          python -u ssss-native-final/prepare.py "$work/candidate.c"
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for src in "$work/candidate.c" ssss-jumps/checkpoint.c; do
+            xcrun --sdk iphoneos clang -target arm64-apple-ios26.0 -isysroot "$sdk" -std=gnu11 -O1 -Werror=implicit-function-declaration -I"$work" -Issss-jumps -c "$src" -o "$work/$(basename "$src").o"
+          done
+          xcrun nm -gU "$work/candidate.c.o" | tee build-ssss-host/vc10-objects.log
+          grep -F '_SSSS_candidate_0089AB90' build-ssss-host/vc10-objects.log
+          grep -F '_SSSS_candidate_0089FA20' build-ssss-host/vc10-objects.log
+          xcrun clang -std=gnu11 -O2 -DSSSS_VC10_SCOPED -I"$work" -Issss-vc10 -Issss-host -Issss-jumps ssss-host/aot_bridge.c ssss-jumps/checkpoint.c ssss-vc10/dispatch-test.c -o "$work/dispatch-test"
+          "$work/dispatch-test" | tee build-ssss-host/vc10-dispatch.log
+      - name: Re-lift all three original CPUID routines and compile against exact ARM64 CPU ABI
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/ssss-host"
+          python -u ssss-cpu-query/lift.py "$work/game/original/SSSS.exe" "$RUNNER_TEMP/pcrecomp" "$work/ssss_cpu_candidates.inc" build-ssss-host/cpu-query-lift.json
+          cp ssss-cpu-query/cpu-query.h "$work/ssss_cpu_query.h"
+          xcrun clang -std=gnu11 -O2 -I"$RUNNER_TEMP/ssss-jump-check" -I"$work" ssss-cpu-query/test.c -o "$RUNNER_TEMP/cpu-query-test"
+          "$RUNNER_TEMP/cpu-query-test" | tee build-ssss-host/cpu-query-tests.log
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios26.0 -isysroot "$sdk" -std=gnu11 -O2 -I"$RUNNER_TEMP/ssss-jump-check" -I"$work" -c ssss-cpu-query/test.c -o "$RUNNER_TEMP/cpu-query-ios.o"
+      - name: Stage both private original CPK files (verified streaming transfer)
+        timeout-minutes: 45
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-real-assets/fetch.py
+      - name: Recover native code and run actual ARM64 startup with real data
+        env:
+          TRACE_FILES: '1'
+        run: python -u ssss-host/native_pipeline.py probe
+      - name: Verify real original startup reached the local utility adapter
+        run: |
+          python -u ssss-init-unavailable/verify.py
+          python -u ssss-real-assets/verify.py
+          python -u ssss-asset-ipa/gate.py
+      - name: Execute original guest using real Metal rendering, require changing nonblack D3D9 frames
+        timeout-minutes: 25
+        run: python -u ssss-first-frame/probe.py
+      - name: Link verified native archive into the iOS Metal host
+        run: python -u ssss-host/native_pipeline.py link
+      - name: Require successful Linux ABI preflight from this exact workflow attempt
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u ssss-asset-ipa/require-linux.py
+      - name: Package explicitly experimental device-test IPA
+        run: python -u ssss-host/package.py package
+      - name: Upload experimental IPA privately (never overwrite an earlier IPA)
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-host/package.py upload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-rtti-mi-native-report-${{ github.run_number }}
+          path: |
+            build-ssss-host/*.json
+            build-ssss-host/sm3-*.log
+            build-ssss-host/first-frame*.log
+            build-ssss-host/cpu-query*.log
+            build-ssss-host/real-startup*.log
+            build-ssss-host/vc10-*.log
+          if-no-files-found: warn
+  graphics:
+    name: Linux import audit and portable host preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ssss-port
+            ssss-host
+            launcher
+            ssss-next
+            ssss-streams
+            ssss-deps
+            ssss-platform
+            ssss-graphics
+            ssss-complete
+            ssss-local-runtime
+            ssss-objects
+            ssss-final
+            ssss-names
+            ssss-platform-native
+            ssss-seh
+            ssss-swapchain
+            ssss-device-next
+            ssss-local-utils
+            ssss-real-assets
+            ssss-asset-ipa
+            ssss-metal-sm3
+            ssss-first-frame
+            ssss-cpu-query
+            ssss-rtti-mi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv-ssss"
+          "$RUNNER_TEMP/venv-ssss/bin/pip" install pefile==2024.8.26 capstone==5.0.9 google-api-python-client pillow==12.0.0
+          echo "$RUNNER_TEMP/venv-ssss/bin" >> "$GITHUB_PATH"
+      - name: Test release gate against actual failed device build
+        run: |
+          python -u ssss-device-next/gate-test.py
+          python -u ssss-asset-ipa/gate-test.py
+      - name: Validate shader parser with GCC, Clang and memory sanitizers before host compilation
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          for compiler in g++ clang++; do
+            for standard in c++17 c++20; do
+              echo "::group::$compiler $standard"
+              "$compiler" -std="$standard" -O2 -Wall -Wextra -Werror -pedantic ssss-host/ctab-test.cpp -o "$RUNNER_TEMP/ssss-ctab-test"
+              "$RUNNER_TEMP/ssss-ctab-test" | tee build-ssss-host/ctab-tests.json
+              echo "::endgroup::"
+            done
+          done
+          clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer ssss-host/ctab-test.cpp -o "$RUNNER_TEMP/ssss-ctab-sanitized"
+          "$RUNNER_TEMP/ssss-ctab-sanitized" | tee build-ssss-host/ctab-tests.json
+      - name: Validate classic numeric formatter before host compile
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          for c in g++ clang++; do
+            "$c" -std=c++17 -Wall -Wextra -Werror -pedantic ssss-host/local-numeric-test.cpp -o "$RUNNER_TEMP/ssss-numeric-test"
+            "$RUNNER_TEMP/ssss-numeric-test" | tee build-ssss-host/numeric-tests.json
+          done
+      - name: Compile and test independent local services
+        run: |
+          mkdir -p build-ssss-host
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread ssss-platform/test.cpp -o "$RUNNER_TEMP/ssss-local-test"
+          "$RUNNER_TEMP/ssss-local-test" | tee build-ssss-host/local-services.json
+      - name: Test bounded guest crash-record parser
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          for cc in g++ clang++; do
+            "$cc" -std=c++17 -O2 -Wall -Wextra -Werror -pedantic ssss-platform-native/test.cpp -o "$RUNNER_TEMP/crash-parser"
+            "$RUNNER_TEMP/crash-parser" | tee "build-ssss-host/platform-$cc.log"
+          done
+          clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all ssss-platform-native/test.cpp -o "$RUNNER_TEMP/crash-parser-san"
+          "$RUNNER_TEMP/crash-parser-san" | tee build-ssss-host/platform-sanitizers.log
+      - name: Verify private executable (no native archive download)
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SSSS_SOURCE_ONLY: "1"
+        run: python -u ssss-host/integrate.py fetch
+      - name: Retrieve pinned Win32 and Metal host
+        run: |
+          git init "$RUNNER_TEMP/ssss-kit"
+          git -C "$RUNNER_TEMP/ssss-kit" remote add origin https://github.com/A1isandr/web-recomp-kit.git
+          git -C "$RUNNER_TEMP/ssss-kit" fetch --depth=1 origin 4a7da07447e59f02491484c17e4b35543f50f3dd
+          git -C "$RUNNER_TEMP/ssss-kit" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/ssss-kit" rev-parse HEAD)" = 4a7da07447e59f02491484c17e4b35543f50f3dd
+      - name: Apply Cosmos launcher and validate Python tooling
+        run: |
+          python -m py_compile launcher/prepare.py ssss-host/package.py
+          python -u ssss-host/prepare-all.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-objects/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-final/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-names/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-platform-native/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-seh/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-swapchain/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-device-next/resource-types.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-local-utils/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-real-assets/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-asset-ipa/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-metal-sm3/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-first-frame/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+          python -u ssss-rtti-mi/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+      - name: Validate actual shader bytecode translation with GCC and Clang
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host "$RUNNER_TEMP/ssss-msl"
+          dx="$RUNNER_TEMP/ssss-kit/dx"
+          for cc in g++ clang++; do
+            "$cc" -std=c++17 -O2 -pthread -I"$dx" ssss-metal-sm3/generator-test.cpp "$dx/d3d9_shader.cpp" "$dx/d3d9_shadergen.cpp" -o "$RUNNER_TEMP/ssss-shader-test"
+            "$RUNNER_TEMP/ssss-shader-test" "$RUNNER_TEMP/ssss-msl" | tee "build-ssss-host/sm3-$cc.log"
+          done
+      - name: Verify prepared Linux and native dispatch modes without modifying source
+        run: python -u ssss-host/dispatch_modes.py --kit "$RUNNER_TEMP/ssss-kit"
+      - name: Test actual guest file ABI at 2 GiB, 4 GiB and 6 GiB offsets
+        run: |
+          set -euo pipefail
+          python -u ssss-asset-ipa/fixture.py
+          trap 'rm -f "$RUNNER_TEMP/ssss-host/game/original/ssss_seek_fixture.bin"' EXIT
+          python -u ssss-host/integrate.py audit
+      - name: Build D3D9 ABI tests and require isolated swap chain checks
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          cmake --build "$RUNNER_TEMP/ssss-host/mac-build" --config Release --target d3d9_device_tests --parallel 4
+          timeout --kill-after=5s 45s ctest --test-dir "$RUNNER_TEMP/ssss-host/mac-build" -R '^ssss_swapchain_focused$' --timeout 30 --output-on-failure -V | tee build-ssss-host/swapchain-tests.log
+          grep -E 'SSSS_SWAPCHAIN_FOCUSED [1-9][0-9]* 0' build-ssss-host/swapchain-tests.log
+          RECOMP_CS=0 ctest --test-dir "$RUNNER_TEMP/ssss-host/mac-build" -R '^ssss_shader_bool_focused$' --timeout 30 --output-on-failure -V | tee build-ssss-host/sm3-abi.log
+          grep -E 'SSSS_SHADER_BOOL_ABI [1-9][0-9]* 0' build-ssss-host/sm3-abi.log
+      - name: Record full D3D9 regressions separately with hard deadline
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          set +e
+          RECOMP_CS=0 timeout --kill-after=5s 75s ctest --test-dir "$RUNNER_TEMP/ssss-host/mac-build" -R '^d3d9_device_tests$' --timeout 60 --output-on-failure -V 2>&1 | tee build-ssss-host/d3d9-full-tests.log
+          result=${PIPESTATUS[0]}
+          set -e
+          python -c 'import json,sys; print(json.dumps({"exit_code":int(sys.argv[1]),"passed":sys.argv[1]=="0","publication_allowed":False}))' "$result" | tee build-ssss-host/d3d9-full-tests.json
+          if [ "$result" != 0 ]; then
+            echo "::warning::Full D3D9 suite has failures or timed out. Native failure-path diagnostic may run; game release remains blocked."
+          fi
+      - name: Run real cooperative scheduler regression tests
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          cmake --build "$RUNNER_TEMP/ssss-host/mac-build" --config Release --target scheduler_tests --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/ssss-host/mac-build" -R '^scheduler_tests$' --timeout 90 --output-on-failure | tee build-ssss-host/first-frame-scheduler.log
+      - name: Run actual runtime SEH and C++ exception tests
+        run: |
+          set -euo pipefail
+          cmake --build "$RUNNER_TEMP/ssss-host/mac-build" --config Release --target msvc_eh_tests seh_tests --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/ssss-host/mac-build" -R '^(msvc_eh_tests|seh_tests)$' --output-on-failure | tee build-ssss-host/seh-tests.log
+      - name: Verify exact import registrations and observed original utility calls
+        run: |
+          python -u ssss-local-utils/scan.py
+          python -u ssss-seh/validate.py
+      - name: Determine whether native IPA work is justified
+        id: release_gate
+        run: python -u ssss-host/release-gate.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SSSS2iOS-rtti-mi-linux-${{ github.run_number }}
+          path: |
+            build-ssss-host/*.json
+            build-ssss-host/sm3-*.log
+            build-ssss-host/first-frame*.log
+            build-ssss-host/cpu-query*.log
+            build-ssss-host/platform-*.log
+            build-ssss-host/seh-tests.log
+            build-ssss-host/swapchain-tests.log
+            build-ssss-host/d3d9-full-tests.log
+          if-no-files-found: warn
