@@ -68,11 +68,7 @@ jobs:
           python -u ssss-jumps/lift-targets.py "$RUNNER_TEMP/ssss-host/game/original/SSSS.exe" "$RUNNER_TEMP/pcrecomp" "$RUNNER_TEMP/candidate.c" build-ssss-jumps/candidate-callers.json
           for cc in gcc clang; do
             "$cc" -std=gnu11 -O1 -Werror=implicit-function-declaration -I"$RUNNER_TEMP/pcrecomp/runtime/recomp32_cpu" -Issss-jumps -c "$RUNNER_TEMP/candidate.c" -o "$RUNNER_TEMP/candidate-$cc.o"
-            nm "$RUNNER_TEMP/candidate-$cc.o" | grep -E ' T SSSS_candidate_00(89AB90|89FA20)        if: always()
-        with:
-          name: SSSS2iOS-continuations-${{ github.run_number }}
-          path: build-ssss-jumps/
-
+            nm "$RUNNER_TEMP/candidate-$cc.o" | grep -E ' T SSSS_candidate_00(89AB90|89FA20)$'
           done
           echo "SSSS_CANDIDATE_OBJECTS_COMPILED" | tee build-ssss-jumps/candidate-compile.log
       - uses: actions/upload-artifact@v4
