@@ -1,3 +1,4 @@
+{ // Isolate RTTI fixture names from all earlier injected ABI fixtures.
 
     uint32_t nm=heap_alloc(512,true);CHECK(nm);
     if(nm){
@@ -20,3 +21,4 @@
         invoke(c,crt,"__clean_type_info_names_internal",{r2},ARGC_CDECL);
         heap_free(nm);
     }
+}
