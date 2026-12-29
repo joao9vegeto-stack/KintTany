@@ -7,7 +7,7 @@ from capstone.x86_const import X86_OP_IMM
 from scan import EXPECTED
 
 # Bounds verified against the exact PE's instruction boundaries and padding.
-CALLERS=[(0x89ab90,0x89abea,0x89aba7,2),(0x89fa20,0x89fc7d,0x89fc0a,1)]
+CALLERS=[(0x89ab90,0x89abea,0x89aba7,2),(0x89fa20,0x89fc7d,0x89fc0a,2)]
 THUNK=0xe6c6d2
 
 def main():
@@ -36,7 +36,7 @@ def main():
             calls=[i for i in ins if i.address==site and i.mnemonic=="call" and
                    i.operands[0].type==X86_OP_IMM and i.operands[0].imm==THUNK]
             if len(calls)!=1 or sum(i.mnemonic=="ret" for i in ins)!=retcount:
-                raise ValueError("call or return mismatch")
+                raise ValueError(f"call or return mismatch at {start:#x}: calls={len(calls)}, returns={[hex(i.address) for i in ins if i.mnemonic=='ret']}, expected={retcount}")
             body=lf.lift_function(raw,start)
             if "RECOMP_TODO(" in body or "extent ends mid-function" in body:
                 raise ValueError("unsupported lift")
@@ -50,7 +50,7 @@ def main():
                            " { c->eax=0; } else { ssss_checkpoint_resume(scope,c); }")
             body="\n".join(lines)
             if body.count("return;")!=retcount:
-                raise ValueError("unexpected tail exit; cannot prove scope lifetime")
+                raise ValueError(f"unexpected tail exit at {start:#x}: generated={body.count('return;')}, expected={retcount}; cannot prove scope lifetime")
             body=body.replace("return;","{ ssss_checkpoint_leave(scope); return; }")
             signature=f"void L_{start:08X}(CPU *c)\n{{"
             if body.count(signature)!=1:raise ValueError("signature changed")
