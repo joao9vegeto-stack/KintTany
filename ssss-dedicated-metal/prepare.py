@@ -220,7 +220,7 @@ def fault_contract():
     md=capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32)
     out=ROOT/'build-ssss-host/first-frame-fault-disasm.log';out.parent.mkdir(exist_ok=True)
     with out.open('w') as f:
-        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40):
+        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40,0x00c4b3e0):
             print(f'SSSS_FAULT_X86_ENTRY {va:08x}',file=f)
             for ins in md.disasm(pe.get_data(va-base,2048),va,count=512):
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
@@ -285,6 +285,18 @@ def local_user_progress(k):
     p.write_text(rep(s,'assert s.get("authentication_required",0)==7','assert s.get("authentication_required",0)==4\nassert all([r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]==n]==["registered"] for n in ("SteamUser","SteamUserStats","SteamApps"))'))
     print("SSSS_LOCAL_USER_PROGRESS_OVERLAY_READY",flush=True)
 
+
+def mobile_contract(k):
+    p=k/"host/Info-ios.plist.in";s=p.read_text()
+    p.write_text(rep(s,"<string>UIInterfaceOrientationPortrait</string>",""))
+    p=k/"host/sdl/platform_ui_ios.mm";s=p.read_text()
+    s=rep(s,"    SDL_SetHint(SDL_HINT_ORIENTATIONS,\n                UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad\n                    ? \"LandscapeLeft LandscapeRight\"\n                    : \"LandscapeLeft LandscapeRight Portrait\");","    SDL_SetHint(SDL_HINT_ORIENTATIONS, \"LandscapeLeft LandscapeRight\");")
+    p.write_text(s)
+    p=k/"host/sdl/main.cpp";s=p.read_text()
+    a="    // The music's synth, built here and not later."
+    p.write_text(rep(s,a,"    // SSSS disables foreign game mods, including the settings page that\n    // normally initializes the control rows. Initialize only local controls.\n    if (platform_ui_touch_device() && !mods_controls_initialized()) {\n        mods_controls_init(RECOMP_CONTROLS_DEFAULT_LAYOUT);\n        fprintf(stderr,\"SSSS_LOCAL_TOUCH_HUD_READY: layout=%s\\n\",\n                mods_controls_layout_name().c_str());\n        fflush(stderr);\n    }\n\n"+a))
+    print("SSSS_MOBILE_CONTRACT_READY: landscape-only, host controls without foreign mods",flush=True)
+
 def kit(k):
     p=k/"host/CMakeLists.txt";s=p.read_text()
     a='''    SOURCES \${HOST}/smoke_main.cpp \${HOST}/script.cpp \${HOST}/input.cpp \${HOST}/input_gate.cpp
@@ -306,14 +318,15 @@ def kit(k):
     observed_d3d_contract(k)
     local_storage(k)
     local_user_progress(k)
+    mobile_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
     s=rep(s,'    script=R/"first-frame.script";script.write_text("# No input: observe the original boot sequence.\\n")\n','')
     s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",')
     s=rep(s,'[str(binary),"--script",str(script)]','[str(binary),str(I.EXE)]')
-    s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False')
-    s=rep(s,'seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))','seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))\n                            if hold_started is not None and time.monotonic()-hold_started>=5 and n>hold_frame:late_frame=True')
+    s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False;last_frame=0;loading_reached=False')
+    s=rep(s,'seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))','seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))')
     s=rep(s,'if hold_started is None:hold_started=time.monotonic()\n                    elif time.monotonic()-hold_started>=5 and len(frames)>=4:','if hold_started is None:hold_started=time.monotonic();hold_frame=frames[-1]["frame"]\n                    elif late_frame and len(frames)>=4:')
     s=rep(s,'|smoke: no renderer")','|smoke: no renderer|SSSS_DEDICATED_LOAD_FAILED|SSSS_DEDICATED_AUDIO_INIT_FAILED|SSSS_DEDICATED_WORKERS_OUTLIVED_SHUTDOWN")')
     s=rep(s,'and "GPU backend: metal" in full','and "GPU backend: metal" in full and "SSSS_DEDICATED_METAL_HOST:" in full')
@@ -324,6 +337,12 @@ def probe():
         except (OSError,subprocess.TimeoutExpired) as exc:
             print("Native disassembly unavailable:",exc,file=native)
 ''')
+    # Keep observing the actual post-logo sequence. A static menu may be
+    # valid; later GPU readbacks need not be distinct from each other.
+    s=rep(s,'                    if bad.search(line):fatal=line.strip()','                    if bad.search(line):fatal=line.strip()\n                    if "SSSS_DEVICE_LOADING_TARGET_REACHED" in line:loading_reached=True')
+    s=rep(s,'                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):','                        if pixels==w*h and lit>=max(1,pixels//1000):\n                            last_frame=max(last_frame,n)\n                            if hold_started is not None and time.monotonic()-hold_started>=25 and n>hold_frame:late_frame=True\n                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):')
+    s=rep(s,'hold_frame=frames[-1]["frame"]','hold_frame=last_frame')
+    s=rep(s,'fatal=fatal,exit_code=exit_code,','fatal=fatal,exit_code=exit_code,device_loading_target_observed=loading_reached,last_nonblack_frame=last_frame,minimum_frame_hold_seconds=25,')
     p.write_text(s);compile(s,str(p),"exec")
     # Print proper separate trace lines, not literal backslash-n sequences.
     for name in ("aot_bridge.c","host_bridge.cpp"):
@@ -333,6 +352,26 @@ def probe():
             if any(x in line for x in ("SSSS_NATIVE_FAULT_TRACE","SSSS_FAULT_DISPATCH","SSSS_NATIVE_BACKTRACE","GUEST_MEMORY_FAULT")):
                 lines[i]=line.replace(r"\\n",r"\n")
         p.write_text("".join(lines))
+    # Device runtime abort named this exact original x86 routine.
+    p=ROOT/"ssss-host/aot_discover.py";s=p.read_text()
+    s=rep(s,"0x004b6dd0,0x004b80d0)","0x004b6dd0,0x004b80d0,0x00c4b3e0)")
+    p.write_text(s);compile(s,str(p),"exec")
+    p=ROOT/"ssss-host/aot_bridge.c";s=p.read_text()
+    a="void dispatch(CPU*c,uint32_t a){"
+    s=rep(s,a,a+'''
+#ifdef SSSS_PORT_SCHED_POLL
+    if(a==0x00c4b3e0u){
+        static _Thread_local int reported;
+        if(!reported){reported=1;fprintf(stderr,"SSSS_DEVICE_LOADING_TARGET_REACHED 00c4b3e0\\n");fflush(stderr);}
+    }
+#endif''')
+    p.write_text(s)
+    # Prior build remains immutable; use a separate private upload.
+    p=ROOT/"ssss-host/package.py";s=p.read_text()
+    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="1ed-rdnScaIiILEVDyVxodl84xEz5lB38"')
+    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-loading-test.pending")
+    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-loading-test-{")
+    p.write_text(s);compile(s,str(p),"exec")
     fault_contract()
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
