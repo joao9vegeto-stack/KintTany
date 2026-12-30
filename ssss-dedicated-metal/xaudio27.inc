@@ -3,6 +3,7 @@
 // graphs and compressed buffers return explicit failure. Guest callbacks are
 // delivered by the guest frame pump, never called on the real-time audio thread.
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -23,7 +24,7 @@ struct XaVoice {
     bool master=false,started=false,connected=true;
     float volume=1,ratio=1,maxratio=2;std::array<float,8> gains{1,1,1,1,1,1,1,1};
     std::array<float,64> matrix{};uint32_t matrix_out=0;
-    double samples=0;std::deque<XaBuffer> queue;
+    double samples=0;uint64_t output_frames=0,underrun_frames=0,underrun_blocks=0;std::deque<XaBuffer> queue;
 };
 struct XaOp {
     uint32_t voice,group;std::function<void(XaVoice&)> apply;
@@ -132,15 +133,21 @@ static void xa_render(float*l,float*r,uint32_t frames,double rate){
         const double need=std::ceil(double(frames)*v.rate*v.ratio/rate);
         const uint32_t missing=uint32_t(std::max(0.,std::min(need,need-available)));
         xa_event(it.first,v.callback,0,missing*v.channels*(v.bits/8));
+        const uint64_t before=xa_rendered;
         xa_mix_voice(it.first,v,m->second,l,r,frames,rate);
+        if(v.connected){const uint64_t produced=xa_rendered-before;v.output_frames+=frames;
+            if(produced<frames){v.underrun_frames+=frames-produced;++v.underrun_blocks;}}
         xa_event(it.first,v.callback,1,0,false,false);
     }
     for(auto&e:xa_eng)if(e.second.running&&e.second.master)xa_event(e.first,e.second.callback,1,0,true,false);
 }
-static void ssss_xa_pump(X86*c){
-    static thread_local bool pumping=false;if(pumping)return;
-    pumping=true;struct Guard{bool&b;~Guard(){b=false;}} guard{pumping};
-    for(unsigned i=0;i<512;++i){
+static void ssss_xa_pump(X86*c,unsigned budget=512){
+    // Guest threads can hand off the scheduler baton from inside a callback.
+    // A thread-local guard alone allows a second guest thread to drain out of order.
+    static std::atomic_flag pumping=ATOMIC_FLAG_INIT;
+    if(pumping.test_and_set(std::memory_order_acquire))return;
+    struct Guard{std::atomic_flag&b;~Guard(){b.clear(std::memory_order_release);}} guard{pumping};
+    for(unsigned i=0;i<budget;++i){
         XaEvent e{};
         {std::lock_guard<std::mutex> lock(xa_mu);if(xa_events.empty())break;e=xa_events.front();xa_events.pop_front();
             if(e.engine){auto it=xa_eng.find(e.owner);if(it==xa_eng.end()||it->second.callback!=e.cb)continue;}
@@ -160,6 +167,7 @@ static void ssss_xa_pump(X86*c){
             fprintf(stderr,"SSSS_XAUDIO_HEALTH voice=%u started=%u running=%u connected=%u queue=%zu samples=%llu volume=%.3f submitted=%llu blocks=%llu rendered=%llu audible=%llu callbacks=%llu pending=%zu\n",
                 it.first,unsigned(v.started),unsigned(e!=xa_eng.end()&&e->second.running),unsigned(v.connected),v.queue.size(),(unsigned long long)v.samples,v.volume,
                 (unsigned long long)xa_submitted,(unsigned long long)xa_blocks,(unsigned long long)xa_rendered,(unsigned long long)xa_audible,(unsigned long long)xa_callbacks,xa_events.size());
+            fprintf(stderr,"SSSS_XAUDIO_TIMING voice=%u output_frames=%llu underrun_frames=%llu underrun_blocks=%llu\n",it.first,(unsigned long long)v.output_frames,(unsigned long long)v.underrun_frames,(unsigned long long)v.underrun_blocks);
         }
     }
     if(xa_audible&&(!last||xa_audible-last>=480000)){last=xa_audible;fprintf(stderr,"SSSS_XAUDIO_PCM_RENDERED frames=%llu audible=%llu\n",(unsigned long long)xa_rendered,(unsigned long long)xa_audible);}
@@ -278,7 +286,13 @@ static void xa_submit(X86*c){
 static void xa_flush(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);auto*o=com_this_arg(c);if(!v||!o){com_ret(c,XA_BAD);return;}size_t keep=v->started&&!v->queue.empty()&&v->queue.front().began?1:0;while(v->queue.size()>keep){auto it=v->queue.begin()+keep;xa_event(o->id,v->callback,4,it->ctx);v->queue.erase(it);}com_ret(c,0);}
 static void xa_discontinuity(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);if(!v){com_ret(c,XA_BAD);return;}if(!v->queue.empty())v->queue.back().flags|=0x40;com_ret(c,0);}
 static void xa_exitloop(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);if(!v||v->master){com_ret(c,XA_BAD);return;}com_ret(c,xa_voice_op(c,*v,arg(c,1),[](XaVoice&w){if(!w.queue.empty())w.queue.front().loops=0;}));}
-static void xa_state(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);uint32_t p=arg(c,1);if(!v||!xa_span(p,16))return;wr32(p,v->queue.empty()?0:v->queue.front().ctx);wr32(p+4,uint32_t(v->queue.size()));uint64_t n=uint64_t(v->samples);wr32(p+8,uint32_t(n));wr32(p+12,uint32_t(n>>32));}
+static void xa_state(X86*c){
+    // The actual game polls GetState on its audio worker even during a slow
+    // graphics frame. Deliver queued callbacks here as well as at Present.
+    // Never invoke guest code on the native audio callback thread.
+    bool pending=false;{std::lock_guard<std::mutex> lock(xa_mu);pending=!xa_events.empty();}
+    if(pending)ssss_xa_pump(c,64);
+    std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);uint32_t p=arg(c,1);if(!v||!xa_span(p,16))return;wr32(p,v->queue.empty()?0:v->queue.front().ctx);wr32(p+4,uint32_t(v->queue.size()));uint64_t n=uint64_t(v->samples);wr32(p+8,uint32_t(n));wr32(p+12,uint32_t(n>>32));}
 static void xa_ratio(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);float n=xa_float(arg(c,1));if(!v||!std::isfinite(n)||n<1.f/1024||n>v->maxratio){com_ret(c,XA_BAD);return;}com_ret(c,xa_voice_op(c,*v,arg(c,2),[n](XaVoice&w){w.ratio=n;}));}
 static void xa_getratio(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);uint32_t p=arg(c,1);if(v&&xa_span(p,4))xa_putf(p,v->ratio);}
 static void xa_rate(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);uint32_t n=arg(c,1);if(!v||!v->queue.empty()||n<1000||n>192000){com_ret(c,XA_BAD);return;}v->rate=n;com_ret(c,0);}
@@ -362,5 +376,17 @@ bool ssss_xaudio_selftest(){
     const uint8_t pcm[]={0x00,0x40,0x00,0xc0};if(xa_sample(pcm,1,16)!=.5f||xa_sample(pcm+2,1,16)!=-.5f)return false;
     XaVoice v,m;v.started=true;XaBuffer b;b.frames=b.end=2;b.pcm={.5f,-.25f,.25f,-.5f};v.queue.push_back(b);float l[2]={},r[2]={};
     const uint64_t saved=xa_rendered,audible=xa_audible;xa_mix_voice(0,v,m,l,r,2,48000);xa_rendered=saved;xa_audible=audible;
-    return v.queue.empty()&&v.samples==2&&l[0]==.5f&&r[0]==-.25f&&l[1]==.25f&&r[1]==-.5f;
+    if(!(v.queue.empty()&&v.samples==2&&l[0]==.5f&&r[0]==-.25f&&l[1]==.25f&&r[1]==-.5f))return false;
+    // Original game supplies 800-frame packets while the device asks 1024.
+    // Assert continuity across packet boundaries, without stretching silence.
+    XaVoice stream;stream.started=true;stream.channels=6;
+    for(unsigned j=0;j<3;++j){XaBuffer pkt;pkt.frames=pkt.end=800;pkt.pcm.resize(4800,.125f);stream.queue.push_back(std::move(pkt));}
+    float left[1024]={},right[1024]={};
+    const uint64_t base=xa_rendered,base_audible=xa_audible;
+    xa_mix_voice(0,stream,m,left,right,1024,48000);
+    bool ok=xa_rendered-base==1024&&stream.samples==1024&&stream.queue.size()==2&&stream.queue.front().pos==224;
+    for(unsigned i=0;i<1024;++i)ok=ok&&left[i]>0&&right[i]>0;
+    xa_rendered=base;xa_audible=base_audible;
+    if(ok)fprintf(stderr,"SSSS_XAUDIO_800_TO_1024_CONTINUITY_OK\n");
+    return ok;
 }

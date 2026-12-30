@@ -1,5 +1,5 @@
-// Dedicated no-input real-GPU boot host. No foreign game globals, scripted
-// simulation, game-specific offsets, or synthetic pictures.
+// Dedicated real-GPU regression host. Real virtual-pad input only; no
+// simulation, guest memory edits or synthetic pictures.
 // D3D9 readback evidence is produced only by the shared d3d9_host.cpp.
 #include "boot.h"
 #include "audio.h"
@@ -7,6 +7,8 @@
 #include "gpu/gpu_factory.h"
 #include "present.h"
 #include "input.h"
+#include "controls/vpad.h"
+extern "C" int ssss_navigation_ready(void);
 #include "../runtime/display_seam.h"
 #include "../runtime/loader.h"
 #include "../runtime/win32.h"
@@ -21,6 +23,9 @@ int mode_w=screen_w,mode_h=screen_h,mode_bpp=32;
 constexpr double audio_rate=48000.0;
 uint64_t rendered_audio=0;
 bool offline_audio=false;
+int replay_step=-1;
+double replay_start=-1;
+
 void pump_audio(){
     if(!offline_audio)return;
     const double elapsed=boot_elapsed();
@@ -39,9 +44,41 @@ void pump_audio(){
     const uint32_t got=host_audio_offline_render(uint32_t(behind),&peak);
     rendered_audio+=got?got:behind;
 }
+// Exercise the same real virtual XInput path as the iPhone. No game memory
+// edits or forced scene state. A timed probe is NOT proof of reaching battle.
+void replay_pad(){
+    if(!ssss_navigation_ready())return;
+    const double t=boot_elapsed();
+    if(replay_start<0){replay_start=t;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_BEGIN\n");fflush(stderr);}
+    struct Action{double at;uint16_t buttons;uint8_t hat;};
+    static const Action actions[]={
+        {3,controls::kPadCross,0},
+        {8,0,controls::kHatRight},
+        {11,0,controls::kHatRight},
+        {15,controls::kPadCross,0},
+        {21,controls::kPadCross,0},
+        {27,controls::kPadCross,0},
+        {33,controls::kPadCross,0}
+    };
+    controls::PadState state{};
+    int step=-1;
+    for(unsigned i=0;i<sizeof(actions)/sizeof(actions[0]);++i)
+        if(t-replay_start>=actions[i].at&&t-replay_start<actions[i].at+0.35){
+            state.buttons=actions[i].buttons;state.hat=actions[i].hat;step=int(i);
+        }
+    if(step>=0&&step!=replay_step){
+        replay_step=step;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_STEP %d buttons=%u hat=%u\n",step,unsigned(state.buttons),unsigned(state.hat));fflush(stderr);
+    }
+    controls::vpad().set_source(controls::kPadSourceTouch,state);
+    static bool done=false;
+    if(!done&&t-replay_start>=38){
+        done=true;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=%d\n",replay_step);fflush(stderr);
+    }
+}
 void tick(){
     if(!boot_on_run_thread())return;
     pump_audio();
+    replay_pad();
     boot_present_windows();
     if(boot_elapsed()>300.0&&!boot_close_requested())
         boot_request_close("dedicated Metal observation deadline");
@@ -122,7 +159,7 @@ int main(int argc,char**argv){
         fprintf(stderr,"SSSS_DEDICATED_AUDIO_INIT_FAILED\n");
         host_present_stop();return 3;
     }
-    fprintf(stderr,"SSSS_DEDICATED_METAL_HOST: original entry=%08x; no scripts, actual mixer, no input\n",loader_entry_point());
+    fprintf(stderr,"SSSS_DEDICATED_METAL_HOST: original entry=%08x; no scripts, actual mixer, timed virtual-pad regression replay\n",loader_entry_point());
     fflush(stderr);
     boot_run();
     if(!sched_guest_threads_stopped()){

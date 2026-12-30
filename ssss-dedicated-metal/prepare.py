@@ -421,9 +421,9 @@ def probe():
     p.write_text(s)
     # Prior build remains immutable; use a separate private upload.
     p=ROOT/"ssss-host/package.py";s=p.read_text()
-    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="16ueSWtpgYsHA2J2X2hGckDQyv-v6QcNw"')
-    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-shader-depth-recovery.pending")
-    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-shader-depth-recovery-{")
+    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="1fOJQY5w6rNHW37eRg_oosaGf5eyRVnIi"')
+    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-global-compatibility.pending")
+    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-global-compatibility-{")
     p.write_text(s);compile(s,str(p),"exec")
     # One same-archive repeat for a pure no-image timeout, not for a fatal
     # guest crash. Keep the failed log and never relax the real-frame gate.
@@ -498,18 +498,20 @@ def probe():
     print("SSSS_IOS_BRIDGE_SYNTAX_OK",flush=True)''')
     a='    if len(addrs)<150512 or ep not in addrs:raise RuntimeError("Native registry regression")'
     s=rep(s,a,a+'''
-    if not {0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30}<=set(addrs):raise RuntimeError("Observed device loading roots missing")
+    if not {0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30,0x00539830,0x00539890,0x005398f0,0x00539960,0x005399b0,0x00539a00}<=set(addrs):raise RuntimeError("Observed device loading roots missing")
     from loading_family import LOADING_OPTIONAL
     from device_transition_audit import MISSING
     report("global-direct-call-symbols.json",{"candidates":len(MISSING),"linked":[f"{a:08x}" for a in MISSING if a in addrs],"missing":[f"{a:08x}" for a in MISSING if a not in addrs]})
     report("loading-family-symbols.json",{"required_present":True,"optional_linked":[f"{a:08x}" for a in LOADING_OPTIONAL if a in addrs],"optional_missing":[f"{a:08x}" for a in LOADING_OPTIONAL if a not in addrs]})''')
     a='    if f"_L_{ep:08X}" not in nm or "_ssss_bridge_enter" not in nm:raise RuntimeError("Bridge not linked")'
-    s=rep(s,a,a+'\n    if any(f"_L_{a:08X}" not in nm for a in (0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30)):raise RuntimeError("Observed device loading root absent from iOS executable")')
+    s=rep(s,a,a+'\n    if any(f"_L_{a:08X}" not in nm for a in (0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30,0x00539830,0x00539890,0x005398f0,0x00539960,0x005399b0,0x00539a00)):raise RuntimeError("Observed device loading root absent from iOS executable")')
     p.write_text(s);compile(s,str(p),"exec")
     from battle_contract import probe_contract
     probe_contract()
     from shader_depth_contract import aot_contract
     aot_contract(ROOT)
+    from global_contract import aot_global
+    aot_global(ROOT)
     fault_contract()
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
