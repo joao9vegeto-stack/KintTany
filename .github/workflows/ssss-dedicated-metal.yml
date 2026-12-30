@@ -383,6 +383,7 @@ jobs:
         run: |
           python -u ssss-local-utils/scan.py
           python -u ssss-offline-social/scan.py
+          python -u ssss-dedicated-metal/storage-scan.py
           python -u ssss-seh/validate.py
       - name: Determine whether native IPA work is justified
         id: release_gate

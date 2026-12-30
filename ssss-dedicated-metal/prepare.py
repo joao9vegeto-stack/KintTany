@@ -217,6 +217,25 @@ def fault_contract():
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
     print('SSSS_FAULT_IMPORT_RETURN_AND_X86_DIAGNOSTICS_READY',flush=True)
 
+def local_storage(k):
+    # Reuse the already tested independent local Store; do not create a Steam client.
+    (k/"ssss-platform").mkdir(exist_ok=True)
+    shutil.copyfile(ROOT/"ssss-platform/local.hpp",k/"ssss-platform/local.hpp")
+    p=ROOT/"ssss-host/compat.inc";s=p.read_text();a="static void ssss_local_shutdown(X86*c){"
+    p.write_text(rep(s,a,(H/"local-storage.inc").read_text()+"\n"+a+"\n    ssss_save_reset();"))
+    p=k/"runtime/imports.cpp";s=p.read_text();a="    ssss_local_social_init();"
+    p.write_text(rep(s,a,a+"\n    extern void ssss_local_storage_init();\n    ssss_local_storage_init();"))
+    p=ROOT/"ssss-host/integrate.py";s=p.read_text();a='||t.name=="SteamFriends"'
+    p.write_text(rep(s,a,a+'||t.name=="SteamRemoteStorage"'))
+    p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
+    s=rep(s,'"SteamNetworking","SteamRemoteStorage"','"SteamNetworking"')
+    a='    CHECK(!imports_resolve("steam_api.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
+    s=rep(s,a,(H/"local-storage-abi.inc").read_text()+"\n"+a)
+    p.write_text("#include <filesystem>\n#include <cstdlib>\n"+s)
+    p=ROOT/"ssss-seh/validate.py";s=p.read_text()
+    p.write_text(rep(s,'assert s.get("authentication_required",0)==8','assert s.get("authentication_required",0)==7\nassert [r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]=="SteamRemoteStorage"]==["registered"]'))
+    print("SSSS_LOCAL_STORAGE_OVERLAY_READY",flush=True)
+
 def kit(k):
     p=k/"host/CMakeLists.txt";s=p.read_text()
     a='''    SOURCES \${HOST}/smoke_main.cpp \${HOST}/script.cpp \${HOST}/input.cpp \${HOST}/input_gate.cpp
@@ -236,6 +255,7 @@ def kit(k):
         raise RuntimeError("Foreign game sources still linked")
     graphics_contract(k)
     observed_d3d_contract(k)
+    local_storage(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()

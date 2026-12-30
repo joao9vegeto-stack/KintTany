@@ -16,7 +16,7 @@ def run_probe(binary,exe,kit,out,baseline):
     result["unavailable_returns"]=s.count(marker)
     result["crt_reached"]="SSSS_REAL_STARTUP_COMPLETE:" in s
     tail=s.split(marker,1)[1] if marker in s else ""
-    boundary=re.search(r"SSSS_POST_CRT_IMPORT_BOUNDARY: ([^\r\n]+)",tail)
+    boundary=re.search(r"^(?:SSSS_POST_CRT_IMPORT_BOUNDARY: |IMPORT_NOT_READY )([^\r\n]+)",tail,re.M)
     missing=re.search(r"(?:UNRESOLVED_NATIVE_TARGET|UNRESOLVED_ENTRY) ([0-9a-fA-F]{8})",tail)
     result["next_blocked_import"]=boundary.group(1) if boundary else None
     result["unresolved_native_target_observed"]=bool(missing)

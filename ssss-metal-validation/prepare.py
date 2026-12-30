@@ -8,7 +8,7 @@ def patch(p,a,b):
     if p.suffix==".py":compile(s,str(p),"exec")
 # Last three real runtime targets are mandatory in next recovery.
 p=ROOT/"ssss-host/aot_discover.py"
-patch(p,"0x009e18f0,0x009df790)","0x009e18f0,0x009df790,0x004aa020,0x0080f970,0x0080f9e0)")
+patch(p,"0x009e18f0,0x009df790)","0x009e18f0,0x009df790,0x004aa020,0x0080f970,0x0080f9e0,0x004b6dd0,0x004b80d0)")
 p=ROOT/"ssss-first-frame/probe.py"
 s=p.read_text()
 s=rep(s,'fatal=None;exit_code=None','fatal=None;exit_code=None;stopped_by_probe=False;hold_started=None;alive_after_frame_hold=False')
