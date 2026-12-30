@@ -8,8 +8,34 @@ def rep(s,a,b):
 def apply(k,root):
     p=k/"dx/com.h";s=p.read_text()
     s=rep(s,"    IF_D3DSTATEBLOCK9,","    IF_D3DSTATEBLOCK9,\n    IF_SSSS_XA_ENGINE,\n    IF_SSSS_XA_MASTER,\n    IF_SSSS_XA_SOURCE,")
-    s=rep(s,"    K_SSSS_STATEBLOCK,","    K_SSSS_STATEBLOCK,\n    K_SSSS_XA_ENGINE,\n    K_SSSS_XA_VOICE,")
+    s=rep(s,"    K_SSSS_STATEBLOCK,","    K_SSSS_STATEBLOCK,\n    K_SSSS_XA_ENGINE,\n    K_SSSS_XA_VOICE,\n    K_SSSS_COM_KIND_COUNT,")
     p.write_text(s)
+    # Extend every COM kind-dependent table together. Never shift a 64-bit
+    # integer by a kind >=64 or skip a new object's destructor.
+    p=k/"dx/com.cpp";s=p.read_text()
+    s=rep(s,"#include <vector>","#include <vector>\n#include <bitset>")
+    s=rep(s,"uint64_t g_kind_mask[IF_COUNT] = {0}; // bit per ComKind","constexpr size_t SSSS_COM_CAPACITY=static_cast<size_t>(K_SSSS_COM_KIND_COUNT);\nstd::bitset<SSSS_COM_CAPACITY> g_kind_mask[IF_COUNT]; // bit per ComKind")
+    s=rep(s,"g_dtor[64]","g_dtor[SSSS_COM_CAPACITY]")
+    s=rep(s,"g_ref_hook[64]","g_ref_hook[SSSS_COM_CAPACITY]")
+    s=rep(s,"g_qi_hook[64]","g_qi_hook[SSSS_COM_CAPACITY]")
+    s=rep(s,"g_view_filter[64]","g_view_filter[SSSS_COM_CAPACITY]")
+    s=rep(s,"return (size_t)iface < IF_COUNT && (g_kind_mask[iface] & (uint64_t(1) << (unsigned)kind)) != 0;","return (size_t)iface < IF_COUNT && (size_t)kind < SSSS_COM_CAPACITY && g_kind_mask[iface].test((size_t)kind);")
+    s=rep(s,"if (iface < IF_COUNT && (uint32_t)kind < 64)\n        g_kind_mask[iface] |= uint64_t(1) << (uint32_t)kind;","if ((size_t)iface < IF_COUNT && (size_t)kind < SSSS_COM_CAPACITY)\n        g_kind_mask[iface].set((size_t)kind);")
+    s=rep(s,"if ((uint32_t)target->kind < 64 &&\n        !(g_kind_mask[want] & (uint64_t(1) << (uint32_t)target->kind))) {","if (!com_iface_binds(want,target->kind)) {")
+    a="(size_t)o->kind < 64"
+    if s.count(a)!=5:raise RuntimeError('COM capacity hook seam changed: '+a)
+    s=s.replace(a,"(size_t)o->kind < SSSS_COM_CAPACITY")
+    a="(size_t)kind < 64"
+    if s.count(a)!=4:raise RuntimeError('COM capacity hook seam changed: '+a)
+    s=s.replace(a,"(size_t)kind < SSSS_COM_CAPACITY")
+    a="(size_t)target->kind < 64"
+    if s.count(a)!=1:raise RuntimeError('COM capacity hook seam changed: '+a)
+    s=s.replace(a,"(size_t)target->kind < SSSS_COM_CAPACITY")
+    import re
+    if re.search(r'g_(?:dtor|ref_hook|qi_hook|view_filter)\[64\]|g_kind_mask.*<<|(?:kind|->kind) < 64',s):
+        raise RuntimeError("Legacy COM kind limit remains")
+    p.write_text(s)
+    print("SSSS_COM_REGISTRY_CAPACITY_READY",flush=True)
     p=k/"dx/host_api.h";s=p.read_text()
     a="void host_audio_play(const HostAudioPlay *p);"
     p.write_text(rep(s,a,a+"\ntypedef void (*HostXAudioRender)(float*,float*,uint32_t,double);\nint host_audio_set_xaudio_source(HostXAudioRender render);"))

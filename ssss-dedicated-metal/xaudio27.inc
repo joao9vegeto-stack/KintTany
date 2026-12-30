@@ -233,7 +233,7 @@ static const ComMethod xa_engine_methods[]={
     {"StopEngine",1,xa_stop_engine},{"CommitChanges",2,xa_commit},{"GetPerformanceData",2,com_stub_notimpl},{"SetDebugConfiguration",3,xa_debug}
 };
 static void ssss_xa_register(){
-    static_assert(K_SSSS_XA_VOICE<64,"COM kind capacity");
+    static_assert(K_SSSS_XA_VOICE<K_SSSS_COM_KIND_COUNT,"COM kind capacity");
     static_assert(sizeof xa_source_methods/sizeof xa_source_methods[0]==29,"XAudio2.7 source ABI");
     static const uint8_t cls[]={0x85,0x86,0x50,0x5a,0x54,0xa2,0xba,0x4f,0x9b,0x82,0x9a,0x24,0xb0,0x03,0x06,0xaf};
     static const uint8_t dbg[]={0x35,0xea,0x05,0xdb,0x29,0x03,0x4b,0x4d,0xa5,0x3a,0x6d,0xea,0xd0,0x3d,0x38,0x52};
@@ -251,7 +251,25 @@ static void ssss_xa_reset(){
 }
 }
 bool ssss_xaudio_selftest(){
+    // Real COM registry exercise at the new kind boundary, not a mock.
+    // Verify that old graphics kinds still bind and invalid kinds do not.
+    if(!com_iface_binds(IF_D3DSTATEBLOCK9,K_SSSS_STATEBLOCK)||
+       !com_iface_binds(IF_SSSS_XA_ENGINE,K_SSSS_XA_ENGINE)||
+       !com_iface_binds(IF_SSSS_XA_SOURCE,K_SSSS_XA_VOICE)||
+       !com_iface_binds(IF_SSSS_XA_MASTER,K_SSSS_XA_VOICE)||
+       com_iface_binds(IF_SSSS_XA_ENGINE,K_SSSS_XA_VOICE)||
+       com_iface_binds(IF_SSSS_XA_SOURCE,static_cast<ComKind>(K_SSSS_COM_KIND_COUNT))||
+       com_iface_binds(IF_SSSS_XA_SOURCE,static_cast<ComKind>(65535)))return false;
+    auto*obj=com_new(K_SSSS_XA_VOICE);
+    if(!obj)return false;
+    const uint32_t id=obj->id;
+    {std::lock_guard<std::mutex> lock(xa_mu);xa_voices.emplace(id,XaVoice{});}
+    uint32_t view=com_view(obj,IF_SSSS_XA_SOURCE);
+    bool good=view&&com_this(view,IF_SSSS_XA_SOURCE)==obj;
+    com_release(obj);
     std::lock_guard<std::mutex> lock(xa_mu);
+    if(!good||xa_voices.count(id)||com_get(id))return false;
+    fprintf(stderr,"SSSS_COM_VOICE_LIFETIME_OK kind=%u capacity=%u\n",unsigned(K_SSSS_XA_VOICE),unsigned(K_SSSS_COM_KIND_COUNT));
     const uint8_t pcm[]={0x00,0x40,0x00,0xc0};if(xa_sample(pcm,1,16)!=.5f||xa_sample(pcm+2,1,16)!=-.5f)return false;
     XaVoice v,m;v.started=true;XaBuffer b;b.frames=b.end=2;b.pcm={.5f,-.25f,.25f,-.5f};v.queue.push_back(b);float l[2]={},r[2]={};
     const uint64_t saved=xa_rendered,audible=xa_audible;xa_mix_voice(0,v,m,l,r,2,48000);xa_rendered=saved;xa_audible=audible;
