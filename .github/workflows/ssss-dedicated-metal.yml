@@ -106,6 +106,8 @@ jobs:
           python -u ssss-aot-closure/prepare.py
           python -u ssss-metal-validation/prepare.py
           python -u ssss-dedicated-metal/prepare.py --probe
+      - name: Compile exact Metal texture sampling helper with macOS and iOS ARC before expensive AOT work
+        run: python -u ssss-dedicated-metal/metal-sample-syntax.py "$RUNNER_TEMP/ssss-kit"
       - name: Test actual SM3 bytecode translation and compile generated Metal shaders
         run: |
           set -euo pipefail

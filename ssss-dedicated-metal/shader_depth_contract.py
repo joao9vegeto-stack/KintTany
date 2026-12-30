@@ -100,11 +100,14 @@ def graphics_contract(k):
             default:break;
         }
         if(!xrgb&&sf==fmt)return tex;
-        id<MTLTexture>&view=srgb?t.srgb_sample:t.linear_sample;
+        // ARC retains a local strong value; assign back explicitly, not through an unqualified reference.
+        id<MTLTexture> view=srgb?t.srgb_sample:t.linear_sample;
         if(!view){
             MTLTextureSwizzleChannels sw=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed,MTLTextureSwizzleGreen,MTLTextureSwizzleBlue,xrgb?MTLTextureSwizzleOne:MTLTextureSwizzleAlpha);
             view=[tex newTextureViewWithPixelFormat:sf textureType:tex.textureType
                    levels:NSMakeRange(0,tex.mipmapLevelCount) slices:NSMakeRange(0,t.cube?6:1) swizzle:sw];
+            if(srgb)t.srgb_sample=view;
+            else t.linear_sample=view;
             static unsigned traces=0;
             if(traces++<32)fprintf(stderr,"SSSS_SAMPLE_VIEW fmt=%08x srgb=%u xrgb=%u ok=%u\n",t.desc.format,unsigned(srgb),unsigned(xrgb),unsigned(view!=nil));
         }
