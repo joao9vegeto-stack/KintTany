@@ -46,6 +46,8 @@ def kit_contract(k):
     render_apply(k)
     from fidelity_contract import apply as fidelity_apply
     fidelity_apply(k)
+    from shader_depth_contract import graphics_contract
+    graphics_contract(k)
     print("SSSS_BATTLE_TEXTURE_CONTRACT_READY",flush=True)
 def probe_contract():
     p=ROOT/"ssss-host/native_recovery.py";s=p.read_text()
