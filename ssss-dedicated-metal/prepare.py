@@ -441,6 +441,8 @@ def probe():
     # Reduce unbuffered log traffic on iPhone only. CI retains full traces,
     # unknown imports are ALWAYS logged, and periodic heartbeats stay active.
     p=ROOT/"ssss-host/host_bridge.cpp";s=p.read_text()
+    # recomp_env is declared by the pinned platform header, not win32.h.
+    s=rep(s,'#include "runtime/imports.h"','#include "runtime/imports.h"\n#include "platform/os.h"')
     a="    if(trace_imports++<4096||kind!=1||sample)"
     s=rep(s,a,'''#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
     const unsigned ssss_trace_limit=recomp_env("SSSS_VERBOSE_IMPORTS")?4096u:256u;
@@ -457,6 +459,19 @@ def probe():
         f.append("device loading boundary not returned with later live Metal frames")''')
     p.write_text(s);compile(s,str(p),"exec")
     p=ROOT/"ssss-host/integrate.py";s=p.read_text()
+    # Compile the exact device-only branch of the prepared bridge against
+    # the actual iPhone SDK immediately after config generation, before AOT
+    # recovery or Metal. No fake Apple defines in a Linux compilation.
+    a='    ep,_=setup();lib=R/"libssss_aot.a"'
+    s=rep(s,a,'''    ep,_=setup();lib=R/"libssss_aot.a"
+    sdk=subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-path"],text=True).strip()
+    run(["xcrun","--sdk","iphoneos","clang++","-target","arm64-apple-ios26.0",
+         "-isysroot",sdk,"-std=c++20","-fsyntax-only",
+         "-DSSSS_PORT_SCHED_POLL=1","-DSSSS_VC10_SCOPED=1",
+         "-I"+str(K),"-I"+str(R/"preflight"),"-I"+str(R),
+         "-I"+str(HERE),"-I"+str(HERE.parent/"ssss-jumps"),
+         str(HERE/"host_bridge.cpp")],cwd=K)
+    print("SSSS_IOS_BRIDGE_SYNTAX_OK",flush=True)''')
     a='    if len(addrs)<150512 or ep not in addrs:raise RuntimeError("Native registry regression")'
     s=rep(s,a,a+'''
     if not {0x00c4b3e0,0x00c74180,0x00c77ab0}<=set(addrs):raise RuntimeError("Observed device loading roots missing")
