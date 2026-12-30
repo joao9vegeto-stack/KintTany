@@ -275,6 +275,11 @@ jobs:
             "$c" -std=c++17 -Wall -Wextra -Werror -pedantic ssss-host/local-numeric-test.cpp -o "$RUNNER_TEMP/ssss-numeric-test"
             "$RUNNER_TEMP/ssss-numeric-test" | tee build-ssss-host/numeric-tests.json
           done
+      - name: Test typed local progression and bounded completion queue (GCC, Clang, sanitizers)
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          bash ssss-dedicated-metal/run-local-tests.sh | tee build-ssss-host/local-progress-tests.log
       - name: Compile and test independent local services
         run: |
           mkdir -p build-ssss-host
@@ -384,6 +389,7 @@ jobs:
           python -u ssss-local-utils/scan.py
           python -u ssss-offline-social/scan.py
           python -u ssss-dedicated-metal/storage-scan.py
+          python -u ssss-dedicated-metal/platform-census.py "$RUNNER_TEMP/ssss-host/game/original/SSSS.exe" --out build-ssss-host/platform-census.json
           python -u ssss-seh/validate.py
       - name: Determine whether native IPA work is justified
         id: release_gate
@@ -401,4 +407,5 @@ jobs:
             build-ssss-host/seh-tests.log
             build-ssss-host/swapchain-tests.log
             build-ssss-host/d3d9-full-tests.log
+            build-ssss-host/local-progress-tests.log
           if-no-files-found: warn

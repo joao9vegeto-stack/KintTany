@@ -1,8 +1,6 @@
 name: SSSS2iOS actual Steam initialization failure path
 on:
-  push:
-    branches: [SSSS2iOS]
-    paths: ['ssss-init-unavailable/**', '.github/workflows/ssss-init-unavailable.yml']
+  # Archived diagnostic workflow: explicit manual invocation only.
   workflow_dispatch:
 permissions:
   contents: read

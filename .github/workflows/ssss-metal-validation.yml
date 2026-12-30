@@ -1,8 +1,6 @@
 name: SSSS2iOS actual Metal validation and native fault attribution
 on:
-  push:
-    branches: [SSSS2iOS]
-    paths: ['ssss-metal-validation/**', '.github/workflows/ssss-metal-validation.yml']
+  # Archived diagnostic workflow: explicit manual invocation only.
   workflow_dispatch:
 permissions:
   contents: read

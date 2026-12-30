@@ -6,6 +6,7 @@ P=Path("build-ssss-host")
 def failures(pre,assets,real,log,sha):
     f=[]
     if pre.get("actual_gpu_test_allowed") is not True or pre.get("ios_archive_sha256")!=sha:f.append("null preflight/identity mismatch")
+    if pre.get("diagnostic_only") or pre.get("known_external_boundary"):f.append("external user provider unavailable; diagnostic only, no IPA")
     if real.get("ios_archive_sha256")!=sha:f.append("Metal archive mismatch")
     if real.get("real_metal") is not True or real.get("changing_nonblack_d3d9_frames_verified") is not True or real.get("stopped_by_probe") is not True or real.get("alive_after_frame_hold") is not True:f.append("live changing Metal frames not verified")
     if real.get("authorized_platform_provider") is not False or real.get("gameplay_verified") is not False or real.get("menu_verified") is not False:f.append("unverified platform/gameplay claim")

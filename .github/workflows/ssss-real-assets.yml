@@ -1,8 +1,6 @@
 name: SSSS2iOS real assets and local lifecycle
 on:
-  push:
-    branches: [SSSS2iOS]
-    paths: ['ssss-real-assets/**', '.github/workflows/ssss-real-assets.yml']
+  # Archived diagnostic workflow: explicit manual invocation only.
   workflow_dispatch:
 permissions:
   contents: read
