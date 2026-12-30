@@ -200,6 +200,12 @@ jobs:
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u ssss-host/package.py upload
+      - name: Preserve actual GPU frames privately even when the battle gate fails
+        if: always()
+        timeout-minutes: 8
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-dedicated-metal/upload-visual-audit.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

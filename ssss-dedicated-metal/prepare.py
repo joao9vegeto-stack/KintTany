@@ -331,6 +331,8 @@ def kit(k):
     fidelity_apply(k)
     from navigation_contract import apply as navigation_apply
     navigation_apply(k)
+    from visual_audit import kit as visual_kit
+    visual_kit(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
@@ -516,6 +518,8 @@ def probe():
     aot_contract(ROOT)
     from global_contract import aot_global
     aot_global(ROOT)
+    from visual_audit import native as visual_native
+    visual_native(ROOT)
     fault_contract()
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
