@@ -8,7 +8,18 @@ def rep(s,a,b):
 def apply(k,root):
     p=k/"dx/com.h";s=p.read_text()
     s=rep(s,"    IF_D3DSTATEBLOCK9,","    IF_D3DSTATEBLOCK9,\n    IF_SSSS_XA_ENGINE,\n    IF_SSSS_XA_MASTER,\n    IF_SSSS_XA_SOURCE,")
-    s=rep(s,"    K_SSSS_STATEBLOCK,","    K_SSSS_STATEBLOCK,\n    K_SSSS_XA_ENGINE,\n    K_SSSS_XA_VOICE,\n    K_SSSS_COM_KIND_COUNT,")
+    # Append new kinds after ALL pre-existing kinds, including CTAB.
+    # Preserve existing numeric identities and keep the count truly last.
+    begin=s.index("enum ComKind : uint16_t {")
+    end=s.index("};",begin)
+    enum=s[begin:end]
+    if not enum.rstrip().endswith("K_SSSS_CTAB,"):
+        raise RuntimeError("Unexpected final pre-existing COM kind")
+    if "K_SSSS_COM_KIND_COUNT" in enum:raise RuntimeError("Duplicate COM sentinel")
+    s=s[:end]+"    K_SSSS_XA_ENGINE,\n    K_SSSS_XA_VOICE,\n    K_SSSS_COM_KIND_COUNT,\n"+s[end:]
+    end=s.index("};",begin)
+    if not s[begin:end].rstrip().endswith("K_SSSS_COM_KIND_COUNT,"):
+        raise RuntimeError("COM count is not final")
     p.write_text(s)
     # Extend every COM kind-dependent table together. Never shift a 64-bit
     # integer by a kind >=64 or skip a new object's destructor.
@@ -35,7 +46,19 @@ def apply(k,root):
     if re.search(r'g_(?:dtor|ref_hook|qi_hook|view_filter)\[64\]|g_kind_mask.*<<|(?:kind|->kind) < 64',s):
         raise RuntimeError("Legacy COM kind limit remains")
     p.write_text(s)
-    print("SSSS_COM_REGISTRY_CAPACITY_READY",flush=True)
+    # Existing graphics overlays still encode the original 64-bit bound.
+    # Change the assertion, not the registration or implementation.
+    p=k/"dx/d3d9.cpp";s=p.read_text()
+    for kind,message in (("K_SSSS_CTAB","COM kind mask exhausted"),
+                         ("K_D3D9SWAP","COM kind mask capacity"),
+                         ("K_SSSS_STATEBLOCK","COM kind mask capacity")):
+        a=f'static_assert({kind}<64,"{message}");'
+        b=f'static_assert({kind}<K_SSSS_COM_KIND_COUNT,"{message}");'
+        s=rep(s,a,b)
+    if re.search(r'static_assert\s*\(\s*K_\w+\s*<\s*64\b',s):
+        raise RuntimeError("Unmigrated graphics COM kind limit")
+    p.write_text(s)
+    print("SSSS_COM_REGISTRY_CAPACITY_READY: old graphics kinds preserved; final count includes CTAB and audio",flush=True)
     p=k/"dx/host_api.h";s=p.read_text()
     a="void host_audio_play(const HostAudioPlay *p);"
     p.write_text(rep(s,a,a+"\ntypedef void (*HostXAudioRender)(float*,float*,uint32_t,double);\nint host_audio_set_xaudio_source(HostXAudioRender render);"))

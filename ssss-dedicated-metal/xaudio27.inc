@@ -233,7 +233,7 @@ static const ComMethod xa_engine_methods[]={
     {"StopEngine",1,xa_stop_engine},{"CommitChanges",2,xa_commit},{"GetPerformanceData",2,com_stub_notimpl},{"SetDebugConfiguration",3,xa_debug}
 };
 static void ssss_xa_register(){
-    static_assert(K_SSSS_XA_VOICE<K_SSSS_COM_KIND_COUNT,"COM kind capacity");
+    static_assert(K_SSSS_CTAB<K_SSSS_XA_ENGINE&&K_SSSS_XA_ENGINE<K_SSSS_XA_VOICE&&K_SSSS_XA_VOICE+1==K_SSSS_COM_KIND_COUNT,"COM kind order/capacity");
     static_assert(sizeof xa_source_methods/sizeof xa_source_methods[0]==29,"XAudio2.7 source ABI");
     static const uint8_t cls[]={0x85,0x86,0x50,0x5a,0x54,0xa2,0xba,0x4f,0x9b,0x82,0x9a,0x24,0xb0,0x03,0x06,0xaf};
     static const uint8_t dbg[]={0x35,0xea,0x05,0xdb,0x29,0x03,0x4b,0x4d,0xa5,0x3a,0x6d,0xea,0xd0,0x3d,0x38,0x52};
@@ -254,6 +254,8 @@ bool ssss_xaudio_selftest(){
     // Real COM registry exercise at the new kind boundary, not a mock.
     // Verify that old graphics kinds still bind and invalid kinds do not.
     if(!com_iface_binds(IF_D3DSTATEBLOCK9,K_SSSS_STATEBLOCK)||
+       !com_iface_binds(IF_SSSS_CTAB,K_SSSS_CTAB)||
+       !com_iface_binds(IF_D3DSWAPCHAIN9,K_D3D9SWAP)||
        !com_iface_binds(IF_SSSS_XA_ENGINE,K_SSSS_XA_ENGINE)||
        !com_iface_binds(IF_SSSS_XA_SOURCE,K_SSSS_XA_VOICE)||
        !com_iface_binds(IF_SSSS_XA_MASTER,K_SSSS_XA_VOICE)||
