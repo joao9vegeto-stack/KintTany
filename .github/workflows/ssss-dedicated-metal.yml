@@ -18,7 +18,7 @@ jobs:
     env:
       SSSS_VC10_SCOPED: '1'
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,9 +173,11 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u ssss-real-assets/fetch.py
       - name: Batch recover verified native targets, scan relocated method tables and execute original startup
-        timeout-minutes: 60
+        timeout-minutes: 150
         env:
           TRACE_FILES: '1'
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SSSS_AOT_WORKERS: '2'
         run: python -u ssss-host/native_pipeline.py probe
       - name: Verify real original startup reached the local utility adapter
         run: |
@@ -184,6 +186,9 @@ jobs:
           python -u ssss-metal-validation/preflight.py
       - name: Execute real Metal and recover newly observed native targets before repeating the frame gate
         timeout-minutes: 55
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SSSS_AOT_WORKERS: '2'
         run: |
           python -u ssss-aot-closure/metal-retry.py
           python -u ssss-metal-validation/gate.py
@@ -355,7 +360,9 @@ jobs:
       - name: Test strict real-Metal publication gate and fault discrimination
         run: python -u ssss-metal-validation/test.py
       - name: Test bounded AOT candidate discovery and ordering
-        run: python -u ssss-aot-closure/test.py
+        run: |
+          python -u ssss-aot-closure/test.py
+          python -u ssss-dedicated-metal/aot-batch-test.py
       - name: Test actual guest file ABI at 2 GiB, 4 GiB and 6 GiB offsets
         run: |
           set -euo pipefail
