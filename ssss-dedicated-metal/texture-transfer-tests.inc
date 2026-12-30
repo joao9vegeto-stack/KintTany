@@ -41,3 +41,17 @@
         CHECK(call_method(dev,30,{off_dst,0,off_src,0})!=0);
     }
     if(off_src)call_method(off_src,2);if(off_dst)call_method(off_dst,2);
+
+    // Full and partial ColorFill, followed by a real readback into SYSTEMMEM.
+    CHECK(call_method(dev,28,{4,4,21,0,0,1,out,0})==0);uint32_t rt=rd32(out);
+    CHECK(call_method(dev,36,{4,4,21,2,out,0})==0);uint32_t rb=rd32(out);
+    if(rt&&rb){
+        CHECK(call_method(dev,35,{rt,0,0xff123456u})==0);
+        CHECK(call_method(dev,32,{rt,rb})==0);
+        auto*read=com_this(rb);CHECK(read&&read->blob.size()>=64);
+        if(read&&read->blob.size()>=64){
+            uint32_t pixel=0;std::memcpy(&pixel,read->blob.data(),4);CHECK(pixel==0xff123456u);
+        }
+        CHECK(call_method(dev,32,{rb,rt})!=0);
+    }
+    if(rt)call_method(rt,2);if(rb)call_method(rb,2);

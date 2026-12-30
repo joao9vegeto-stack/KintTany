@@ -136,3 +136,57 @@ void Dev_UpdateSurface(X86*c){
     gpu_after_unlock(b,0,(uint32_t)b->blob.size());d9_raster_invalidate(b->id);
     com_ret(c,D3D_OK9);
 }
+
+// Checked real ColorFill and GetRenderTargetData. The old stubs returned
+// success without touching the pixels. Only 32-bit ARGB/XRGB is supported
+// here; other formats are rejected explicitly rather than inventing bytes.
+static bool ssss_argb_surface(ComObj*s){
+    return s&&s->kind==K_D3D9SURFACE&&(s->rmask==21||s->rmask==22)&&ssss_mip_storage(s,4);
+}
+void Dev_ColorFill(X86*c){
+    auto*d=this_device9(c);auto*s=com_this(arg(c,1));uint32_t rect=arg(c,2),color=arg(c,3);
+    if(!d||!ssss_argb_surface(s)||s->dev_d3d!=d->id||s->d3d_pool!=0||(s->d3d_usage&2u)){
+        com_ret(c,D3DERR_INVALIDCALL);return;
+    }
+    int32_t q[4]={0,0,int32_t(s->width),int32_t(s->height)};
+    if(rect){if(!gm_valid(rect,16)){com_ret(c,D3DERR_INVALIDCALL);return;}for(int i=0;i<4;++i)q[i]=int32_t(rd32(rect+i*4));}
+    if(q[0]<0||q[1]<0||q[2]>int32_t(s->width)||q[3]>int32_t(s->height)||q[2]<=q[0]||q[3]<=q[1]){
+        com_ret(c,D3DERR_INVALIDCALL);return;
+    }
+    if(s->rmask==22)color|=0xff000000u;
+    if(gpu_on()&&(s->d3d_usage&1u)){
+        auto ref=surface_ref(s);auto*owner=com_get(ref.id);
+        if(!owner){com_ret(c,D3DERR_INVALIDCALL);return;}
+        gpu_sync(owner);HostD9Target t{};t.color[0]=ref;
+        int32_t vp[4]={0,0,int32_t(s->width),int32_t(s->height)};
+        const bool whole=q[0]==0&&q[1]==0&&q[2]==vp[2]&&q[3]==vp[3];
+        host_d9_clear(&t,vp,whole?0:1,whole?nullptr:q,1,color,1.f,0);
+        gpu_drawn_into(s);
+    }else{
+        uint8_t*dst=resource_bytes(s);
+        for(int32_t y=q[1];y<q[3];++y)for(int32_t x=q[0];x<q[2];++x)
+            memcpy(dst+size_t(y)*s->pitch+size_t(x)*4,&color,4);
+        if(dst!=s->blob.data())memcpy(s->blob.data(),dst,s->blob.size());
+        gpu_after_unlock(s,0,uint32_t(s->blob.size()));d9_raster_invalidate(s->id);
+    }
+    static unsigned trace=0;if(trace++<16)fprintf(stderr,"SSSS_COLORFILL_OK id=%u color=%08x\n",s->id,color);
+    com_ret(c,D3D_OK9);
+}
+void Dev_GetRenderTargetData(X86*c){
+    auto*d=this_device9(c);auto*s=com_this(arg(c,1));auto*t=com_this(arg(c,2));
+    if(!d||!ssss_argb_surface(s)||!ssss_argb_surface(t)||s->dev_d3d!=d->id||t->dev_d3d!=d->id||
+        s->d3d_pool!=0||!(s->d3d_usage&1u)||s->samples>1||t->d3d_pool!=2||!ssss_level_ok(s,t)){
+        com_ret(c,D3DERR_INVALIDCALL);return;
+    }
+    if(gpu_on()){
+        auto ref=surface_ref(s);auto*owner=com_get(ref.id);
+        if(!owner){com_ret(c,D3DERR_INVALIDCALL);return;}gpu_sync(owner);
+        if(!host_d9_texture_read(ref.id,ref.face,ref.level,t->blob.data(),t->pitch)){
+            com_ret(c,D3DERR_INVALIDCALL);return;
+        }
+        auto*dst=resource_bytes(t);if(dst!=t->blob.data())memcpy(dst,t->blob.data(),t->blob.size());
+        gpu_after_unlock(t,0,uint32_t(t->blob.size()));d9_raster_invalidate(t->id);
+    }else ssss_level_copy(s,t);
+    static unsigned trace=0;if(trace++<16)fprintf(stderr,"SSSS_RENDERTARGET_READBACK_OK src=%u dst=%u\n",s->id,t->id);
+    com_ret(c,D3D_OK9);
+}

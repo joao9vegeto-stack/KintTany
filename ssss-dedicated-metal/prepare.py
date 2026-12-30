@@ -421,9 +421,9 @@ def probe():
     p.write_text(s)
     # Prior build remains immutable; use a separate private upload.
     p=ROOT/"ssss-host/package.py";s=p.read_text()
-    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="1IhmUX-CNl4r9A3z-3AxDrvGiwGvg64Up"')
-    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-render-recovery.pending")
-    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-render-recovery-{")
+    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="1Hice_aU-Q3ufAfYmIGAIkCk--GNW2BqN"')
+    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-audio-mrt-input.pending")
+    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-audio-mrt-input-{")
     p.write_text(s);compile(s,str(p),"exec")
     # One same-archive repeat for a pure no-image timeout, not for a fatal
     # guest crash. Keep the failed log and never relax the real-frame gate.

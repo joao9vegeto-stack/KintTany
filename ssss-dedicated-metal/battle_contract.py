@@ -44,6 +44,8 @@ def kit_contract(k):
     apply(k,ROOT)
     from render_recovery import apply as render_apply
     render_apply(k)
+    from fidelity_contract import apply as fidelity_apply
+    fidelity_apply(k)
     print("SSSS_BATTLE_TEXTURE_CONTRACT_READY",flush=True)
 def probe_contract():
     p=ROOT/"ssss-host/native_recovery.py";s=p.read_text()

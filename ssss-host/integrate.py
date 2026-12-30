@@ -44,6 +44,13 @@ windows_version = "6.1"
 [controls]
 default_layout = "pad"
 pad = "native"
+[controls.native]
+# The PC manual describes an Xbox 360 controller. Expose one logical
+# XInput controller, not a second generic PS-ordered DirectInput joystick.
+# DirectInput keyboard and mouse remain registered.
+xinput = true
+dinput = false
+attached_only = false
 [mods]
 builtin = "none"
 [translate]
