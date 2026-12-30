@@ -220,7 +220,7 @@ def fault_contract():
     md=capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32)
     out=ROOT/'build-ssss-host/first-frame-fault-disasm.log';out.parent.mkdir(exist_ok=True)
     with out.open('w') as f:
-        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40,0x00c4b3e0,0x00c74180,0x004b3120):
+        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40,0x00c4b3e0,0x00c74180,0x004b3120,0x00c77ab0,0x00c456ba,0x00c4846d):
             print(f'SSSS_FAULT_X86_ENTRY {va:08x}',file=f)
             for ins in md.disasm(pe.get_data(va-base,2048),va,count=512):
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
@@ -291,11 +291,19 @@ def mobile_contract(k):
     p.write_text(rep(s,"<string>UIInterfaceOrientationPortrait</string>",""))
     p=k/"host/sdl/platform_ui_ios.mm";s=p.read_text()
     s=rep(s,"    SDL_SetHint(SDL_HINT_ORIENTATIONS,\n                UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad\n                    ? \"LandscapeLeft LandscapeRight\"\n                    : \"LandscapeLeft LandscapeRight Portrait\");","    SDL_SetHint(SDL_HINT_ORIENTATIONS, \"LandscapeLeft LandscapeRight\");")
+    s=rep(s,"    SDL_Window *w = SDL_CreateWindow(\n        title, 0, 0, surface_flag | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);","    // Supply a landscape initial size, not the inherited portrait scene.\n    SDL_Window *w = SDL_CreateWindow(\n        title, 960, 540, surface_flag | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);\n    if(w){\n        SDL_ShowWindow(w);\n        UIWindow *uiwindow=(__bridge UIWindow *)SDL_GetPointerProperty(\n            SDL_GetWindowProperties(w),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);\n        // Use the scene of this SDL window, not another app or an arbitrary scene.\n        if(uiwindow){\n            [uiwindow.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];\n            UIWindowScene *scene=uiwindow.windowScene;\n            if(scene){\n                UIWindowSceneGeometryPreferencesIOS *prefs=\n                    [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];\n                [scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error){\n                    fprintf(stderr,\"SSSS_LAUNCHER_LANDSCAPE_REQUEST_FAILED: %s\\n\",error.localizedDescription.UTF8String);\n                }];\n                fprintf(stderr,\"SSSS_LAUNCHER_LANDSCAPE_REQUESTED\\n\");\n            }else fprintf(stderr,\"SSSS_LAUNCHER_LANDSCAPE_NO_SCENE\\n\");\n        }\n    }")
     p.write_text(s)
     p=k/"host/sdl/main.cpp";s=p.read_text()
     a="    // The music's synth, built here and not later."
     p.write_text(rep(s,a,"    // SSSS disables foreign game mods, including the settings page that\n    // normally initializes the control rows. Initialize only local controls.\n    if (platform_ui_touch_device() && !mods_controls_initialized()) {\n        mods_controls_init(RECOMP_CONTROLS_DEFAULT_LAYOUT);\n        fprintf(stderr,\"SSSS_LOCAL_TOUCH_HUD_READY: layout=%s\\n\",\n                mods_controls_layout_name().c_str());\n        fflush(stderr);\n    }\n\n"+a))
-    print("SSSS_MOBILE_CONTRACT_READY: landscape-only, host controls without foreign mods",flush=True)
+    # Add timestamps, preserve all guest initialization and save paths.
+    p=k/"host/sdl/main.cpp";s=p.read_text()
+    a='    std::string exe = game.exe;'
+    s=rep(s,a,a+'\n    const uint64_t ssss_launch_ns=SDL_GetTicksNS();')
+    a='    // The music\'s synth, built here and not later.'
+    s=rep(s,a,'    fprintf(stderr,"SSSS_STARTUP_HOST_READY_MS %llu\\n",(unsigned long long)((SDL_GetTicksNS()-ssss_launch_ns)/1000000ull));\n'+a)
+    p.write_text(s)
+    print("SSSS_MOBILE_CONTRACT_READY: landscape scene request, host controls without foreign mods",flush=True)
 
 
 def positional_read_contract(k):
@@ -340,7 +348,7 @@ def probe():
     s=rep(s,'    script=R/"first-frame.script";script.write_text("# No input: observe the original boot sequence.\\n")\n','')
     s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",')
     s=rep(s,'[str(binary),"--script",str(script)]','[str(binary),str(I.EXE)]')
-    s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False;last_frame=0;loading_reached=False')
+    s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False;last_frame=0;loading_reached=False;loading_return_time=None;loading_return_frame=0')
     s=rep(s,'seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))','seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))')
     s=rep(s,'if hold_started is None:hold_started=time.monotonic()\n                    elif time.monotonic()-hold_started>=5 and len(frames)>=4:','if hold_started is None:hold_started=time.monotonic();hold_frame=frames[-1]["frame"]\n                    elif late_frame and len(frames)>=4:')
     s=rep(s,'|smoke: no renderer")','|smoke: no renderer|SSSS_DEDICATED_LOAD_FAILED|SSSS_DEDICATED_AUDIO_INIT_FAILED|SSSS_DEDICATED_WORKERS_OUTLIVED_SHUTDOWN")')
@@ -354,10 +362,13 @@ def probe():
 ''')
     # Keep observing the actual post-logo sequence. A static menu may be
     # valid; later GPU readbacks need not be distinct from each other.
-    s=rep(s,'                    if bad.search(line):fatal=line.strip()','                    if bad.search(line):fatal=line.strip()\n                    if "SSSS_DEVICE_LOADING_TARGET_REACHED" in line:loading_reached=True')
-    s=rep(s,'                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):','                        if pixels==w*h and lit>=max(1,pixels//1000):\n                            last_frame=max(last_frame,n)\n                            if hold_started is not None and time.monotonic()-hold_started>=25 and n>hold_frame:late_frame=True\n                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):')
+    s=rep(s,'                    if bad.search(line):fatal=line.strip()','                    if bad.search(line):fatal=line.strip()\n                    if "SSSS_DEVICE_LOADING_TARGET_REACHED" in line:loading_reached=True\n                    if "SSSS_DEVICE_LOADING_TARGET_RETURNED 00c77ab0" in line and loading_return_time is None:\n                        loading_return_time=time.monotonic();loading_return_frame=last_frame;late_frame=False')
+    s=rep(s,'                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):','                        if pixels==w*h and lit>=max(1,pixels//1000):\n                            last_frame=max(last_frame,n)\n                            if hold_started is not None and time.monotonic()-hold_started>=25 and n>hold_frame and loading_return_time is not None and time.monotonic()-loading_return_time>=5 and n>loading_return_frame:late_frame=True\n                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):')
     s=rep(s,'hold_frame=frames[-1]["frame"]','hold_frame=last_frame')
-    s=rep(s,'fatal=fatal,exit_code=exit_code,','fatal=fatal,exit_code=exit_code,device_loading_target_observed=loading_reached,last_nonblack_frame=last_frame,minimum_frame_hold_seconds=25,')
+    s=rep(s,'fatal=fatal,exit_code=exit_code,','fatal=fatal,exit_code=exit_code,device_loading_target_observed=loading_reached,device_loading_target_returned=loading_return_time is not None,post_loading_frame_verified=late_frame,last_nonblack_frame=last_frame,minimum_frame_hold_seconds=25,')
+    s=rep(s,'RECOMP_SMOKE_SECONDS="180"','RECOMP_SMOKE_SECONDS="300"')
+    s=rep(s,'while time.monotonic()-started<180:','while time.monotonic()-started<300:')
+    s=s.replace('s / 180s','s / 300s')
     p.write_text(s);compile(s,str(p),"exec")
     # Print proper separate trace lines, not literal backslash-n sequences.
     for name in ("aot_bridge.c","host_bridge.cpp"):
@@ -369,7 +380,20 @@ def probe():
         p.write_text("".join(lines))
     # Device runtime abort named this exact original x86 routine.
     p=ROOT/"ssss-host/aot_discover.py";s=p.read_text()
-    s=rep(s,"0x004b6dd0,0x004b80d0)","0x004b6dd0,0x004b80d0,0x00c4b3e0,0x00c74180)")
+    s=rep(s,"0x004b6dd0,0x004b80d0)","0x004b6dd0,0x004b80d0,0x00c4b3e0,0x00c74180,0x00c77ab0)")
+    # Candidate family came from decoded direct calls in the original PE
+    # and the actual missing-symbol census of Build 11. Rank it ahead of
+    # speculative method-table candidates; never replace existing entries.
+    a="    seeds,report=candidate_tables(entries,recovery.known,set(OBSERVED))"
+    s=rep(s,a,a+'''
+    from pathlib import Path
+    from loading_family import LOADING_OPTIONAL, verify_loading_family
+    verify_loading_family(recovery.pe, recovery.lf.md)
+    loading=[a for a in LOADING_OPTIONAL if a not in recovery.known and a not in OBSERVED]
+    seeds=list(dict.fromkeys(loading+seeds))[:MAX_OPTIONAL]
+    report["device_loading_optional_candidates"]=[f"{a:08x}" for a in loading]
+    report["selected_count"]=len(seeds)''')
+    shutil.copyfile(H/"loading_family.py",ROOT/"ssss-host/loading_family.py")
     p.write_text(s);compile(s,str(p),"exec")
     p=ROOT/"ssss-host/aot_bridge.c";s=p.read_text()
     a="void dispatch(CPU*c,uint32_t a){"
@@ -380,12 +404,23 @@ def probe():
         if(!reported){reported=1;fprintf(stderr,"SSSS_DEVICE_LOADING_TARGET_REACHED 00c4b3e0\\n");fflush(stderr);}
     }
 #endif''')
+    a='    if(ssss_aot_has(a)){registry[lookup(a)].fn(c);return;}'
+    s=rep(s,a,'''    if(ssss_aot_has(a)){
+        registry[lookup(a)].fn(c);
+#ifdef SSSS_PORT_SCHED_POLL
+        if(a==0x00c77ab0u){
+            static _Thread_local int returned;
+            if(!returned){returned=1;fprintf(stderr,"SSSS_DEVICE_LOADING_TARGET_RETURNED 00c77ab0\\n");fflush(stderr);}
+        }
+#endif
+        return;
+    }''')
     p.write_text(s)
     # Prior build remains immutable; use a separate private upload.
     p=ROOT/"ssss-host/package.py";s=p.read_text()
-    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="1ed-rdnScaIiILEVDyVxodl84xEz5lB38"')
-    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-loading-test.pending")
-    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-loading-test-{")
+    s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="14w63Oy3z024Y81SL5HZqBQit1fzOsP5c"')
+    s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-loading-family-test.pending")
+    s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-loading-family-test-{")
     p.write_text(s);compile(s,str(p),"exec")
     # One same-archive repeat for a pure no-image timeout, not for a fatal
     # guest crash. Keep the failed log and never relax the real-frame gate.
@@ -402,6 +437,33 @@ def probe():
                 print("SSSS_METAL_BLACK_RETRY same archive; no validation bypass",flush=True)
                 continue
             raise SystemExit("Metal probe failed for a non-recoverable reason: "+(fatal or "no qualifying live nonblack frames"))''')
+    p.write_text(s);compile(s,str(p),"exec")
+    # Reduce unbuffered log traffic on iPhone only. CI retains full traces,
+    # unknown imports are ALWAYS logged, and periodic heartbeats stay active.
+    p=ROOT/"ssss-host/host_bridge.cpp";s=p.read_text()
+    a="    if(trace_imports++<4096||kind!=1||sample)"
+    s=rep(s,a,'''#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+    const unsigned ssss_trace_limit=recomp_env("SSSS_VERBOSE_IMPORTS")?4096u:256u;
+#else
+    const unsigned ssss_trace_limit=4096u;
+#endif
+    if(trace_imports++<ssss_trace_limit||kind!=1||sample)''')
+    p.write_text(s)
+    # Require exact returned target and later live readbacks at packaging.
+    p=ROOT/"ssss-metal-validation/gate.py";s=p.read_text()
+    a='    f=failures(pre,assets,real,log,sha)'
+    s=rep(s,a,a+'''
+    if not (real.get("device_loading_target_returned") is True and real.get("post_loading_frame_verified") is True and "SSSS_DEVICE_LOADING_TARGET_RETURNED 00c77ab0" in log):
+        f.append("device loading boundary not returned with later live Metal frames")''')
+    p.write_text(s);compile(s,str(p),"exec")
+    p=ROOT/"ssss-host/integrate.py";s=p.read_text()
+    a='    if len(addrs)<150512 or ep not in addrs:raise RuntimeError("Native registry regression")'
+    s=rep(s,a,a+'''
+    if not {0x00c4b3e0,0x00c74180,0x00c77ab0}<=set(addrs):raise RuntimeError("Observed device loading roots missing")
+    from loading_family import LOADING_OPTIONAL
+    report("loading-family-symbols.json",{"required_present":True,"optional_linked":[f"{a:08x}" for a in LOADING_OPTIONAL if a in addrs],"optional_missing":[f"{a:08x}" for a in LOADING_OPTIONAL if a not in addrs]})''')
+    a='    if f"_L_{ep:08X}" not in nm or "_ssss_bridge_enter" not in nm:raise RuntimeError("Bridge not linked")'
+    s=rep(s,a,a+'\n    if any(f"_L_{a:08X}" not in nm for a in (0x00c4b3e0,0x00c74180,0x00c77ab0)):raise RuntimeError("Observed device loading root absent from iOS executable")')
     p.write_text(s);compile(s,str(p),"exec")
     fault_contract()
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
