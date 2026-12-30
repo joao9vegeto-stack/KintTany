@@ -253,6 +253,7 @@ jobs:
         run: |
           python -u ssss-device-next/gate-test.py
           python -u ssss-asset-ipa/gate-test.py
+          python -u ssss-dedicated-metal/trap_policy.py
       - name: Validate shader parser with GCC, Clang and memory sanitizers before host compilation
         run: |
           set -euo pipefail
