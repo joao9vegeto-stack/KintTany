@@ -31,6 +31,170 @@ def graphics_contract(k):
     p=ROOT/'ssss-host/audit.cpp';s=p.read_text()
     p.write_text(rep(s,"        CHECK(invoke(c,dll,\"D3DXCreateTexture\",{dev,9000,4,1,0,21,1,out},8)!=0&&rd32(out)==0);","        CHECK(invoke(c,dll,\"D3DXCreateTexture\",{dev,8,4,1,1,31,0,out},8)==0);\n        tex=com_this(rd32(out));CHECK(tex&&tex->rmask==31&&tex->surfaces.size()==1);\n        if(tex){auto*s=com_get(tex->surfaces[0]);CHECK(s&&s->blob.size()==128);com_release(tex);}\n"+"        CHECK(invoke(c,dll,\"D3DXCreateTexture\",{dev,9000,4,1,0,21,1,out},8)!=0&&rd32(out)==0);"))
     print("SSSS_PACKED_FORMAT_AND_GETTERS_APPLIED",flush=True)
+def observed_d3d_contract(k):
+    # These methods were observed returning success without results in run 52643332486.
+    p=k/'dx/com.h';s=p.read_text()
+    s=rep(s,"    IF_COUNT\n};","    IF_D3DSTATEBLOCK9,\n    IF_COUNT\n};")
+    s=rep(s,"    K_D3D9PS,\n};","    K_D3D9PS,\n    K_SSSS_STATEBLOCK,\n};")
+    p.write_text(s)
+    p=k/'dx/d3d9.cpp';s=p.read_text()
+    s=rep(s,"D9_STUB(GetDisplayMode, 3)",r"""void Dev_GetDisplayMode(X86*c){
+    auto*d=this_device9(c);uint32_t out=arg(c,2);
+    if(!d||arg(c,1)||out<0x10000u||!gm_valid(out,16)){com_ret(c,D3DERR_INVALIDCALL);return;}
+    put_display_mode(out,d->width?d->width:640,d->height?d->height:480);
+    wr32(out+12,d->d3d_format?d->d3d_format:22);com_ret(c,D3D_OK9);
+}""")
+    s=rep(s,"D9_STUB(UpdateTexture, 3)","void Dev_UpdateTexture(X86*c);")
+    s=rep(s,"D9_STUB(CreateStateBlock, 3)\nD9_STUB(BeginStateBlock, 1)\nD9_STUB(EndStateBlock, 2)",r"""void Dev_CreateStateBlock(X86*c);
+void Dev_BeginStateBlock(X86*c){com_ret(c,D3DERR_NOTAVAILABLE);}
+void Dev_EndStateBlock(X86*c){
+    uint32_t out=arg(c,1);if(out>=0x10000u&&gm_valid(out,4))wr32(out,0);
+    com_ret(c,D3DERR_NOTAVAILABLE);
+}""")
+    s=rep(s,"// The device's own back buffer and depth buffer, made on first ask and kept.",r"""// System-memory to default-pool 2D texture transfer, including mip levels.
+void Dev_UpdateTexture(X86*c){
+    auto*d=this_device9(c);auto*a=com_this(arg(c,1));auto*b=com_this(arg(c,2));
+    if(!d||!a||!b||a==b||a->kind!=K_D3D9TEXTURE||b->kind!=K_D3D9TEXTURE||
+       a->dev_d3d!=d->id||b->dev_d3d!=d->id||a->rmask!=b->rmask||a->caps||b->caps||
+       a->d3d_pool!=2||b->d3d_pool!=0||b->surfaces.empty()||a->surfaces.size()<b->surfaces.size()){
+        com_ret(c,D3DERR_INVALIDCALL);return;
+    }
+    size_t first=a->surfaces.size()-b->surfaces.size();
+    for(size_t i=0;i<b->surfaces.size();++i){
+        auto*x=com_get(a->surfaces[first+i]);auto*y=com_get(b->surfaces[i]);
+        if(!x||!y||x->width!=y->width||x->height!=y->height||x->pitch!=y->pitch||
+           x->blob.size()!=y->blob.size()||x->lock_count||y->lock_count||
+           x->blob.empty()||!resource_bytes(x)||!resource_bytes(y)){
+            com_ret(c,D3DERR_INVALIDCALL);return;
+        }
+    }
+    for(size_t i=0;i<b->surfaces.size();++i){
+        auto*x=com_get(a->surfaces[first+i]);auto*y=com_get(b->surfaces[i]);
+        memcpy(resource_bytes(y),resource_bytes(x),x->blob.size());
+        if(resource_bytes(y)!=y->blob.data())memcpy(y->blob.data(),resource_bytes(x),x->blob.size());
+        gpu_after_unlock(y,0,(uint32_t)y->blob.size());d9_raster_invalidate(y->id);
+    }
+    com_ret(c,D3D_OK9);
+}
+
+// The device's own back buffer and depth buffer, made on first ask and kept.""")
+    s=rep(s,"static const ComMethod g_query9[] = {",r"""// A real COM object for D3DSBT_ALL, with retained resources and capture/apply.
+struct SsssBlock {D9Pipeline pipe;d9ffp::FixedState fixed;std::vector<uint32_t> refs;};
+static std::map<uint32_t,SsssBlock>& ssss_blocks(){
+    static auto*m=new std::map<uint32_t,SsssBlock>();return *m;
+}
+static void ssss_drop_refs(SsssBlock&b){
+    auto refs=std::move(b.refs);b.refs.clear();
+    for(auto id:refs)if(auto*r=com_get(id))com_release(r);
+}
+static void ssss_capture(ComObj*o,ComObj*d){
+    SsssBlock next;next.pipe=d9_pipeline(d->id);next.fixed=fixed_state(d->id);
+    auto hold=[&](uint32_t id){if(auto*r=com_get(id)){com_addref(r);next.refs.push_back(id);}};
+    hold(next.pipe.vs_object);hold(next.pipe.ps_object);hold(next.pipe.declaration);hold(next.pipe.index_buffer);
+    for(auto id:next.pipe.sampler_tex)hold(id);
+    for(auto&st:next.pipe.stream)hold(st.vb);
+    auto&old=ssss_blocks()[o->id];ssss_drop_refs(old);old=std::move(next);
+}
+static void ssss_block_destroy(ComObj*o){
+    auto i=ssss_blocks().find(o->id);
+    if(i!=ssss_blocks().end()){ssss_drop_refs(i->second);ssss_blocks().erase(i);}
+    if(auto*d=com_get(o->dev_d3d))com_release(d);
+}
+void Dev_CreateStateBlock(X86*c){
+    auto*d=this_device9(c);uint32_t out=arg(c,2),type=arg(c,1);
+    if(out<0x10000u||!gm_valid(out,4)){com_ret(c,D3DERR_INVALIDCALL);return;}
+    wr32(out,0);
+    if(!d||type<1||type>3){com_ret(c,D3DERR_INVALIDCALL);return;}
+    // Do not falsely advertise support for typed partial or recorded blocks.
+    if(type!=1){com_ret(c,D3DERR_NOTAVAILABLE);return;}
+    auto*o=com_new(K_SSSS_STATEBLOCK);
+    if(!o){com_ret(c,E_OUTOFMEMORY);return;}
+    o->dev_d3d=d->id;com_addref(d);
+    uint32_t view=com_view(o,IF_D3DSTATEBLOCK9);
+    if(!view){com_release(o);com_ret(c,E_OUTOFMEMORY);return;}
+    ssss_capture(o,d);wr32(out,view);com_ret(c,D3D_OK9);
+}
+static void SsssBlock_Capture(X86*c){
+    auto*o=com_this_arg(c);auto*d=o?com_get(o->dev_d3d):nullptr;
+    if(!o||o->kind!=K_SSSS_STATEBLOCK||!d){com_ret(c,D3DERR_INVALIDCALL);return;}
+    ssss_capture(o,d);com_ret(c,D3D_OK9);
+}
+static void SsssBlock_Apply(X86*c){
+    auto*o=com_this_arg(c);auto*d=o?com_get(o->dev_d3d):nullptr;
+    if(!o||o->kind!=K_SSSS_STATEBLOCK||!d){com_ret(c,D3DERR_INVALIDCALL);return;}
+    auto i=ssss_blocks().find(o->id);
+    if(i==ssss_blocks().end()){com_ret(c,D3DERR_INVALIDCALL);return;}
+    auto&b=i->second;auto&pl=d9_pipeline(d->id);auto saved=b.pipe;
+    // A D3D9 state block does not restore render/depth targets.
+    memcpy(saved.color_target,pl.color_target,sizeof saved.color_target);
+    for(unsigned n=0;n<16;++n){
+        auto&held=set_textures()[d->id][n];uint32_t id=saved.sampler_tex[n];
+        if(id!=held){
+            if(auto*t=com_get(id))com_addref(t);
+            if(auto*t=com_get(held))com_release(t);
+            held=id;
+        }
+    }
+    d9_bind_shader(d->id,false,saved.vs,saved.vs_key,saved.vs_object);
+    d9_bind_shader(d->id,true,saved.ps,saved.ps_key,saved.ps_object);
+    for(unsigned n=0;n<8;++n)d9_api_stream(d,n,com_get(saved.stream[n].vb),saved.stream[n].offset,saved.stream[n].stride);
+    d9_api_indices(d,com_get(saved.index_buffer));d->current_viewport=saved.declaration;
+    d->back_obj=saved.stream[0].vb;d->lock_off=saved.stream[0].offset;d->rate=saved.stream[0].stride;
+    d->texture_handle=saved.sampler_tex[0];
+    saved.label=nullptr;pl=std::move(saved);pl.states_changed();
+    pl.vconst_serial=d9_const_serial();pl.pconst_serial=d9_const_serial();
+    fixed_state(d->id)=b.fixed;com_ret(c,D3D_OK9);
+}
+static const ComMethod ssss_stateblock9[]={
+    {"QueryInterface",3,com_QueryInterface},{"AddRef",1,com_AddRef},{"Release",1,com_Release},
+    {"GetDevice",2,Res_GetDevice},{"Capture",1,SsssBlock_Capture},{"Apply",1,SsssBlock_Apply}
+};
+static const ComMethod g_query9[] = {""")
+    s=rep(s,'    com_bind(IF_D3DQUERY9, K_D3D9QUERY);',r"""    com_bind(IF_D3DQUERY9, K_D3D9QUERY);
+    com_define(IF_D3DSTATEBLOCK9,"d3d9.dll","IDirect3DStateBlock9",ssss_stateblock9,std::size(ssss_stateblock9));
+    com_bind(IF_D3DSTATEBLOCK9,K_SSSS_STATEBLOCK);
+    static const uint8_t stateblock_iid[16]=IID_BYTES(0xb07c4fe5,0x310d,0x4ba8,0xa2,0x3c,0x4f,0x0f,0x20,0x6f,0x21,0x8b);
+    com_register_iid(IF_D3DSTATEBLOCK9,stateblock_iid);
+    com_set_destructor(K_SSSS_STATEBLOCK,ssss_block_destroy);""")
+    p.write_text(s)
+    p=k/'dx/tests/d3d9_device_tests.cpp';s=p.read_text()
+    s=rep(s,"static void ssss_getter_regression(){",r"""static void ssss_observed_regression(){
+    uint32_t dev=device(),out=sc(0x700),val=sc(0x740);
+    CHECK(call_method(dev,8,{0,out})==0&&rd32(out)==8&&rd32(out+4)==8&&rd32(out+8)==60);
+    CHECK(call_method(dev,8,{1,out})!=0);
+    CHECK(call_method(dev,57,{7,1})==0);
+    wr32(out,0xdeadbeef);CHECK(call_method(dev,59,{1,out})==0);
+    uint32_t block=rd32(out);CHECK(block&&block!=0xdeadbeef);
+    if(block&&block!=0xdeadbeef){
+        CHECK(call_method(dev,57,{7,0})==0);CHECK(call_method(block,5)==0);
+        CHECK(call_method(dev,58,{7,val})==0&&rd32(val)==1);
+        CHECK(call_method(dev,57,{7,0})==0);CHECK(call_method(block,4)==0);
+        CHECK(call_method(dev,57,{7,1})==0);CHECK(call_method(block,5)==0);
+        CHECK(call_method(dev,58,{7,val})==0&&rd32(val)==0);
+        CHECK(call_method(block,3,{val})==0&&rd32(val)==dev);call_method(dev,2);
+        call_method(block,2);
+    }
+    CHECK(call_method(dev,59,{0,out})!=0&&rd32(out)==0);
+    CHECK(call_method(dev,59,{1,0})!=0);
+    CHECK(call_method(dev,23,{4,4,1,0,21,2,out,0})==0);uint32_t src=rd32(out);
+    CHECK(call_method(dev,23,{4,4,1,0,21,0,out,0})==0);uint32_t dst=rd32(out);
+    auto*a=com_this(src);auto*b=com_this(dst);
+    CHECK(a&&b&&!a->surfaces.empty()&&!b->surfaces.empty());
+    if(a&&b&&!a->surfaces.empty()&&!b->surfaces.empty()){
+        auto*x=com_get(a->surfaces[0]);auto*y=com_get(b->surfaces[0]);CHECK(x&&y);
+        if(x&&y){
+            std::memset(x->blob.data(),0x5a,x->blob.size());
+            CHECK(call_method(dev,31,{src,dst})==0);CHECK(x->blob==y->blob);
+            CHECK(call_method(dev,31,{dst,src})!=0);
+        }
+    }
+    if(src)call_method(src,2);if(dst)call_method(dst,2);call_method(dev,2);
+}
+static void ssss_getter_regression(){
+    ssss_observed_regression();""")
+    p.write_text(s)
+    print("SSSS_OBSERVED_D3D_CONTRACTS_READY",flush=True)
+
 def fault_contract():
     # Read-only diagnostics: preserve real failures, never manufacture a pointer.
     p=ROOT/'ssss-host/host_bridge.cpp';s=p.read_text()
@@ -47,7 +211,7 @@ def fault_contract():
     with out.open('w') as f:
         for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0):
             print(f'SSSS_FAULT_X86_ENTRY {va:08x}',file=f)
-            for ins in md.disasm(pe.get_data(va-base,512),va,count=128):
+            for ins in md.disasm(pe.get_data(va-base,2048),va,count=512):
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
     print('SSSS_FAULT_IMPORT_RETURN_AND_X86_DIAGNOSTICS_READY',flush=True)
 
@@ -69,6 +233,7 @@ def kit(k):
     if "smoke_main.cpp" in block or "/script.cpp" in block or "ssss_metal_main.cpp" not in block:
         raise RuntimeError("Foreign game sources still linked")
     graphics_contract(k)
+    observed_d3d_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
@@ -80,6 +245,13 @@ def probe():
     s=rep(s,'if hold_started is None:hold_started=time.monotonic()\n                    elif time.monotonic()-hold_started>=5 and len(frames)>=4:','if hold_started is None:hold_started=time.monotonic();hold_frame=frames[-1]["frame"]\n                    elif late_frame and len(frames)>=4:')
     s=rep(s,'|smoke: no renderer")','|smoke: no renderer|SSSS_DEDICATED_LOAD_FAILED|SSSS_DEDICATED_AUDIO_INIT_FAILED|SSSS_DEDICATED_WORKERS_OUTLIVED_SHUTDOWN")')
     s=rep(s,'and "GPU backend: metal" in full','and "GPU backend: metal" in full and "SSSS_DEDICATED_METAL_HOST:" in full')
+    s=rep(s,'    binary=R/"pop_smoke";assert binary.is_file(),str(binary)','''    binary=R/"pop_smoke";assert binary.is_file(),str(binary)
+    with (O/"first-frame-native-disasm.log").open("w") as native:
+        try:
+            subprocess.run(["xcrun","lldb","-b","-o","target create "+str(binary),"-o","disassemble -n L_007FAD10","-o","disassemble -n L_00800DE0","-o","quit"],stdout=native,stderr=subprocess.STDOUT,timeout=45,check=False)
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            print("Native disassembly unavailable:",exc,file=native)
+''')
     p.write_text(s);compile(s,str(p),"exec")
     # Print proper separate trace lines, not literal backslash-n sequences.
     for name in ("aot_bridge.c","host_bridge.cpp"):
