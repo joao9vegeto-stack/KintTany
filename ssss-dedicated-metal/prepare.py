@@ -220,7 +220,7 @@ def fault_contract():
     md=capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32)
     out=ROOT/'build-ssss-host/first-frame-fault-disasm.log';out.parent.mkdir(exist_ok=True)
     with out.open('w') as f:
-        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40,0x00c4b3e0):
+        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40,0x00c4b3e0,0x00c74180,0x004b3120):
             print(f'SSSS_FAULT_X86_ENTRY {va:08x}',file=f)
             for ins in md.disasm(pe.get_data(va-base,2048),va,count=512):
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
@@ -297,6 +297,20 @@ def mobile_contract(k):
     p.write_text(rep(s,a,"    // SSSS disables foreign game mods, including the settings page that\n    // normally initializes the control rows. Initialize only local controls.\n    if (platform_ui_touch_device() && !mods_controls_initialized()) {\n        mods_controls_init(RECOMP_CONTROLS_DEFAULT_LAYOUT);\n        fprintf(stderr,\"SSSS_LOCAL_TOUCH_HUD_READY: layout=%s\\n\",\n                mods_controls_layout_name().c_str());\n        fflush(stderr);\n    }\n\n"+a))
     print("SSSS_MOBILE_CONTRACT_READY: landscape-only, host controls without foreign mods",flush=True)
 
+
+def positional_read_contract(k):
+    p=k/"runtime/kernel32.cpp";s=p.read_text()
+    s="#if defined(__APPLE__) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n#include <unistd.h>\n#include <cerrno>\n#endif\n"+s
+    s=rep(s,"    bool write_pending = false;","    bool write_pending = false;\n    bool ssss_overlapped = false;")
+    s=rep(s,"    handles()[h].fd = fd;\n    handles()[h].path = host;","    handles()[h].fd = fd;\n    handles()[h].path = host;\n    handles()[h].ssss_overlapped = (arg(c,5)&0x40000000u)!=0;")
+    a="    uint32_t buf = arg(c, 1), want = arg(c, 2), pread = arg(c, 3);"
+    s=rep(s,a,a+"\n    uint32_t ov=arg(c,4);\n    if(pread && (pread<0x10000u||!gm_valid(pread,4))){set_last_error(87);set_eax(c,0);return;}\n    if(pread)wr32(pread,0);\n"+(H/"positional-read.inc").read_text())
+    p.write_text(s)
+    p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
+    a='    CHECK(!imports_resolve("steam_api.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
+    p.write_text(rep(s,a,(H/"positional-read-abi.inc").read_text()+"\n"+a))
+    print("SSSS_POSITIONAL_READ_CONTRACT_READY",flush=True)
+
 def kit(k):
     p=k/"host/CMakeLists.txt";s=p.read_text()
     a='''    SOURCES \${HOST}/smoke_main.cpp \${HOST}/script.cpp \${HOST}/input.cpp \${HOST}/input_gate.cpp
@@ -319,6 +333,7 @@ def kit(k):
     local_storage(k)
     local_user_progress(k)
     mobile_contract(k)
+    positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
@@ -354,7 +369,7 @@ def probe():
         p.write_text("".join(lines))
     # Device runtime abort named this exact original x86 routine.
     p=ROOT/"ssss-host/aot_discover.py";s=p.read_text()
-    s=rep(s,"0x004b6dd0,0x004b80d0)","0x004b6dd0,0x004b80d0,0x00c4b3e0)")
+    s=rep(s,"0x004b6dd0,0x004b80d0)","0x004b6dd0,0x004b80d0,0x00c4b3e0,0x00c74180)")
     p.write_text(s);compile(s,str(p),"exec")
     p=ROOT/"ssss-host/aot_bridge.c";s=p.read_text()
     a="void dispatch(CPU*c,uint32_t a){"
@@ -371,6 +386,22 @@ def probe():
     s=rep(s,'DEST="1Rw_g5pUSIzBRJLiqimhFFOxzV7hO1pe7"','DEST="1ed-rdnScaIiILEVDyVxodl84xEz5lB38"')
     s=rep(s,"SSSS2iOS-first-frame-test.pending","SSSS2iOS-loading-test.pending")
     s=rep(s,"SSSS2iOS-first-frame-test-{","SSSS2iOS-loading-test-{")
+    p.write_text(s);compile(s,str(p),"exec")
+    # One same-archive repeat for a pure no-image timeout, not for a fatal
+    # guest crash. Keep the failed log and never relax the real-frame gate.
+    p=ROOT/"ssss-aot-closure/metal-retry.py";s=p.read_text()
+    s=rep(s,"    ledger=[]","    ledger=[];black_retried=set()")
+    a='        if not m:raise SystemExit("Metal probe failed for a non-recoverable reason: "+fatal)'
+    s=rep(s,a,'''        if not m:
+            digest=data.get("ios_archive_sha256")
+            if (not fatal and data.get("elapsed_seconds",0)>=175 and data.get("real_metal") is True
+                    and not data.get("distinct_frames") and digest and digest not in black_retried and attempt<8):
+                black_retried.add(digest)
+                shutil.copyfile(log,O/f"first-frame-metal-black-{attempt:02d}.log")
+                shutil.copyfile(result,O/f"first-frame-black-{attempt:02d}.json")
+                print("SSSS_METAL_BLACK_RETRY same archive; no validation bypass",flush=True)
+                continue
+            raise SystemExit("Metal probe failed for a non-recoverable reason: "+(fatal or "no qualifying live nonblack frames"))''')
     p.write_text(s);compile(s,str(p),"exec")
     fault_contract()
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
