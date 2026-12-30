@@ -1,3 +1,17 @@
+    // Exact Build 18 upload pattern: SYSTEMMEM top mip to MANAGED full chain.
+    for(uint32_t fmt:{21u,28u}){
+        CHECK(call_method(dev,23,{8,8,1,0,fmt,2,out,0})==0);uint32_t ms=rd32(out);
+        CHECK(call_method(dev,23,{8,8,0,0,fmt,1,out,0})==0);uint32_t md=rd32(out);
+        auto*a=com_this(ms);auto*b=com_this(md);CHECK(a&&b&&b->surfaces.size()==4);
+        if(a&&b&&b->surfaces.size()==4){
+            auto*top=com_get(a->surfaces[0]);CHECK(top);
+            if(top)std::memset(top->blob.data(),0x79,top->blob.size());
+            CHECK(call_method(dev,31,{ms,md})==0);
+            for(uint32_t id:b->surfaces){auto*level=com_get(id);CHECK(level&&!level->blob.empty());if(level)for(auto v:level->blob)CHECK(v==0x79);}
+            CHECK(call_method(dev,31,{md,ms})!=0);
+        }
+        if(ms)call_method(ms,2);if(md)call_method(md,2);
+    }
     CHECK(call_method(dev,25,{4,2,0,21,2,out,0})==0);uint32_t cube_src=rd32(out);
     CHECK(call_method(dev,25,{4,2,0,21,0,out,0})==0);uint32_t cube_dst=rd32(out);
     if(cube_src&&cube_dst){

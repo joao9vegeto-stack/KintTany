@@ -42,6 +42,8 @@ def kit_contract(k):
     p.write_text(s)
     from xaudio27_prepare import apply
     apply(k,ROOT)
+    from render_recovery import apply as render_apply
+    render_apply(k)
     print("SSSS_BATTLE_TEXTURE_CONTRACT_READY",flush=True)
 def probe_contract():
     p=ROOT/"ssss-host/native_recovery.py";s=p.read_text()

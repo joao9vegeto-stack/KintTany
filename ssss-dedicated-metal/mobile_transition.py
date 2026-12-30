@@ -31,6 +31,9 @@ def apply(k):
 void ssss_ios_orientation(SDL_Window *w, bool playing) {
     if(!w)return;
     const char *phase=playing?"game":"launcher";
+    int current_w=0,current_h=0;SDL_GetWindowSize(w,&current_w,&current_h);
+    const char *old_hint=SDL_GetHint(SDL_HINT_ORIENTATIONS);
+    if(playing&&current_w>current_h&&old_hint&&SDL_strcmp(old_hint,"LandscapeLeft LandscapeRight")==0)return;
     SDL_SetHintWithPriority(SDL_HINT_ORIENTATIONS,
         playing?"LandscapeLeft LandscapeRight":"Portrait",SDL_HINT_OVERRIDE);
     UIWindow *uiwindow=(__bridge UIWindow *)SDL_GetPointerProperty(
@@ -77,12 +80,24 @@ void ssss_ios_orientation(SDL_Window *w, bool playing) {
     # swapchain. It does not claim percentage or hold the process artificially.
     s=rep(s,a,r'''#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
     if(launcher.finished()&&!launcher.quit()&&canvas.width()>0&&canvas.height()>0){
-        const int scale=std::max(1,std::min(canvas.width(),canvas.height())/180);
-        const std::string msg="INICIANDO JOGO...";
-        canvas.fill({0,0,canvas.width(),canvas.height()},{8,12,27,255});
-        canvas.text(std::max(0,(canvas.width()-Canvas::text_width(msg,scale))/2),
-                    canvas.height()/2, msg,scale,{242,199,114,255});
-        presenter.show(canvas);
+        // Draw after the phase change using the actual landscape pixel size,
+        // not a portrait canvas stretched by the drawable during rotation.
+        ssss_ios_orientation(window,true);
+        int pw=0,ph=0;
+        SDL_GetWindowSizeInPixels(window,&pw,&ph);
+        if(pw>ph&&ph>0){
+            presenter.resize(pw,ph);
+            canvas.resize(pw,ph,presenter.format==gpu::Format::BGRA8);
+            const std::string msg="INICIANDO JOGO...";
+            int scale=std::max(1,ph/150);
+            while(scale>1&&Canvas::text_width(msg,scale)>pw*3/5)--scale;
+            const int tw=Canvas::text_width(msg,scale),th=7*scale;
+            canvas.fill({0,0,pw,ph},{8,12,27,255});
+            canvas.text(std::max(0,(pw-tw)/2),std::max(0,(ph-th)/2),
+                        msg,scale,{242,199,114,255});
+            presenter.show(canvas);
+            fprintf(stderr,"SSSS_LAUNCH_CARD landscape=%dx%d text=%d scale=%d\n",pw,ph,tw,scale);
+        }
     }
 #endif
 '''+a)

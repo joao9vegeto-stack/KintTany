@@ -17,18 +17,73 @@ static void ssss_level_copy(ComObj*x,ComObj*y){
     if(resource_bytes(y)!=y->blob.data())memcpy(y->blob.data(),resource_bytes(x),x->blob.size());
     gpu_after_unlock(y,0,(uint32_t)y->blob.size());d9_raster_invalidate(y->id);
 }
+// SSSS compatibility: the device actually requests SYSTEMMEM -> MANAGED
+// from one top-level image to a complete mip chain. Not generic D3D9
+// UpdateTexture behavior. Only byte-channel formats with checked storage.
+static unsigned ssss_mip_channels(uint32_t fmt){
+    switch(fmt){case 21:case 22:return 4;case 28:case 50:return 1;default:return 0;}
+}
+static bool ssss_mip_storage(ComObj*s,unsigned channels){
+    return s&&channels&&s->width&&s->height&&!s->lock_count&&
+        uint64_t(s->width)*channels<=s->pitch&&
+        uint64_t(s->pitch)*s->height<=s->blob.size()&&resource_bytes(s);
+}
+static bool ssss_mip_pair(ComObj*a,ComObj*b,unsigned channels){
+    return ssss_mip_storage(a,channels)&&ssss_mip_storage(b,channels)&&
+        a->rmask==b->rmask&&b->width==std::max(1u,a->width/2)&&b->height==std::max(1u,a->height/2);
+}
+static void ssss_mip_down(ComObj*a,ComObj*b,unsigned channels){
+    const uint8_t*src=resource_bytes(a);uint8_t*dst=resource_bytes(b);
+    // Area filter also covers the last row/column of odd-size images.
+    for(uint32_t y=0;y<b->height;++y)for(uint32_t x=0;x<b->width;++x){
+        uint32_t x0=uint32_t(uint64_t(x)*a->width/b->width),x1=uint32_t(uint64_t(x+1)*a->width/b->width);
+        uint32_t y0=uint32_t(uint64_t(y)*a->height/b->height),y1=uint32_t(uint64_t(y+1)*a->height/b->height);
+        for(unsigned c=0;c<channels;++c){
+            unsigned sum=0,n=0;
+            for(uint32_t yy=y0;yy<y1;++yy)for(uint32_t xx=x0;xx<x1;++xx){sum+=src[size_t(yy)*a->pitch+size_t(xx)*channels+c];++n;}
+            dst[size_t(y)*b->pitch+size_t(x)*channels+c]=uint8_t((sum+n/2)/n);
+        }
+    }
+    if(dst!=b->blob.data())memcpy(b->blob.data(),dst,b->blob.size());
+    gpu_after_unlock(b,0,uint32_t(b->blob.size()));d9_raster_invalidate(b->id);
+}
+static bool ssss_mip_chain(ComObj*b,bool generate){
+    if(!b||b->kind!=K_D3D9TEXTURE||b->caps||(b->d3d_usage&3u))return false;
+    unsigned channels=ssss_mip_channels(b->rmask);
+    if(!channels||b->surfaces.empty()||b->surfaces.size()>16)return false;
+    auto*prev=com_get(b->surfaces[0]);
+    if(!ssss_mip_storage(prev,channels))return false;
+    for(size_t l=1;l<b->surfaces.size();++l){
+        auto*next=com_get(b->surfaces[l]);if(!ssss_mip_pair(prev,next,channels))return false;prev=next;
+    }
+    if(generate)for(size_t l=1;l<b->surfaces.size();++l)
+        ssss_mip_down(com_get(b->surfaces[l-1]),com_get(b->surfaces[l]),channels);
+    return true;
+}
 void Dev_UpdateTexture(X86*c){
     auto*d=this_device9(c);auto*a=com_this(arg(c,1));auto*b=com_this(arg(c,2));
     if(!d||!a||!b||a==b||a->kind!=K_D3D9TEXTURE||b->kind!=K_D3D9TEXTURE||
        a->dev_d3d!=d->id||b->dev_d3d!=d->id||a->rmask!=b->rmask||a->caps!=b->caps||
-       a->d3d_pool!=2||b->d3d_pool!=0){
+       a->d3d_pool!=2||(b->d3d_pool!=0&&b->d3d_pool!=1)||(b->d3d_pool==1&&(b->d3d_usage&3u))){
         ssss_upload_error(c,"resource/pool/format/type",a,b);return;
     }
     const bool cube=a->caps!=0;
     unsigned al=cube?a->pal_flags:unsigned(a->surfaces.size()),bl=cube?b->pal_flags:unsigned(b->surfaces.size());
-    if(!al||!bl||al<bl||al>16||bl>16){ssss_upload_error(c,"mip count",a,b);return;}
+    if(!al||!bl||al>16||bl>16){ssss_upload_error(c,"mip count",a,b);return;}
+    const bool regenerate=(b->d3d_pool==1||(b->d3d_usage&0x400u))&&!cube&&al==1&&bl>1;
+    if(regenerate){
+        auto*x=com_get(a->surfaces[0]);auto*y=com_get(b->surfaces[0]);
+        if(!ssss_level_ok(x,y)||!ssss_mip_chain(b,false)){
+            ssss_upload_error(c,"managed top-level/mip storage",a,b);return;
+        }
+        ssss_level_copy(x,y);ssss_mip_chain(b,true);
+        static unsigned count=0;
+        if(count++<24)fprintf(stderr,"SSSS_TEXTURE_MIP_RECOVERED pool=%u levels=%u fmt=%08x size=%ux%u\n",b->d3d_pool,bl,b->rmask,b->width,b->height);
+        com_ret(c,D3D_OK9);return;
+    }
+    if(al<bl){ssss_upload_error(c,"mip count",a,b);return;}
     if((a->d3d_usage&0x400u)&&!(b->d3d_usage&0x400u)){ssss_upload_error(c,"source autogen",a,b);return;}
-    if((b->d3d_usage&0x400u)&&bl>1){ssss_upload_error(c,"autogen regeneration not supported",a,b);return;}
+    if((b->d3d_usage&0x400u)&&bl>1){ssss_upload_error(c,"autogen regeneration not supported for this layout",a,b);return;}
     unsigned first=al-bl,faces=cube?6:1;
     std::vector<std::pair<ComObj*,ComObj*>> copies;
     for(unsigned l=0;l<bl;++l)for(unsigned face=0;face<faces;++face){
