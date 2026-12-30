@@ -15,7 +15,9 @@ def kit_contract(k):
     a="    tex->pal_flags = arg(c, 2) ? arg(c, 2) : 1; // levels, reusing a field cubes do not use"
     s=rep(s,a,"    tex->pal_flags=arg(c,2);\n    if(!tex->pal_flags){tex->pal_flags=1;for(uint32_t n=edge;n>1;n>>=1)++tex->pal_flags;}\n    tex->pal_flags=std::min(tex->pal_flags,16u);")
     # Offscreen surfaces carry the requested pool (it was ignored).
-    s=rep(s,"    resource_usage()[s->id] = usage;\n    uint32_t view_ = d9_api_view(s, IF_D3DSURFACE9);","    resource_usage()[s->id] = usage;\n    s->d3d_usage=usage;\n    s->d3d_pool=out_index==5?arg(c,4):0;\n    uint32_t view_ = d9_api_view(s, IF_D3DSURFACE9);")
+    # swapchain/prepare.py has already set d3d_usage on this seam.
+    a="    resource_usage()[s->id] = usage;\n    s->d3d_usage=usage;\n    uint32_t view_ = d9_api_view(s, IF_D3DSURFACE9);"
+    s=rep(s,a,a.replace("    uint32_t view_","    s->d3d_pool=out_index==5?arg(c,4):0;\n    uint32_t view_"))
     p.write_text(s)
     p=k/"dx/tests/d3d9_device_tests.cpp";s=p.read_text()
     a="    if(src)call_method(src,2);if(dst)call_method(dst,2);call_method(dev,2);"
