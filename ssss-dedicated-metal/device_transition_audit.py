@@ -1,0 +1,31 @@
+"""Verified PE32/Mach-O Build 13 delta; candidates are not proof of reachability."""
+import re,struct
+from collections import Counter
+MISSING=tuple(int(v,16) for v in """
+0042bf30 0043f610 004ed3d0 004efd10 004fd190 004f3740 004f5420 004fa9b0 004fc960 004fe1f0 005010e0 00501190 005074a0 005074f0 0040e950 0040e7a0 0051f370 005211e0 00521210 00539830 0053e560 005431b0 005431a0 00545330 00545370 00568880 00599740 00599770 005997a0 005997d0 005c1b90 005c6e90 005dbb00 005e1b30 00c45d90 005f55f0 005f5620 005f5730 005f5780 005f56a0 005f57e0 005f5650 005f56d0 005f5700 005f57b0 0060a470 00ca42a0 0060a160 009b2ed0 009ae090 0060f500 00c45ef0 00c49d20 00610420 0060f540 0060f590 00d09230 0061a3d0 0061b450 0061d230 00620f80 00621010 00620d60 00620fa0 00620fc0 00621040 00621060 00622250 006210c0 00621220 00621180 00621100 00620ce0 00621140 0062f540 0062f580 00632e80 006332b0 006498e0 006493c0 00643cb0 006441c0 00643d10 00649ee0 00649fa0 00650140 00650260 006502d0 006505a0 006501c0 006504f0 00672920 0068f7f0 006a4f90 006a5010 006a5060 006adfb0 006adfd0 006b05a0 006bf000 006c34d0 006bf050 006d5500 006d5560 006d5600 006d55d0 006f8670 00702270 0071b370 0071b3b0 007273f0 00727420 0072e460 0072fac0 00745f80 0074ab40 007583c0 0074c4f0 0074fac0 00539a00 00539960 0079c760 0079c720 007b3bf0 007c1420 007c3300 007c6a60 007caa80 007cabb0 007caad0 007cab50 0080fa50 0080fac0 0088f7e0 008a1e80 008a8710 0095f760 0095fd40 00960670 0095c620 009b2020 009b0a60 009b0db0 009cabb0 009c0620 009cf230 009cf080 009e74f0 009e9ac0 009eee40 00a614d0 00a479c0 00adf670 00afeea0 00b229a0 00b21c40 00b24f00 00b08580 00b0c610 00e79a30 00b31630 00b57a20 00b5b400 00b8a9e0 00b89280 00bb50f0 00bb5600 00bb4df0 00be2140 00be47b0 00be66e0 00bf4e50 00bf2f80 00d0a420 00bf2140 00bf4c60 00c0e300 00c19aa0 00c19e90 00bf8e10 00bf9020 00bf9130 00c10f90 00c10b40 00bfcdd0 00c00f60 00c03dd0 00c03640 00c05900 00c061d0 00c06f10 00c08070 00c085e0 00c0a1f0 00c09d70 00c0b960 00c0c650 00c0c910 00c139d0 00c136f0 00c133f0 00c154e0 00ed6830 00ed7090 00c93ec0 00c92d30 00c92b70 00c92990 00c92590 00c92270 00c92310 00c92420 00c924e0 00c92120 00c92090 00c91540 00c90450 00c901d0 00d64d60 00c9fc50 00c9fce0 00ca0b60 00ca13a0 00c9fbc0 00c9faa0 00c9fb30 00c74540 00c60060 009b0c10 00d6def0 00d69300 00c930f0 00ee9190 00d13ee0 00d17790 00d1bc00 00d1d740 00d1f350 00dbd0e0 00d26990 00d27f60 00d29640 00d2a4e0 00dbd7a0 00dbd460 00d2bf20 00d3e0f0 00d603e0 00da0ae0 00dbac00 00dbb9d0 00dbc420 00dbdb80 00de36f0 00ca0d60 00dfc980 00e07e00 00e07c10 00e07210 00e06b10 00e07410 00e08370 00ee8d50 00c70990 00e23470 00e1c8b0 00e1b760 00e1b5f0 00e1caf0 00c70730 00e204a0 00e404a0 00e4f1b0 00e4ef00 00e4f4a0 00e4ffa0 00e54d20 00e571d0 00e57d50 00e58c60 00e57ea0 00e58090 00ee56c0 00b094b0
+""".split())
+REQUIRED=0x006f8670
+SWITCH_CASES=(0x006f8744,0x006f87c7)
+def verify(recovery):
+    pe=recovery.pe;base=recovery.base
+    targets=set(MISSING)
+    assert len(targets)==284 and REQUIRED in targets and base==0x400000
+    hits=Counter()
+    for va,raw in recovery.sections:
+        for match in re.finditer(b"\xe8",raw):
+            i=match.start()
+            if i+5>len(raw):continue
+            dest=va+i+5+struct.unpack_from("<i",raw,i+1)[0]
+            if dest in targets:hits[dest]+=1
+    if targets!=set(hits):raise RuntimeError("Global direct-call evidence missing")
+    for va in targets:
+        assert va%16==0 and pe.get_data(va-base-1,1) in (b"\xcc",b"\x90")
+        assert pe.get_data(va-base,1) not in (b"\x00",b"\xcc",b"\xf4",b"")
+    # Exact MSVC two-level switch: range check, byte index, pointer table.
+    assert pe.get_data(0x006f8736-base,14)==bytes.fromhex("0fb680d4876f00ff2485cc876f00")
+    assert struct.unpack("<2I",pe.get_data(0x006f87cc-base,8))==SWITCH_CASES
+    assert set(pe.get_data(0x006f87d4-base,241))=={0,1}
+    print("SSSS_GLOBAL_DIRECT_CALL_AUDIT",len(targets),"candidates; switch targets verified",flush=True)
+    # Prioritize observed target separately. Other candidates with multiple
+    # call sites first; retain both the old family and method-table roots.
+    return sorted(targets-{REQUIRED},key=lambda a:(-hits[a],a))
