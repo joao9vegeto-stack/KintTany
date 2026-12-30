@@ -508,13 +508,13 @@ def probe():
     print("SSSS_IOS_BRIDGE_SYNTAX_OK",flush=True)''')
     a='    if len(addrs)<150512 or ep not in addrs:raise RuntimeError("Native registry regression")'
     s=rep(s,a,a+'''
-    if not {0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30,0x00539830,0x00539890,0x005398f0,0x00539960,0x005399b0,0x00539a00,0x00c2bfdc,0x00c2c0dd,0x00c2bfc1,0x00c2bf62,0x00c2c242}<=set(addrs):raise RuntimeError("Observed device loading roots missing")
+    if not {0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30,0x00539830,0x00539890,0x005398f0,0x00539960,0x005399b0,0x00539a00,0x00c2bfdc,0x00c2c0dd,0x00c2bfc1,0x00c2bf62,0x00c2c242,0x00bed750,0x00d1bc00,0x00d1c2c5,0x00d1c06b,0x00d1bfad,0x00d1bfba,0x00d1bfcf,0x00d1bfef,0x00d1c12a,0x00d1c150,0x00d1c17f,0x00d1c017,0x00d1c1b8,0x00d1be28,0x00d1bc6d,0x00d1bc8c,0x00d1bcb5,0x00d1bcd3,0x00d1bcfb,0x00d1bd19,0x00d1bd3b,0x00d1bd61,0x00d1bd8c,0x00d1bdb7,0x00d1be7b,0x00d1beb3,0x00d1bf33,0x00d1bf5c,0x00d1c27e,0x00d1c235,0x00d1c23a,0x00d1c247,0x00d1c25e,0x00d1c1c0,0x00d1c1cf,0x00d1c1e7,0x00d1c039,0x00d1a829,0x00d19e84,0x00d19f0f,0x00d19f99}<=set(addrs):raise RuntimeError("Observed device loading roots missing")
     from loading_family import LOADING_OPTIONAL
     from device_transition_audit import MISSING
     report("global-direct-call-symbols.json",{"candidates":len(MISSING),"linked":[f"{a:08x}" for a in MISSING if a in addrs],"missing":[f"{a:08x}" for a in MISSING if a not in addrs]})
     report("loading-family-symbols.json",{"required_present":True,"optional_linked":[f"{a:08x}" for a in LOADING_OPTIONAL if a in addrs],"optional_missing":[f"{a:08x}" for a in LOADING_OPTIONAL if a not in addrs]})''')
     a='    if f"_L_{ep:08X}" not in nm or "_ssss_bridge_enter" not in nm:raise RuntimeError("Bridge not linked")'
-    s=rep(s,a,a+'\n    if any(f"_L_{a:08X}" not in nm for a in (0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30,0x00539830,0x00539890,0x005398f0,0x00539960,0x005399b0,0x00539a00,0x00c2bfdc,0x00c2c0dd,0x00c2bfc1,0x00c2bf62,0x00c2c242)):raise RuntimeError("Observed device loading root absent from iOS executable")')
+    s=rep(s,a,a+'\n    if any(f"_L_{a:08X}" not in nm for a in (0x00c4b3e0,0x00c74180,0x00c77ab0,0x006f8670,0x006f8744,0x006f87c7,0x0043f610,0x00d09230,0x00e79a00,0x00e79a30,0x00539830,0x00539890,0x005398f0,0x00539960,0x005399b0,0x00539a00,0x00c2bfdc,0x00c2c0dd,0x00c2bfc1,0x00c2bf62,0x00c2c242,0x00bed750,0x00d1bc00,0x00d1c2c5,0x00d1c06b,0x00d1bfad,0x00d1bfba,0x00d1bfcf,0x00d1bfef,0x00d1c12a,0x00d1c150,0x00d1c17f,0x00d1c017,0x00d1c1b8,0x00d1be28,0x00d1bc6d,0x00d1bc8c,0x00d1bcb5,0x00d1bcd3,0x00d1bcfb,0x00d1bd19,0x00d1bd3b,0x00d1bd61,0x00d1bd8c,0x00d1bdb7,0x00d1be7b,0x00d1beb3,0x00d1bf33,0x00d1bf5c,0x00d1c27e,0x00d1c235,0x00d1c23a,0x00d1c247,0x00d1c25e,0x00d1c1c0,0x00d1c1cf,0x00d1c1e7,0x00d1c039,0x00d1a829,0x00d19e84,0x00d19f0f,0x00d19f99)):raise RuntimeError("Observed device loading root absent from iOS executable")')
     p.write_text(s);compile(s,str(p),"exec")
     from battle_contract import probe_contract
     probe_contract()
@@ -525,6 +525,8 @@ def probe():
     from visual_audit import native as visual_native
     visual_native(ROOT)
     fault_contract()
+    from collision_batch import apply as collision_apply
+    collision_apply(ROOT)
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=Path);p.add_argument("--probe",action="store_true");a=p.parse_args()

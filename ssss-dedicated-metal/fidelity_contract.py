@@ -42,6 +42,8 @@ def apply(k):
             uint64_t key=mix(mix(d.vs_key,d.ps_key),d.target.color[0].id);
             if(ssss_black_keys_.insert(key).second){
                 ++ssss_black_draws_;
+                for(const auto&rt:d.target.color)if(rt.id)ssss_black_targets_.insert(rt.id);
+                for(uint32_t stage=0;stage<16;++stage)if(d.sampler_texture[stage])ssss_black_targets_.insert(d.sampler_texture[stage]);
                 fprintf(stderr,"SSSS_BLACK_DRAW frame=%llu rt=%u,%u,%u,%u depth=%u vs=%016llx ps=%016llx z=%u zfunc=%u stencil=%u alphatest=%u blend=%u colorwrite=%x tex=%u,%u,%u,%u,%u,%u,%u,%u pconst=%u\n",
                     (unsigned long long)presents_,d.target.color[0].id,d.target.color[1].id,d.target.color[2].id,d.target.color[3].id,d.target.depth.id,
                     (unsigned long long)d.vs_key,(unsigned long long)d.ps_key,d.render_state[7],d.render_state[23],d.render_state[52],d.render_state[15],d.render_state[27],d.render_state[168],
@@ -52,17 +54,19 @@ def apply(k):
     a="    void ssss_frame_health(){"
     s=rep(s,a,'''    unsigned ssss_black_run_=0,ssss_black_draws_=0;
     std::set<uint64_t> ssss_black_keys_;
+    std::set<uint32_t> ssss_black_targets_;
     void ssss_frame_health(){''')
     a='        fprintf(stderr,"SSSS_GPU_FRAME_HEALTH frame=%llu'
     s=rep(s,a,r'''        if(presents_>900&&lit==0)++ssss_black_run_;
-        else {ssss_black_run_=0;ssss_black_draws_=0;ssss_black_keys_.clear();}
+        else {ssss_black_run_=0;ssss_black_draws_=0;ssss_black_keys_.clear();ssss_black_targets_.clear();}
         // Sample intermediate BGRA render targets only after the submitted
         // command buffer completed. Bound the work to 8 targets, 4 rows.
-        if(ssss_black_run_==2||ssss_black_run_==8){
+        if(ssss_black_run_==2||ssss_black_run_==3||ssss_black_run_==8){
             unsigned count=0;
             for(auto&entry:textures_){
                 auto&t=entry.second;
-                if(count>=8)break;
+                if(count>=32)break;
+                if(!ssss_black_targets_.empty()&&!ssss_black_targets_.count(entry.first))continue;
                 if(!t.texture||t.depth||t.cube||!(t.desc.usage&HOST_D9_USAGE_RENDERTARGET)||
                    t.texture.pixelFormat!=MTLPixelFormatBGRA8Unorm||
                    t.texture.storageMode!=MTLStorageModeShared||!t.used||t.used>serial_)continue;

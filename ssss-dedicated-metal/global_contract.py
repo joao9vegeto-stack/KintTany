@@ -35,21 +35,21 @@ def aot_global(root):
     s=rep(s,"MAX_OPTIONAL=1024","MAX_OPTIONAL=4096")
     s=rep(s,"MAX_CLOSURE=4096","MAX_CLOSURE=12288")
     a="    seeds=list(dict.fromkeys(loading+seeds+broader))[:MAX_OPTIONAL]"
-    s=rep(s,a,'''    from global_switch_scan import FAMILY,FAMILY_CASES
-    switch_cases=sorted({c for _,v in recovery.ssss_switches.values() for c in v}-recovery.known)
+    s=rep(s,a,'''    from global_switch_scan import FAMILY,FAMILY_CASES,COLLISION_REQUIRED
+    switch_cases=sorted(c for c in {c for _,v in recovery.ssss_switches.values() for c in v}-recovery.known if recovery.code(c)[:1]!=b"\\xcc")
     # Audit entire PE, then prioritize direct-call gaps and verified switch
     # destinations over the less certain relocation-backed method candidates.
-    seeds=list(dict.fromkeys(loading+list(FAMILY)+list(FAMILY_CASES)+broader+switch_cases+seeds))[:MAX_OPTIONAL]
-    report["verified_compressed_switches"]=len(recovery.ssss_switches)
+    seeds=list(dict.fromkeys(loading+list(FAMILY)+list(FAMILY_CASES)+list(COLLISION_REQUIRED)+broader+switch_cases+seeds))[:MAX_OPTIONAL]
+    report["verified_switch_tables"]=len(recovery.ssss_switches)
     report["verified_switch_destinations"]=len({c for _,v in recovery.ssss_switches.values() for c in v})
     report["missing_switch_destinations"]=len(switch_cases)
     report["switch_destinations_selected"]=sum(c in seeds for c in switch_cases)
     report["switch_table_map"]={f"{a:08x}":{"register":reg,"cases":[f"{c:08x}" for c in v]} for a,(reg,v) in recovery.ssss_switches.items()}''')
     compile(s,str(p),"exec");p.write_text(s)
     p=host/"smoke.py";s=p.read_text()
-    s=rep(s,"    from device_transition_audit import SWITCH_CASES","    from device_transition_audit import SWITCH_CASES\n    from global_switch_scan import FAMILY,FAMILY_CASES")
-    s=rep(s,"recovery.recover_many(OBSERVED+SWITCH_CASES,candidates)","recovery.recover_many(OBSERVED+SWITCH_CASES+FAMILY+FAMILY_CASES,candidates)")
-    s=rep(s,"recovery.recover_many(OBSERVED+SWITCH_CASES)","recovery.recover_many(OBSERVED+SWITCH_CASES+FAMILY+FAMILY_CASES)")
+    s=rep(s,"    from device_transition_audit import SWITCH_CASES","    from device_transition_audit import SWITCH_CASES\n    from global_switch_scan import FAMILY,FAMILY_CASES,COLLISION_REQUIRED")
+    s=rep(s,"recovery.recover_many(OBSERVED+SWITCH_CASES,candidates)","recovery.recover_many(OBSERVED+SWITCH_CASES+FAMILY+FAMILY_CASES+COLLISION_REQUIRED,candidates)")
+    s=rep(s,"recovery.recover_many(OBSERVED+SWITCH_CASES)","recovery.recover_many(OBSERVED+SWITCH_CASES+FAMILY+FAMILY_CASES+COLLISION_REQUIRED)")
     compile(s,str(p),"exec");p.write_text(s)
     p=host/"aot_bridge.c";s=p.read_text()
     a="void dispatch(CPU*c,uint32_t a){"
