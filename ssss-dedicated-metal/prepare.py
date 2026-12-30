@@ -203,6 +203,15 @@ def fault_contract():
     s=rep(s,"extern \"C\" void* ssss_guest_ptr(uint32_t a,size_t n){","struct SsssImportReturn {uint32_t target,eax,ecx,esp;char name[96];};\nstatic thread_local SsssImportReturn ssss_returns[48];\nstatic thread_local unsigned ssss_return_seq=0;\nstatic void ssss_record_return(uint32_t target,const X86*c){\n    static thread_local const bool enabled=std::getenv(\"RECOMP_SSSS_FIRST_FRAME\")!=nullptr;\n    if(!enabled)return;\n    auto&r=ssss_returns[ssss_return_seq++%48u];r.target=target;r.eax=c->r[R_EAX];r.ecx=c->r[R_ECX];r.esp=c->r[R_ESP];\n    const char*n=imports_describe(target);snprintf(r.name,sizeof r.name,\"%s\",n?n:\"unknown\");\n}\nstatic void ssss_dump_returns(){\n    unsigned count=ssss_return_seq<48?ssss_return_seq:48;\n    for(unsigned i=0;i<count;++i){\n        const auto&r=ssss_returns[(ssss_return_seq-count+i)%48u];\n        fprintf(stderr,\"SSSS_IMPORT_RETURN target=%08x eax=%08x ecx=%08x esp=%08x name=%s\\n\",r.target,r.eax,r.ecx,r.esp,r.name);\n    }\n}\n"+"\nextern \"C\" void* ssss_guest_ptr(uint32_t a,size_t n){")
     s=rep(s,"    ssss_fault_trace();","    ssss_fault_trace();\n    ssss_dump_returns();")
     s=rep(s,"        ssss_bridge_fault(\"import return ABI mismatch\",a,c->r[R_ESP]);","        ssss_bridge_fault(\"import return ABI mismatch\",a,c->r[R_ESP]);\n    ssss_record_return(a,c);")
+    # Preserve the actual caller return address for platform imports. No guest state changes.
+    s=rep(s,"    if(kind!=1){",'''    if(n&&(!strncmp(n,"steam_api.dll!",14)||!strncmp(n,"ssss.localuser!",15)||!strncmp(n,"ssss.localstats!",16))){
+        static thread_local unsigned platform_calls=0;
+        uint32_t sp=c->r[R_ESP];
+        if((platform_calls++<128||kind!=1)&&sp>=0x10000u&&gm_valid(sp,4)){
+            fprintf(stderr,"SSSS_PLATFORM_CALL name=%s return=%08x class=%d\\n",n,rd32(sp),kind);fflush(stderr);
+        }
+    }
+    if(kind!=1){''')
     p.write_text(s)
     # On the native runner, capture bounded original x86 instructions at the actual fault chain.
     import os,pefile,capstone
@@ -211,7 +220,7 @@ def fault_contract():
     md=capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32)
     out=ROOT/'build-ssss-host/first-frame-fault-disasm.log';out.parent.mkdir(exist_ok=True)
     with out.open('w') as f:
-        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0):
+        for va in (0x007fad10,0x00830700,0x0080c120,0x0086efd0,0x007d9baa,0x0071e720,0x0071ea40):
             print(f'SSSS_FAULT_X86_ENTRY {va:08x}',file=f)
             for ins in md.disasm(pe.get_data(va-base,2048),va,count=512):
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
@@ -236,6 +245,23 @@ def local_storage(k):
     p.write_text(rep(s,'assert s.get("authentication_required",0)==8','assert s.get("authentication_required",0)==7\nassert [r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]=="SteamRemoteStorage"]==["registered"]'))
     print("SSSS_LOCAL_STORAGE_OVERLAY_READY",flush=True)
 
+def local_user_progress(k):
+    shutil.copyfile(H/"local-progress.hpp",k/"ssss-platform/local-progress.hpp")
+    p=ROOT/"ssss-host/compat.inc";s=p.read_text();a="static void ssss_local_shutdown(X86*c){"
+    p.write_text(rep(s,a,(H/"local-user-progress.inc").read_text()+"\n"+a+"\n    ssss_up_reset();"))
+    p=k/"runtime/imports.cpp";s=p.read_text();a="    ssss_local_storage_init();"
+    p.write_text(rep(s,a,a+"\n    extern void ssss_local_user_progress_init();\n    ssss_local_user_progress_init();"))
+    p=ROOT/"ssss-host/integrate.py";s=p.read_text();a='||t.name=="SteamRemoteStorage"'
+    p.write_text(rep(s,a,a+'||t.name=="SteamUser"||t.name=="SteamUserStats"'))
+    p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
+    s=rep(s,'"SteamAPI_Init","SteamUser","SteamApps","SteamClient",','"SteamAPI_Init","SteamApps","SteamClient",')
+    s=rep(s,'"SteamUserStats","SteamMatchmaking","SteamNetworking"','"SteamMatchmaking","SteamNetworking"')
+    a='    CHECK(!imports_resolve("steam_api.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
+    p.write_text(rep(s,a,(H/"local-user-progress-abi.inc").read_text()+"\n"+a))
+    p=ROOT/"ssss-seh/validate.py";s=p.read_text()
+    p.write_text(rep(s,'assert s.get("authentication_required",0)==7','assert s.get("authentication_required",0)==5\nassert all([r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]==n]==["registered"] for n in ("SteamUser","SteamUserStats"))'))
+    print("SSSS_LOCAL_USER_PROGRESS_OVERLAY_READY",flush=True)
+
 def kit(k):
     p=k/"host/CMakeLists.txt";s=p.read_text()
     a='''    SOURCES \${HOST}/smoke_main.cpp \${HOST}/script.cpp \${HOST}/input.cpp \${HOST}/input_gate.cpp
@@ -256,6 +282,7 @@ def kit(k):
     graphics_contract(k)
     observed_d3d_contract(k)
     local_storage(k)
+    local_user_progress(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
