@@ -11,8 +11,9 @@ concurrency:
   group: ssss-dedicated-metal-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Acquire macOS and Linux independently; require current Linux success before packaging.
+  # Never allocate a scarce macOS runner until the portable ABI preflight passes.
   host:
+    needs: graphics
     name: ARM64 real CPK startup, iOS Metal link and private test IPA
     env:
       SSSS_VC10_SCOPED: '1'

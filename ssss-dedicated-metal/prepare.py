@@ -35,7 +35,8 @@ def observed_d3d_contract(k):
     # These methods were observed returning success without results in run 52643332486.
     p=k/'dx/com.h';s=p.read_text()
     s=rep(s,"    IF_COUNT\n};","    IF_D3DSTATEBLOCK9,\n    IF_COUNT\n};")
-    s=rep(s,"    K_D3D9PS,\n};","    K_D3D9PS,\n    K_SSSS_STATEBLOCK,\n};")
+    # Swapchain already extends ComKind; use the actual ordered overlay seam.
+    s=rep(s,"    K_D3D9SWAP,\n","    K_D3D9SWAP,\n    K_SSSS_STATEBLOCK,\n")
     p.write_text(s)
     p=k/'dx/d3d9.cpp';s=p.read_text()
     s=rep(s,"D9_STUB(GetDisplayMode, 3)",r"""void Dev_GetDisplayMode(X86*c){
@@ -152,6 +153,7 @@ static const ComMethod ssss_stateblock9[]={
 static const ComMethod g_query9[] = {""")
     s=rep(s,'    com_bind(IF_D3DQUERY9, K_D3D9QUERY);',r"""    com_bind(IF_D3DQUERY9, K_D3D9QUERY);
     com_define(IF_D3DSTATEBLOCK9,"d3d9.dll","IDirect3DStateBlock9",ssss_stateblock9,std::size(ssss_stateblock9));
+    static_assert(K_SSSS_STATEBLOCK<64,"COM kind mask capacity");
     com_bind(IF_D3DSTATEBLOCK9,K_SSSS_STATEBLOCK);
     static const uint8_t stateblock_iid[16]=IID_BYTES(0xb07c4fe5,0x310d,0x4ba8,0xa2,0x3c,0x4f,0x0f,0x20,0x6f,0x21,0x8b);
     com_register_iid(IF_D3DSTATEBLOCK9,stateblock_iid);
