@@ -256,8 +256,29 @@ def local_user_progress(k):
     p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
     s=rep(s,'"SteamAPI_Init","SteamUser","SteamApps","SteamClient",','"SteamAPI_Init","SteamApps","SteamClient",')
     s=rep(s,'"SteamUserStats","SteamMatchmaking","SteamNetworking"','"SteamMatchmaking","SteamNetworking"')
+    # Earlier overlays still expect SteamUser to be unresolved. Update exactly
+    # these two obsolete expectations; all other negative tests remain intact.
+    s=rep(s,'||!strcmp(i.name,"SteamUser")','')
+    s=rep(s,'CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamUser"))==0);','CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamUser"))==1);')
     a='    CHECK(!imports_resolve("steam_api.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
-    p.write_text(rep(s,a,(H/"local-user-progress-abi.inc").read_text()+"\n"+a))
+    coverage_test = '''
+    {
+        // Exact registry contract for all original platform imports.
+        const char* blocked[]={"SteamAPI_Init","SteamApps","SteamClient","SteamMatchmaking","SteamNetworking"};
+        unsigned seen=0,registered=0,unresolved=0;
+        for(const auto&i:actual_imports){
+            if(strcmp(i.dll,"steam_api.dll"))continue;
+            ++seen;bool external=false;
+            for(const char*n:blocked)if(!strcmp(i.name,n))external=true;
+            const int actual=ssss_import_class(rd32(i.iat));
+            CHECK(actual==(external?0:1));
+            if(actual==1)++registered;else if(actual==0)++unresolved;
+        }
+        CHECK(seen==18&&registered==13&&unresolved==5);
+        fprintf(stderr,"SSSS_PLATFORM_REGISTRY_CONTRACT %u %u %u\\n",seen,registered,unresolved);
+    }
+'''
+    p.write_text(rep(s,a,(H/"local-user-progress-abi.inc").read_text()+"\n"+coverage_test+"\n"+a))
     p=ROOT/"ssss-seh/validate.py";s=p.read_text()
     p.write_text(rep(s,'assert s.get("authentication_required",0)==7','assert s.get("authentication_required",0)==5\nassert all([r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]==n]==["registered"] for n in ("SteamUser","SteamUserStats"))'))
     print("SSSS_LOCAL_USER_PROGRESS_OVERLAY_READY",flush=True)
