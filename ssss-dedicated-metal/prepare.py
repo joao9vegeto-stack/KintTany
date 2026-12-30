@@ -335,6 +335,8 @@ def kit(k):
     visual_kit(k)
     from texture_geometry_contract import apply as texture_geometry
     texture_geometry(k)
+    from metal_efficiency import apply as efficiency_apply
+    efficiency_apply(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():

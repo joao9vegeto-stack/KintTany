@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1zwhoI1zoN_gg4OXUmZbrozubg9h2eYb8"
+DEST="1bf64ya7h_21_DgvWCCdXidpm6SJPVdVY"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build28-visual-audit.pending"
+PENDING="SSSS2iOS-build29-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
@@ -23,7 +23,7 @@ def main():
         with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
             for i,group in enumerate(groups,1):
                 imgs=[]
-                for f in sorted(group.glob("frame-*.ppm"))[:100]:
+                for f in sorted(group.glob("frame-*.ppm"))[:180]:
                     try:
                         with Image.open(f) as im:
                             im.load();im=im.convert("RGB")
@@ -33,6 +33,12 @@ def main():
                     z.write(jpg,f"attempt-{i}/{jpg.name}");count+=1
                     im.thumbnail((320,180))
                     imgs.append((f.stem,im))
+                # Generated shaders and actual readback evidence remain private.
+                budget=24*1024*1024
+                for shader in sorted((group/"shaders").glob("*.msl")):
+                    size=shader.stat().st_size
+                    if size<=0 or size>budget:continue
+                    z.write(shader,f"attempt-{i}/shaders/{shader.name}");budget-=size
                 for page in range(0,len(imgs),12):
                     selected=imgs[page:page+12]
                     sheet=Image.new("RGB",(960,4*204),(20,20,20))

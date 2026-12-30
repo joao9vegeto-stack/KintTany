@@ -67,7 +67,7 @@ int ssss_navigation_ready(void){return __atomic_load_n(&ssss_navigation_boundary
     a='                    if bad.search(line):fatal=line.strip()'
     s=rep(s,a,a+'''
                     if "AOT_INVALID_SWITCH_INDEX" in line:fatal=line.strip()
-                    if "SSSS_NAVIGATION_INPUT_UNREAD" in line:fatal=line.strip()
+                    if "SSSS_NAVIGATION_INPUT_UNREAD" in line or "SSSS_NAVIGATION_SCENE_NOT_LOCAL" in line:fatal=line.strip()
                     if (step:=re.search(r"SSSS_NAVIGATION_RECEIPT_PRESS step=(\\d+)",line)):press_receipts.add(int(step.group(1)))
                     if (step:=re.search(r"SSSS_NAVIGATION_RECEIPT_RELEASE step=(\\d+)",line)):release_receipts.add(int(step.group(1)))
                     if (step:=re.search(r"SSSS_NAVIGATION_STEP_ACK step=(\\d+)",line)):replay_steps.add(int(step.group(1)))
@@ -83,13 +83,15 @@ int ssss_navigation_ready(void){return __atomic_load_n(&ssss_navigation_boundary
     s=rep(s,a,a+'''
     if real.get("navigation_replay_completed") is not True or real.get("navigation_steps")!=16 or "SSSS_NAVIGATION_REPLAY_DONE last_step=15" not in log:
         f.append("real virtual-pad replay not completed")
+    if "SSSS_NAVIGATION_SCENE_LOCAL_VERIFIED" not in log:
+        f.append("local battle menu was not verified visually")
     if real.get("input_press_receipts")!=16 or real.get("input_release_receipts")!=16:
         f.append("guest did not acknowledge every press and release")
     if real.get("guest_720p_verified") is not True:
         f.append("requested 1280x720 guest resolution not verified")
     if not real.get("battle_native_returned") or real.get("battle_visible_distinct_frames",0)<4 or "SSSS_BATTLE_NATIVE_RETURN 00c2bfdc" not in log:
         f.append("No real visible frame sequence after exact Build24 battle failure")''')
-    s=rep(s,"|AOT_INVALID_FALLTHROUGH|","|AOT_INVALID_FALLTHROUGH|AOT_INVALID_SWITCH_INDEX|SSSS_NAVIGATION_INPUT_UNREAD|")
+    s=rep(s,"|AOT_INVALID_FALLTHROUGH|","|AOT_INVALID_FALLTHROUGH|AOT_INVALID_SWITCH_INDEX|SSSS_NAVIGATION_INPUT_UNREAD|SSSS_NAVIGATION_SCENE_NOT_LOCAL|")
     compile(s,str(p),"exec");p.write_text(s)
     print("SSSS_GLOBAL_AOT_AND_NAVIGATION_READY",flush=True)
 

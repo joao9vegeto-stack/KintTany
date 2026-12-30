@@ -10,6 +10,7 @@
 #include "controls/vpad.h"
 extern "C" int ssss_navigation_ready(void);
 extern "C" uint64_t ssss_xinput_probe_receipt(void);
+extern "C" unsigned ssss_visual_scene(void);
 #include "ssss_navigation_replay.h"
 #include "../runtime/display_seam.h"
 #include "../runtime/loader.h"
@@ -72,7 +73,7 @@ void replay_pad(){
             fprintf(stderr,"SSSS_NAVIGATION_%s step=%u packet=%u bits=%04x\n",event,step,packet,unsigned(bits));
             if(!strcmp(event,"DONE"))fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=15\n");
             fflush(stderr);
-        });
+        },ssss_visual_scene());
 }
 void tick(){
     if(!boot_on_run_thread())return;

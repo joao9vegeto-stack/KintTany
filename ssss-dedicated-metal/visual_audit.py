@@ -5,13 +5,28 @@ def rep(s,a,b):
     if s.count(a)!=1:raise RuntimeError("Visual audit seam changed: "+a[:140])
     return s.replace(a,b,1)
 def kit(k):
+    import shutil
+    from pathlib import Path
+    shutil.copyfile(Path(__file__).with_name("menu-scene.h"),k/"host/ssss_menu_scene.h")
     p=k/"host/gpu/d3d9_host.cpp";s=p.read_text()
+    s=rep(s,'#include "d3d9_backend.h"',r'''#include "d3d9_backend.h"
+#include "../ssss_menu_scene.h"
+#include <atomic>
+static std::atomic<unsigned> ssss_menu_scene{0};
+extern "C" unsigned ssss_visual_scene(void){
+    return ssss_menu_scene.load(std::memory_order_acquire);
+}''')
     a="                uint64_t hash=14695981039346656037ull;"
     s=rep(s,a,r'''                // Reuse the completed real RGB readback; no extra GPU transfer.
                 // Captures go only to an absolute runner-temp path supplied by CI.
                 static unsigned captured=0;
                 const char*dir=std::getenv("RECOMP_SSSS_VISUAL_DIR");
-                if(dir&&*dir&&presents%45==0&&captured<100){
+                if(dir&&*dir){
+                    unsigned scene=ssss_menu::classify_rgb(rgb.data(),w,h);
+                    unsigned prev=ssss_menu_scene.exchange(scene,std::memory_order_release);
+                    if(scene&&scene!=prev)fprintf(stderr,"SSSS_VISUAL_MENU_SCENE frame=%llu scene=%u\n",(unsigned long long)presents,scene);
+                }
+                if(dir&&*dir&&((presents<=4500&&presents%45==0)||(presents>4500&&presents%90==0))&&captured<180){
                     const uint32_t tw=std::min(w,640u),th=std::max(1u,uint32_t(uint64_t(h)*tw/w));
                     std::vector<uint8_t> small(size_t(tw)*th*3);
                     for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){
@@ -77,6 +92,8 @@ def native(root):
     s=rep(s,a,'''    visual_dir=R/"visual-audit"/str(time.time_ns())
     visual_dir.mkdir(parents=True,exist_ok=False)
     env["RECOMP_SSSS_VISUAL_DIR"]=str(visual_dir)
+    shader_dir=visual_dir/"shaders";shader_dir.mkdir()
+    env["RECOMP_D3D9_SHADER_DUMP"]=str(shader_dir)
     env["RECOMP_D3D9_STATS"]="1"
 '''+a)
     compile(s,str(p),"exec");p.write_text(s)
