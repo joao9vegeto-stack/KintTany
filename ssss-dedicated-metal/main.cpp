@@ -58,7 +58,11 @@ void replay_pad(){
         {15,controls::kPadCross,0},
         {21,controls::kPadCross,0},
         {27,controls::kPadCross,0},
-        {33,controls::kPadCross,0}
+        {33,controls::kPadCross,0},
+        {40,controls::kPadCross,0},
+        {47,controls::kPadCross,0},
+        {54,controls::kPadCross,0},
+        {61,controls::kPadCross,0}
     };
     controls::PadState state{};
     int step=-1;
@@ -71,7 +75,7 @@ void replay_pad(){
     }
     controls::vpad().set_source(controls::kPadSourceTouch,state);
     static bool done=false;
-    if(!done&&t-replay_start>=38){
+    if(!done&&t-replay_start>=66){
         done=true;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=%d\n",replay_step);fflush(stderr);
     }
 }

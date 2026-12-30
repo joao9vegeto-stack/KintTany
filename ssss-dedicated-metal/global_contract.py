@@ -16,14 +16,15 @@ def aot_global(root):
     a='''            if i.group(capstone.CS_GRP_JUMP) or m.startswith("loop"):
                 if i.operands'''
     s=rep(s,a,'''            if a in self.ssss_switches:
-                q.extend(self.ssss_switches[a]);continue
+                q.extend(self.ssss_switches[a][1]);continue
 '''+a)
     a='''            out.append(f"L_{a:08X}: ;")
             try:'''
     s=rep(s,a,r'''            out.append(f"L_{a:08X}: ;")
             if a in self.ssss_switches:
-                out.append("switch(c->eax){")
-                for index,target in enumerate(self.ssss_switches[a]):
+                reg,cases=self.ssss_switches[a]
+                out.append("switch(c->"+reg+"){")
+                for index,target in enumerate(cases):
                     if target in labels:out.append(f"case {index}:goto L_{target:08X};")
                     else:deps.add(target);out.append(f"case {index}:dispatch_jmp(c,0x{target:08X}u);return;")
                 out.append(f'default:fprintf(stderr,"AOT_INVALID_SWITCH_INDEX {a:08x}\\n");abort();}}')
@@ -31,19 +32,19 @@ def aot_global(root):
             try:''')
     compile(s,str(p),"exec");p.write_text(s)
     p=host/"aot_discover.py";s=p.read_text()
-    s=rep(s,"MAX_OPTIONAL=1024","MAX_OPTIONAL=2048")
-    s=rep(s,"MAX_CLOSURE=4096","MAX_CLOSURE=8192")
+    s=rep(s,"MAX_OPTIONAL=1024","MAX_OPTIONAL=4096")
+    s=rep(s,"MAX_CLOSURE=4096","MAX_CLOSURE=12288")
     a="    seeds=list(dict.fromkeys(loading+seeds+broader))[:MAX_OPTIONAL]"
     s=rep(s,a,'''    from global_switch_scan import FAMILY,FAMILY_CASES
-    switch_cases=sorted({c for v in recovery.ssss_switches.values() for c in v}-recovery.known)
+    switch_cases=sorted({c for _,v in recovery.ssss_switches.values() for c in v}-recovery.known)
     # Audit entire PE, then prioritize direct-call gaps and verified switch
     # destinations over the less certain relocation-backed method candidates.
     seeds=list(dict.fromkeys(loading+list(FAMILY)+list(FAMILY_CASES)+broader+switch_cases+seeds))[:MAX_OPTIONAL]
     report["verified_compressed_switches"]=len(recovery.ssss_switches)
-    report["verified_switch_destinations"]=len({c for v in recovery.ssss_switches.values() for c in v})
+    report["verified_switch_destinations"]=len({c for _,v in recovery.ssss_switches.values() for c in v})
     report["missing_switch_destinations"]=len(switch_cases)
     report["switch_destinations_selected"]=sum(c in seeds for c in switch_cases)
-    report["switch_table_map"]={f"{a:08x}":[f"{c:08x}" for c in v] for a,v in recovery.ssss_switches.items()}''')
+    report["switch_table_map"]={f"{a:08x}":{"register":reg,"cases":[f"{c:08x}" for c in v]} for a,(reg,v) in recovery.ssss_switches.items()}''')
     compile(s,str(p),"exec");p.write_text(s)
     p=host/"smoke.py";s=p.read_text()
     s=rep(s,"    from device_transition_audit import SWITCH_CASES","    from device_transition_audit import SWITCH_CASES\n    from global_switch_scan import FAMILY,FAMILY_CASES")
@@ -57,23 +58,29 @@ int ssss_navigation_ready(void){return __atomic_load_n(&ssss_navigation_boundary
 '''+a)
     a="        if(a==0x00c77ab0u||a==0x006f8670u){"
     s=rep(s,a,a+"\n            if(a==0x006f8670u)__atomic_store_n(&ssss_navigation_boundary,1,__ATOMIC_RELEASE);")
+    a="        if(a==0x00c77ab0u||a==0x006f8670u){"
+    s=rep(s,a,'''        if(a==0x00c2bfdcu){static _Thread_local int reported;if(!reported){reported=1;fprintf(stderr,"SSSS_BATTLE_NATIVE_RETURN 00c2bfdc\\n");fflush(stderr);}}
+'''+a)
     p.write_text(s)
     p=root/"ssss-first-frame/probe.py";s=p.read_text()
-    s=rep(s,"loading_return_frame=0","loading_return_frame=0;replay_done=None;replay_frame=0;replay_steps=set()")
+    s=rep(s,"loading_return_frame=0","loading_return_frame=0;replay_done=None;replay_frame=0;replay_steps=set();battle_frame=None;battle_images=set()")
     a='                    if bad.search(line):fatal=line.strip()'
     s=rep(s,a,a+'''
                     if "AOT_INVALID_SWITCH_INDEX" in line:fatal=line.strip()
                     if (step:=re.search(r"SSSS_NAVIGATION_REPLAY_STEP (\\d+)",line)):replay_steps.add(int(step.group(1)))
-                    if "SSSS_NAVIGATION_REPLAY_DONE last_step=6" in line and len(replay_steps)==7:
+                    if "SSSS_BATTLE_NATIVE_RETURN 00c2bfdc" in line and battle_frame is None:battle_frame=last_frame
+                    if "SSSS_NAVIGATION_REPLAY_DONE last_step=10" in line and len(replay_steps)==11:
                         replay_done=time.monotonic();replay_frame=last_frame;late_frame=False''')
-    s=rep(s,"and n>loading_return_frame:late_frame=True","and n>loading_return_frame and replay_done is not None and time.monotonic()-replay_done>=8 and n>replay_frame:late_frame=True")
-    s=rep(s,"minimum_frame_hold_seconds=25,","minimum_frame_hold_seconds=25,navigation_replay_completed=replay_done is not None,navigation_steps=len(replay_steps),")
+    s=rep(s,"and n>loading_return_frame:late_frame=True","and n>loading_return_frame and replay_done is not None and time.monotonic()-replay_done>=8 and n>replay_frame and battle_frame is not None and n>battle_frame and lit>=pixels//5:\n                                battle_images.add(sig);late_frame=len(battle_images)>=4")
+    s=rep(s,"minimum_frame_hold_seconds=25,","minimum_frame_hold_seconds=25,navigation_replay_completed=replay_done is not None,navigation_steps=len(replay_steps),battle_native_returned=battle_frame is not None,battle_visible_distinct_frames=len(battle_images),")
     compile(s,str(p),"exec");p.write_text(s)
     p=root/"ssss-metal-validation/gate.py";s=p.read_text()
     a="    if real.get(\"ios_archive_sha256\")!=sha:f.append(\"Metal archive mismatch\")"
     s=rep(s,a,a+'''
-    if real.get("navigation_replay_completed") is not True or real.get("navigation_steps")!=7 or "SSSS_NAVIGATION_REPLAY_DONE last_step=6" not in log:
-        f.append("real virtual-pad replay not completed")''')
+    if real.get("navigation_replay_completed") is not True or real.get("navigation_steps")!=11 or "SSSS_NAVIGATION_REPLAY_DONE last_step=10" not in log:
+        f.append("real virtual-pad replay not completed")
+    if not real.get("battle_native_returned") or real.get("battle_visible_distinct_frames",0)<4 or "SSSS_BATTLE_NATIVE_RETURN 00c2bfdc" not in log:
+        f.append("No real visible frame sequence after exact Build24 battle failure")''')
     s=rep(s,"|AOT_INVALID_FALLTHROUGH|","|AOT_INVALID_FALLTHROUGH|AOT_INVALID_SWITCH_INDEX|")
     compile(s,str(p),"exec");p.write_text(s)
     print("SSSS_GLOBAL_AOT_AND_NAVIGATION_READY",flush=True)
