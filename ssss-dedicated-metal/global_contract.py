@@ -124,13 +124,13 @@ def graphics_global(k):
         uint32_t feedback_mask=d9msl::pixel_sampler_mask(pp);
         for(uint32_t stage=0;stage<16;++stage){
             if(!(feedback_mask>>stage&1)||!d.sampler_texture[stage])continue;
-            const uint32_t id=d.sampler_texture[stage];
+            const uint32_t texture_id=d.sampler_texture[stage];
             bool alias=false;
-            for(auto &target:active_target.color)if(target.id==id)alias=true;
+            for(auto &target:active_target.color)if(target.id==texture_id)alias=true;
             if(!alias)continue;
             for(uint32_t old=0;old<stage;++old)
-                if(d.sampler_texture[old]==id&&feedback[old]){feedback[stage]=feedback[old];break;}
-            if(!feedback[stage])if(Tex*t=tex_ptr(id)){
+                if(d.sampler_texture[old]==texture_id&&feedback[old]){feedback[stage]=feedback[old];break;}
+            if(!feedback[stage])if(Tex*t=tex_ptr(texture_id)){
                 id<MTLTexture> snap=ssss_feedback_copy(*t);
                 if(snap){
                     Tex sampled{};sampled.desc=t->desc;sampled.texture=snap;

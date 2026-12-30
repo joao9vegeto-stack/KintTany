@@ -161,6 +161,12 @@ jobs:
           "$RUNNER_TEMP/cpu-query-test" | tee build-ssss-host/cpu-query-tests.log
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           xcrun --sdk iphoneos clang -target arm64-apple-ios26.0 -isysroot "$sdk" -std=gnu11 -O2 -I"$RUNNER_TEMP/ssss-jump-check" -I"$work" -c ssss-cpu-query/test.c -o "$RUNNER_TEMP/cpu-query-ios.o"
+      - name: Compile entire prepared Metal backend before CPK transfer or AOT recovery
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          mkdir -p build-ssss-host
+          python -u ssss-dedicated-metal/full-metal-preflight.py 2>&1 | tee build-ssss-host/first-frame-full-metal-preflight.log
       - name: Stage both private original CPK files (verified streaming transfer)
         timeout-minutes: 45
         env:
