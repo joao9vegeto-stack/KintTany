@@ -204,7 +204,7 @@ def fault_contract():
     s=rep(s,"    ssss_fault_trace();","    ssss_fault_trace();\n    ssss_dump_returns();")
     s=rep(s,"        ssss_bridge_fault(\"import return ABI mismatch\",a,c->r[R_ESP]);","        ssss_bridge_fault(\"import return ABI mismatch\",a,c->r[R_ESP]);\n    ssss_record_return(a,c);")
     # Preserve the actual caller return address for platform imports. No guest state changes.
-    s=rep(s,"    if(kind!=1){",'''    if(n&&(!strncmp(n,"steam_api.dll!",14)||!strncmp(n,"ssss.localuser!",15)||!strncmp(n,"ssss.localstats!",16))){
+    s=rep(s,"    if(kind!=1){",'''    if(n&&(!strncmp(n,"steam_api.dll!",14)||!strncmp(n,"ssss.localuser!",15)||!strncmp(n,"ssss.localstats!",16)||!strncmp(n,"ssss.localapps!",15))){
         static thread_local unsigned platform_calls=0;
         uint32_t sp=c->r[R_ESP];
         if((platform_calls++<128||kind!=1)&&sp>=0x10000u&&gm_valid(sp,4)){
@@ -248,23 +248,25 @@ def local_storage(k):
 def local_user_progress(k):
     shutil.copyfile(H/"local-progress.hpp",k/"ssss-platform/local-progress.hpp")
     p=ROOT/"ssss-host/compat.inc";s=p.read_text();a="static void ssss_local_shutdown(X86*c){"
-    p.write_text(rep(s,a,(H/"local-user-progress.inc").read_text()+"\n"+a+"\n    ssss_up_reset();"))
+    p.write_text(rep(s,a,(H/"local-user-progress.inc").read_text()+"\n"+(H/"local-apps.inc").read_text()+"\n"+a+"\n    ssss_up_reset();\n    ssss_apps_reset();"))
     p=k/"runtime/imports.cpp";s=p.read_text();a="    ssss_local_storage_init();"
-    p.write_text(rep(s,a,a+"\n    extern void ssss_local_user_progress_init();\n    ssss_local_user_progress_init();"))
+    p.write_text(rep(s,a,a+"\n    extern void ssss_local_user_progress_init();\n    ssss_local_user_progress_init();\n    extern void ssss_local_apps_init();\n    ssss_local_apps_init();"))
     p=ROOT/"ssss-host/integrate.py";s=p.read_text();a='||t.name=="SteamRemoteStorage"'
-    p.write_text(rep(s,a,a+'||t.name=="SteamUser"||t.name=="SteamUserStats"'))
+    p.write_text(rep(s,a,a+'||t.name=="SteamUser"||t.name=="SteamUserStats"||t.name=="SteamApps"'))
     p=ROOT/"ssss-host/audit.cpp";s=p.read_text()
-    s=rep(s,'"SteamAPI_Init","SteamUser","SteamApps","SteamClient",','"SteamAPI_Init","SteamApps","SteamClient",')
+    s=rep(s,'"SteamAPI_Init","SteamUser","SteamApps","SteamClient",','"SteamAPI_Init","SteamClient",')
     s=rep(s,'"SteamUserStats","SteamMatchmaking","SteamNetworking"','"SteamMatchmaking","SteamNetworking"')
-    # Earlier overlays still expect SteamUser to be unresolved. Update exactly
-    # these two obsolete expectations; all other negative tests remain intact.
+    # Earlier overlays expect SteamUser and SteamApps to be unresolved.
+    # Update only the local accessors now registered; entitlement tests stay negative.
     s=rep(s,'||!strcmp(i.name,"SteamUser")','')
+    s=rep(s,'||!strcmp(i.name,"SteamApps")','')
     s=rep(s,'CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamUser"))==0);','CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamUser"))==1);')
+    s=rep(s,'CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamApps"))==0);','CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamApps"))==1);')
     a='    CHECK(!imports_resolve("steam_api.dll","__SSSS_UNKNOWN_TEST_EXPORT"));'
     coverage_test = '''
     {
         // Exact registry contract for all original platform imports.
-        const char* blocked[]={"SteamAPI_Init","SteamApps","SteamClient","SteamMatchmaking","SteamNetworking"};
+        const char* blocked[]={"SteamAPI_Init","SteamClient","SteamMatchmaking","SteamNetworking"};
         unsigned seen=0,registered=0,unresolved=0;
         for(const auto&i:actual_imports){
             if(strcmp(i.dll,"steam_api.dll"))continue;
@@ -274,13 +276,13 @@ def local_user_progress(k):
             CHECK(actual==(external?0:1));
             if(actual==1)++registered;else if(actual==0)++unresolved;
         }
-        CHECK(seen==18&&registered==13&&unresolved==5);
+        CHECK(seen==18&&registered==14&&unresolved==4);
         fprintf(stderr,"SSSS_PLATFORM_REGISTRY_CONTRACT %u %u %u\\n",seen,registered,unresolved);
     }
 '''
     p.write_text(rep(s,a,(H/"local-user-progress-abi.inc").read_text()+"\n"+coverage_test+"\n"+a))
     p=ROOT/"ssss-seh/validate.py";s=p.read_text()
-    p.write_text(rep(s,'assert s.get("authentication_required",0)==7','assert s.get("authentication_required",0)==5\nassert all([r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]==n]==["registered"] for n in ("SteamUser","SteamUserStats"))'))
+    p.write_text(rep(s,'assert s.get("authentication_required",0)==7','assert s.get("authentication_required",0)==4\nassert all([r["status"] for r in rows if r["dll"]=="steam_api.dll" and r["name"]==n]==["registered"] for n in ("SteamUser","SteamUserStats","SteamApps"))'))
     print("SSSS_LOCAL_USER_PROGRESS_OVERLAY_READY",flush=True)
 
 def kit(k):

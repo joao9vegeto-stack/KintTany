@@ -43,3 +43,27 @@
         CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamAPI_Init"))==0);
         fprintf(stderr,"SSSS_LOCAL_USER_PROGRESS_ABI_TESTED: invalid identity, persistent local stats, no provider\n");
     }
+    {
+        // The original optional-content loop calls slot 7 with one 32-bit app ID.
+        // An absent provider must never expose DLC or report ownership.
+        uint32_t obj=invoke(c,"steam_api.dll","SteamApps",{},ARGC_CDECL);
+        CHECK(obj&&gm_valid(obj,4));
+        if(obj&&gm_valid(obj,4)){
+            CHECK(invoke(c,"steam_api.dll","SteamApps",{},ARGC_CDECL)==obj);
+            uint32_t vt=rd32(obj);CHECK(gm_valid(vt,64*4));
+            if(gm_valid(vt,64*4)){
+                for(unsigned i=0;i<64;++i)CHECK(ssss_import_class(rd32(vt+4*i))==(i==7?1:0));
+                CHECK(rd32(vt+28)==imports_resolve("ssss.localapps","BIsDlcInstalled"));
+                for(uint32_t id:{0u,392170u,392171u,UINT32_MAX}){
+                    c.r[R_ECX]=obj;CHECK(invoke(c,"ssss.localapps","BIsDlcInstalled",{id},1)==0);
+                }
+            }
+            invoke(c,"steam_api.dll","SteamAPI_Shutdown",{},ARGC_CDECL);
+            CHECK(!heap_owns(obj));
+        }
+        obj=invoke(c,"steam_api.dll","SteamApps",{},ARGC_CDECL);CHECK(obj);
+        if(obj){c.r[R_ECX]=obj;CHECK(invoke(c,"ssss.localapps","BIsDlcInstalled",{392170u},1)==0);}
+        invoke(c,"steam_api.dll","SteamAPI_Shutdown",{},ARGC_CDECL);
+        CHECK(ssss_import_class(imports_trampoline_for("steam_api.dll","SteamAPI_Init"))==0);
+        fprintf(stderr,"SSSS_LOCAL_APPS_ABI_TESTED: DLC unavailable, ownership and license not provided\n");
+    }
