@@ -16,12 +16,12 @@ int main(){
         if(!strcmp(e,"INPUT_UNREAD"))++fail;
     };
     r.begin(0);
-    for(unsigned t=0;t<1000;++t)r.tick(t*.1,(uint64_t(packet)<<16)|bits,send,log);
-    assert(commands==11&&press==11&&release==11&&done==1&&!fail);
+    for(unsigned t=0;t<2400;++t)r.tick(t*.1,(uint64_t(packet)<<16)|bits,send,log);
+    assert(commands==16&&press==16&&release==16&&done==1&&!fail);
     Replay wrong;wrong.begin(0);wrong.tick(8,0,send,log);
     wrong.tick(8.5,(uint64_t(packet-1)<<16)|bits,send,log);
     wrong.tick(9,(uint64_t(packet)<<16)|0x4000,send,log);
     wrong.tick(14,0,send,log);
-    assert(fail==1&&press==11&&release==11&&done==1);
+    assert(fail==1&&press==16&&release==16&&done==1);
     std::puts("SSSS_NAVIGATION_REPLAY_TEST_OK: exact packet, button, release, timeout");
 }

@@ -333,6 +333,8 @@ def kit(k):
     navigation_apply(k)
     from visual_audit import kit as visual_kit
     visual_kit(k)
+    from texture_geometry_contract import apply as texture_geometry
+    texture_geometry(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():

@@ -70,7 +70,7 @@ void replay_pad(){
         },
         [](const char*event,unsigned step,uint32_t packet,uint16_t bits){
             fprintf(stderr,"SSSS_NAVIGATION_%s step=%u packet=%u bits=%04x\n",event,step,packet,unsigned(bits));
-            if(!strcmp(event,"DONE"))fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=10\n");
+            if(!strcmp(event,"DONE"))fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=15\n");
             fflush(stderr);
         });
 }

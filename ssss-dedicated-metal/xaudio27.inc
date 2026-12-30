@@ -24,7 +24,7 @@ struct XaVoice {
     bool master=false,started=false,connected=true;
     float volume=1,ratio=1,maxratio=2;std::array<float,8> gains{1,1,1,1,1,1,1,1};
     std::array<float,64> matrix{};uint32_t matrix_out=0;
-    double samples=0;uint64_t output_frames=0,underrun_frames=0,underrun_blocks=0;std::deque<XaBuffer> queue;
+    double samples=0,resample_carry=0;uint64_t output_frames=0,underrun_frames=0,underrun_blocks=0;std::deque<XaBuffer> queue;
 };
 struct XaOp {
     uint32_t voice,group;std::function<void(XaVoice&)> apply;
@@ -90,9 +90,12 @@ static void xa_mix_voice(uint32_t id,XaVoice&v,const XaVoice&master,float*l,floa
     for(uint32_t i=0;i<frames;++i){
         while(!v.queue.empty()){
             auto&b=v.queue.front();
+            if(v.resample_carry>0){b.pos+=v.resample_carry;v.resample_carry=0;}
             if(b.loops&&b.pos>=b.loop_end){b.pos=b.loop_start+(b.pos-b.loop_end);if(b.loops!=255)--b.loops;xa_event(id,v.callback,5,b.ctx);continue;}
             if(b.pos<b.end)break;
-            const uint32_t ctx=b.ctx,flags=b.flags;v.queue.pop_front();xa_event(id,v.callback,4,ctx);
+            const uint32_t ctx=b.ctx,flags=b.flags;const double excess=std::max(0.,b.pos-double(b.end));v.queue.pop_front();
+            if(!v.queue.empty())v.queue.front().pos+=excess;else v.resample_carry=excess;
+            xa_event(id,v.callback,4,ctx);
             if(flags&0x40u)xa_event(id,v.callback,2,0,false,false);
         }
         if(v.queue.empty())break;
@@ -102,7 +105,11 @@ static void xa_mix_voice(uint32_t id,XaVoice&v,const XaVoice&master,float*l,floa
         const float frac=float(b.pos-a);
         float left=0,right=0;
         for(unsigned c=0;c<v.channels;++c){
-            float val=(b.pcm[size_t(a)*v.channels+c]*(1-frac)+b.pcm[size_t(z)*v.channels+c]*frac)*v.gains[c]*v.volume;
+            float next=b.pcm[size_t(z)*v.channels+c];
+            if(a+1>=b.end&&!b.loops&&v.queue.size()>1){
+                const auto&n=v.queue[1];if(n.pos<n.end)next=n.pcm[size_t(uint32_t(n.pos))*v.channels+c];
+            }
+            float val=(b.pcm[size_t(a)*v.channels+c]*(1-frac)+next*frac)*v.gains[c]*v.volume;
             if(v.matrix_out){for(unsigned d=0;d<v.matrix_out;++d){float ml,mr;xa_downmix(v.matrix_out,d,ml,mr);float w=val*v.matrix[c*v.matrix_out+d]*master.gains[d];left+=w*ml;right+=w*mr;}}
             else{float ml,mr;xa_downmix(v.channels,c,ml,mr);left+=val*ml*master.gains[0];right+=val*mr*master.gains[1];}
         }
@@ -114,7 +121,9 @@ static void xa_mix_voice(uint32_t id,XaVoice&v,const XaVoice&master,float*l,floa
     // Completion of the last sample belongs to this render block, not the
     // next guest poll; only emit it once the audio renderer consumed it.
     while(!v.queue.empty()&&!v.queue.front().loops&&v.queue.front().pos>=v.queue.front().end){
-        auto b=std::move(v.queue.front());v.queue.pop_front();xa_event(id,v.callback,4,b.ctx);
+        auto b=std::move(v.queue.front());v.queue.pop_front();
+        const double excess=std::max(0.,b.pos-double(b.end));if(!v.queue.empty())v.queue.front().pos+=excess;else v.resample_carry=excess;
+        xa_event(id,v.callback,4,b.ctx);
         if(b.flags&0x40u)xa_event(id,v.callback,2,0,false,false);
     }
 }
@@ -283,7 +292,7 @@ static void xa_submit(X86*c){
         fprintf(stderr,"SSSS_XAUDIO_PCM_SUBMIT bytes=%u channels=%u rate=%u peak=%g started=%u\n",bytes,v->channels,v->rate,peak,unsigned(v->started));
     }com_ret(c,0);
 }
-static void xa_flush(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);auto*o=com_this_arg(c);if(!v||!o){com_ret(c,XA_BAD);return;}size_t keep=v->started&&!v->queue.empty()&&v->queue.front().began?1:0;while(v->queue.size()>keep){auto it=v->queue.begin()+keep;xa_event(o->id,v->callback,4,it->ctx);v->queue.erase(it);}com_ret(c,0);}
+static void xa_flush(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);auto*o=com_this_arg(c);if(!v||!o){com_ret(c,XA_BAD);return;}size_t keep=v->started&&!v->queue.empty()&&v->queue.front().began?1:0;while(v->queue.size()>keep){auto it=v->queue.begin()+keep;xa_event(o->id,v->callback,4,it->ctx);v->queue.erase(it);}if(!keep)v->resample_carry=0;com_ret(c,0);}
 static void xa_discontinuity(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);if(!v){com_ret(c,XA_BAD);return;}if(!v->queue.empty())v->queue.back().flags|=0x40;com_ret(c,0);}
 static void xa_exitloop(X86*c){std::lock_guard<std::mutex> lock(xa_mu);auto*v=xa_voice(c);if(!v||v->master){com_ret(c,XA_BAD);return;}com_ret(c,xa_voice_op(c,*v,arg(c,1),[](XaVoice&w){if(!w.queue.empty())w.queue.front().loops=0;}));}
 static void xa_state(X86*c){
@@ -388,5 +397,12 @@ bool ssss_xaudio_selftest(){
     for(unsigned i=0;i<1024;++i)ok=ok&&left[i]>0&&right[i]>0;
     xa_rendered=base;xa_audible=base_audible;
     if(ok)fprintf(stderr,"SSSS_XAUDIO_800_TO_1024_CONTINUITY_OK\n");
+    XaVoice frac;frac.started=true;frac.ratio=1.5f;
+    for(unsigned j=0;j<2;++j){XaBuffer pkt;pkt.frames=pkt.end=4;for(unsigned i=0;i<4;++i){float value=float(j*4+i)*.1f;pkt.pcm.push_back(value);pkt.pcm.push_back(value);}frac.queue.push_back(std::move(pkt));}
+    float fl[5]={},fr[5]={};xa_mix_voice(0,frac,m,fl,fr,5,48000);
+    for(unsigned i=0;i<5;++i)ok=ok&&std::abs(fl[i]-float(i)*.15f)<.00001f&&std::abs(fr[i]-fl[i])<.00001f;
+    ok=ok&&frac.queue.size()==1&&std::abs(frac.queue.front().pos-3.5)<.00001;
+    xa_rendered=base;xa_audible=base_audible;
+    if(ok)fprintf(stderr,"SSSS_XAUDIO_FRACTIONAL_PACKET_CONTINUITY_OK\n");
     return ok;
 }

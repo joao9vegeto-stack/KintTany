@@ -16,7 +16,14 @@ inline constexpr Action actions[]={
     {1,0,0x1000}, // player costume/confirmation
     {1,0,0x1000}, // CPU character
     {1,0,0x1000}, // CPU costume/confirmation
-    {1,0,0x1000}  // arena/confirm
+    {1,0,0x1000}, // arena/confirm
+    // Build 27's final command occurred before the character grid
+    // finished loading. Continue actual confirm presses after it appears.
+    {1,0,0x1000},
+    {1,0,0x1000},
+    {1,0,0x1000},
+    {1,0,0x1000},
+    {1,0,0x1000}
 };
 class Replay{
     enum Phase{Initial,Gap,Press,Release,Done,Failed};
@@ -39,7 +46,7 @@ public:
             return;
         }
         if(phase==Press){
-            if(received(receipt,packet,actions[index].wire)&&now-pressed_at>=0.20){
+            if(received(receipt,packet,actions[index].wire)&&now-pressed_at>=0.65){
                 log("RECEIPT_PRESS",index,packet,actions[index].wire);
                 packet=send(0,0);expires=now+6;phase=Release;return;
             }
@@ -53,7 +60,7 @@ public:
                 if(index==sizeof(actions)/sizeof(actions[0])){
                     log("DONE",index-1,packet,0);phase=Done;return;
                 }
-                phase=Gap;due=now+5.5;return;
+                phase=Gap;due=now+(index>=6?10.0:5.5);return;
             }
             if(now>=expires){log("INPUT_UNREAD",index,packet,0);phase=Failed;}
         }
