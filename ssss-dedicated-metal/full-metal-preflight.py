@@ -9,6 +9,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"ssss-host"))
 import integrate as I
 
 def main():
+    I.run(["c++","-std=c++17","-O2",str(Path(__file__).resolve().parent/"navigation-replay-test.cpp"),"-o",str(I.R/"navigation-replay-test")],cwd=I.K)
+    I.run([str(I.R/"navigation-replay-test")],cwd=I.K)
     print("[1/3] Generate actual game configuration",flush=True)
     I.setup()
     build=I.R/"smoke-build"

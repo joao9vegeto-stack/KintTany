@@ -9,6 +9,8 @@
 #include "input.h"
 #include "controls/vpad.h"
 extern "C" int ssss_navigation_ready(void);
+extern "C" uint64_t ssss_xinput_probe_receipt(void);
+#include "ssss_navigation_replay.h"
 #include "../runtime/display_seam.h"
 #include "../runtime/loader.h"
 #include "../runtime/win32.h"
@@ -23,8 +25,7 @@ int mode_w=screen_w,mode_h=screen_h,mode_bpp=32;
 constexpr double audio_rate=48000.0;
 uint64_t rendered_audio=0;
 bool offline_audio=false;
-int replay_step=-1;
-double replay_start=-1;
+ssss_navigation::Replay replay;
 
 void pump_audio(){
     if(!offline_audio)return;
@@ -33,51 +34,45 @@ void pump_audio(){
     const uint64_t want=uint64_t(elapsed*audio_rate);
     if(want<=rendered_audio)return;
     uint64_t behind=want-rendered_audio;
-    constexpr uint64_t catch_up=12000;
+    // The old probe rendered even one or two samples per scheduler tick,
+    // generating tens of thousands of artificial XAudio processing passes.
+    // Use the same requested 512-frame period as the current iOS host.
+    constexpr uint64_t period=512,catch_up=period*24;
     if(behind>catch_up){
-        host_audio_offline_skip(uint32_t(behind-catch_up));
-        rendered_audio+=behind-catch_up;
-        behind=catch_up;
+        uint64_t skip=(behind-catch_up)/period*period;
+        host_audio_offline_skip(uint32_t(skip));
+        rendered_audio+=skip;behind-=skip;
     }
-    float peak=0;
-    // Use the same real mixer and cursor progression as the generic headless host.
-    const uint32_t got=host_audio_offline_render(uint32_t(behind),&peak);
-    rendered_audio+=got?got:behind;
+    while(behind>=period){
+        float peak=0;
+        const uint32_t got=host_audio_offline_render(uint32_t(period),&peak);
+        if(!got)break;
+        rendered_audio+=got;
+        if(got>=behind)break;
+        behind-=got;
+    }
 }
 // Exercise the same real virtual XInput path as the iPhone. No game memory
 // edits or forced scene state. A timed probe is NOT proof of reaching battle.
 void replay_pad(){
     if(!ssss_navigation_ready())return;
     const double t=boot_elapsed();
-    if(replay_start<0){replay_start=t;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_BEGIN\n");fflush(stderr);}
-    struct Action{double at;uint16_t buttons;uint8_t hat;};
-    static const Action actions[]={
-        {3,controls::kPadCross,0},
-        {8,0,controls::kHatRight},
-        {11,0,controls::kHatRight},
-        {15,controls::kPadCross,0},
-        {21,controls::kPadCross,0},
-        {27,controls::kPadCross,0},
-        {33,controls::kPadCross,0},
-        {40,controls::kPadCross,0},
-        {47,controls::kPadCross,0},
-        {54,controls::kPadCross,0},
-        {61,controls::kPadCross,0}
-    };
-    controls::PadState state{};
-    int step=-1;
-    for(unsigned i=0;i<sizeof(actions)/sizeof(actions[0]);++i)
-        if(t-replay_start>=actions[i].at&&t-replay_start<actions[i].at+0.35){
-            state.buttons=actions[i].buttons;state.hat=actions[i].hat;step=int(i);
-        }
-    if(step>=0&&step!=replay_step){
-        replay_step=step;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_STEP %d buttons=%u hat=%u\n",step,unsigned(state.buttons),unsigned(state.hat));fflush(stderr);
+    if(!replay.started()){
+        replay.begin(t);
+        fprintf(stderr,"SSSS_NAVIGATION_REPLAY_BEGIN acknowledged-input path; one right to Battle\n");
+        fflush(stderr);
     }
-    controls::vpad().set_source(controls::kPadSourceTouch,state);
-    static bool done=false;
-    if(!done&&t-replay_start>=66){
-        done=true;fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=%d\n",replay_step);fflush(stderr);
-    }
+    replay.tick(t,ssss_xinput_probe_receipt(),
+        [](uint16_t buttons,uint8_t hat){
+            controls::PadState state{};state.buttons=buttons;state.hat=hat;
+            controls::vpad().set_source(controls::kPadSourceTouch,state);
+            return controls::vpad().packet();
+        },
+        [](const char*event,unsigned step,uint32_t packet,uint16_t bits){
+            fprintf(stderr,"SSSS_NAVIGATION_%s step=%u packet=%u bits=%04x\n",event,step,packet,unsigned(bits));
+            if(!strcmp(event,"DONE"))fprintf(stderr,"SSSS_NAVIGATION_REPLAY_DONE last_step=10\n");
+            fflush(stderr);
+        });
 }
 void tick(){
     if(!boot_on_run_thread())return;
@@ -158,7 +153,7 @@ int main(int argc,char**argv){
         fprintf(stderr,"SSSS_DEDICATED_LOAD_FAILED %s\n",loader_error());
         host_present_stop();return 2;
     }
-    offline_audio=host_audio_offline_begin(audio_rate,4096)!=0;
+    offline_audio=host_audio_offline_begin(audio_rate,512)!=0;
     if(!offline_audio){
         fprintf(stderr,"SSSS_DEDICATED_AUDIO_INIT_FAILED\n");
         host_present_stop();return 3;

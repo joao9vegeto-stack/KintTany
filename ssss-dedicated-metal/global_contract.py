@@ -63,25 +63,33 @@ int ssss_navigation_ready(void){return __atomic_load_n(&ssss_navigation_boundary
 '''+a)
     p.write_text(s)
     p=root/"ssss-first-frame/probe.py";s=p.read_text()
-    s=rep(s,"loading_return_frame=0","loading_return_frame=0;replay_done=None;replay_frame=0;replay_steps=set();battle_frame=None;battle_images=set()")
+    s=rep(s,"loading_return_frame=0","loading_return_frame=0;replay_done=None;replay_frame=0;replay_steps=set();battle_frame=None;battle_images=set();press_receipts=set();release_receipts=set();mode_verified=False")
     a='                    if bad.search(line):fatal=line.strip()'
     s=rep(s,a,a+'''
                     if "AOT_INVALID_SWITCH_INDEX" in line:fatal=line.strip()
-                    if (step:=re.search(r"SSSS_NAVIGATION_REPLAY_STEP (\\d+)",line)):replay_steps.add(int(step.group(1)))
+                    if "SSSS_NAVIGATION_INPUT_UNREAD" in line:fatal=line.strip()
+                    if (step:=re.search(r"SSSS_NAVIGATION_RECEIPT_PRESS step=(\\d+)",line)):press_receipts.add(int(step.group(1)))
+                    if (step:=re.search(r"SSSS_NAVIGATION_RECEIPT_RELEASE step=(\\d+)",line)):release_receipts.add(int(step.group(1)))
+                    if (step:=re.search(r"SSSS_NAVIGATION_STEP_ACK step=(\\d+)",line)):replay_steps.add(int(step.group(1)))
+                    if "d3d9: CreateDevice 1280x720," in line:mode_verified=True
                     if "SSSS_BATTLE_NATIVE_RETURN 00c2bfdc" in line and battle_frame is None:battle_frame=last_frame
-                    if "SSSS_NAVIGATION_REPLAY_DONE last_step=10" in line and len(replay_steps)==11:
+                    if "SSSS_NAVIGATION_REPLAY_DONE last_step=10" in line and replay_steps==press_receipts==release_receipts==set(range(11)):
                         replay_done=time.monotonic();replay_frame=last_frame;late_frame=False''')
-    s=rep(s,"and n>loading_return_frame:late_frame=True","and n>loading_return_frame and replay_done is not None and time.monotonic()-replay_done>=8 and n>replay_frame and battle_frame is not None and n>battle_frame and lit>=pixels//5:\n                                battle_images.add(sig);late_frame=len(battle_images)>=4")
-    s=rep(s,"minimum_frame_hold_seconds=25,","minimum_frame_hold_seconds=25,navigation_replay_completed=replay_done is not None,navigation_steps=len(replay_steps),battle_native_returned=battle_frame is not None,battle_visible_distinct_frames=len(battle_images),")
+    s=rep(s,"and n>loading_return_frame:late_frame=True","and n>loading_return_frame and replay_done is not None and time.monotonic()-replay_done>=8 and n>replay_frame and battle_frame is not None and n>battle_frame and lit>=pixels//5 and mode_verified and (w,h)==(1280,720):\n                                battle_images.add(sig);late_frame=len(battle_images)>=4")
+    s=rep(s,"minimum_frame_hold_seconds=25,","minimum_frame_hold_seconds=25,navigation_replay_completed=replay_done is not None,navigation_steps=len(replay_steps),battle_native_returned=battle_frame is not None,battle_visible_distinct_frames=len(battle_images),input_press_receipts=len(press_receipts),input_release_receipts=len(release_receipts),guest_720p_verified=mode_verified,")
     compile(s,str(p),"exec");p.write_text(s)
     p=root/"ssss-metal-validation/gate.py";s=p.read_text()
     a="    if real.get(\"ios_archive_sha256\")!=sha:f.append(\"Metal archive mismatch\")"
     s=rep(s,a,a+'''
     if real.get("navigation_replay_completed") is not True or real.get("navigation_steps")!=11 or "SSSS_NAVIGATION_REPLAY_DONE last_step=10" not in log:
         f.append("real virtual-pad replay not completed")
+    if real.get("input_press_receipts")!=11 or real.get("input_release_receipts")!=11:
+        f.append("guest did not acknowledge every press and release")
+    if real.get("guest_720p_verified") is not True:
+        f.append("requested 1280x720 guest resolution not verified")
     if not real.get("battle_native_returned") or real.get("battle_visible_distinct_frames",0)<4 or "SSSS_BATTLE_NATIVE_RETURN 00c2bfdc" not in log:
         f.append("No real visible frame sequence after exact Build24 battle failure")''')
-    s=rep(s,"|AOT_INVALID_FALLTHROUGH|","|AOT_INVALID_FALLTHROUGH|AOT_INVALID_SWITCH_INDEX|")
+    s=rep(s,"|AOT_INVALID_FALLTHROUGH|","|AOT_INVALID_FALLTHROUGH|AOT_INVALID_SWITCH_INDEX|SSSS_NAVIGATION_INPUT_UNREAD|")
     compile(s,str(p),"exec");p.write_text(s)
     print("SSSS_GLOBAL_AOT_AND_NAVIGATION_READY",flush=True)
 
