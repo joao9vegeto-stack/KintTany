@@ -339,6 +339,8 @@ def kit(k):
     efficiency_apply(k)
     from scene_fidelity import apply as scene_apply
     scene_apply(k)
+    from scene_followup import apply as followup_apply
+    followup_apply(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():

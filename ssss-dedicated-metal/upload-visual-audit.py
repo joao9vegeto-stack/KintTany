@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1STnOk-iqc0jso3yNso9MMRNvXuReVMrQ"
+DEST="150-R54Xg50lIcmqbFTP0M_RL9GD4XMD0"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build33-visual-audit.pending"
+PENDING="SSSS2iOS-build34-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
