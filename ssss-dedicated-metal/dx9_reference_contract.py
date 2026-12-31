@@ -133,10 +133,14 @@ def apply(k):
     void ssss_source_preview(const Tex&t,uint32_t face,uint32_t level,const uint8_t*bytes,uint32_t pitch,uint32_t w,uint32_t h){
 #if !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
         const char*dir=recomp_env("SSSS_VISUAL_DIR");
-        static uint64_t preview_pixels=0;
+        // Reserve a separate budget for selection/battle resources. Early
+        // scene textures must not exhaust the budget before HUD atlases load.
+        const bool late=presents_>=2200;
+        static uint64_t preview_budgets[2]={};
+        uint64_t&preview_pixels=preview_budgets[late?1:0];
         if(preview_pixels+uint64_t(w)*h>150000000)return;
         if(!dir||!*dir||level||face||!bytes||t.depth||
-           !w||!h||w>2048||h>2048||ssss_source_previews_.size()>=768||
+           !w||!h||w>4096||h>4096||ssss_source_previews_.size()>=1200||
            ssss_source_previews_.count(t.desc.id))return;
         // Only authored sampled textures, not render targets.
         if(t.desc.usage&(HOST_D9_USAGE_RENDERTARGET|HOST_D9_USAGE_DEPTH))return;
@@ -148,8 +152,10 @@ def apply(k):
         }else if(t.desc.format==21||t.desc.format==22){
             if(pitch<w*4)return;
         }else return;
-        uint32_t tw=std::min(192u,w),th=std::max(1u,uint32_t(uint64_t(h)*tw/w));
-        if(th>192){tw=std::max(1u,uint32_t(uint64_t(tw)*192/th));th=192;}
+        // Atlas cells cannot be identified in the old 192-pixel previews.
+        const uint32_t limit=(late&&w>=512&&h>=128)?1024u:192u;
+        uint32_t tw=std::min(limit,w),th=std::max(1u,uint32_t(uint64_t(h)*tw/w));
+        if(th>limit){tw=std::max(1u,uint32_t(uint64_t(tw)*limit/th));th=limit;}
         std::vector<uint8_t> rgb(size_t(tw)*th*3);
         for(uint32_t y=0;y<th;++y)for(uint32_t x=0;x<tw;++x){
             const uint8_t*q=src+size_t(uint64_t(y)*h/th)*stride+uint64_t(x)*w/tw*4;

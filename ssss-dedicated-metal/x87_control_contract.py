@@ -11,6 +11,45 @@ def kit(k):
     # CI-only. This is not a synthesized geometry or altered shader.
     a="        // Geometry.\n        for (int i = 0; i < 8; ++i) {"
     s=rep(s,a,r'''#if !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+        // Actual GUI shader seen in build 41. Trace all matching draws
+        // independently of the world-geometry deduplication and its cap.
+        if(recomp_env("SSSS_FIRST_FRAME")&&presents_>=2250&&presents_%45==1&&
+           vs_key==0xb8fdd0223c4fd49dull&&ps_key==0xfffd2936117f9729ull){
+            if(ssss_hud_frame_!=presents_){ssss_hud_frame_=presents_;ssss_hud_draws_=0;}
+            if(ssss_hud_draws_<384){
+                const auto&st=d.stream[0];
+                const uint8_t*ptr=d.inline_vertices;size_t size=d.inline_bytes;
+                if(st.buffer){auto it=buffers_.find(st.buffer);
+                    if(it!=buffers_.end()){ptr=it->second.shadow.data();size=it->second.shadow.size();}
+                    else{ptr=nullptr;size=0;}}
+                const uint8_t*idxptr=d.inline_indices;size_t idxsize=d.inline_index_bytes;
+                if(d.index_buffer){auto it=buffers_.find(d.index_buffer);
+                    if(it!=buffers_.end()){idxptr=it->second.shadow.data();idxsize=it->second.shadow.size();}
+                    else{idxptr=nullptr;idxsize=0;}}
+                fprintf(stderr,"SSSS_HUD_DRAW frame=%llu seq=%u rt=%u texture=%u prim=%u count=%u start=%u base=%d stride=%u offset=%u indexed=%u decl=",
+                    (unsigned long long)presents_,++ssss_hud_draws_,d.target.color[0].id,d.sampler_texture[0],
+                    d.primitive,d.primitive_count,d.start,int(d.base_vertex),st.stride,st.offset,unsigned(d.index_buffer||d.inline_indices));
+                for(unsigned j=0;d.decl&&j<std::min(d.decl_size,128u);++j)fprintf(stderr,"%02x",d.decl[j]);
+                uint64_t nv=d.primitive==4?uint64_t(d.primitive_count)*3:
+                    (d.primitive==5||d.primitive==6)?uint64_t(d.primitive_count)+2:uint64_t(d.primitive_count);
+                if(ptr&&st.stride&&st.stride<=128){
+                    for(uint64_t j=0;j<std::min<uint64_t>(nv,128);++j){
+                        int64_t vi=int64_t(d.start)+j;
+                        if(d.index_buffer||d.inline_indices){
+                            uint64_t io=(uint64_t(d.start)+j)*d.index_size;
+                            if(!idxptr||(d.index_size!=2&&d.index_size!=4)||io>idxsize||d.index_size>idxsize-io)break;
+                            uint32_t ix=0;memcpy(&ix,idxptr+io,d.index_size);vi=int64_t(ix)+d.base_vertex;
+                        }
+                        if(vi<0)continue;
+                        uint64_t off=uint64_t(st.offset)+uint64_t(vi)*st.stride;
+                        if(off>size||st.stride>size-off)continue;
+                        fprintf(stderr," v%llu=",(unsigned long long)j);
+                        for(unsigned q=0;q<st.stride;++q)fprintf(stderr,"%02x",ptr[off+q]);
+                    }
+                }
+                fprintf(stderr,"\n");
+            }
+        }
         if(recomp_env("SSSS_FIRST_FRAME")&&presents_>=900&&presents_%120==1){
             if(ssss_geometry_frame_!=presents_){ssss_geometry_frame_=presents_;ssss_geometry_keys_.clear();}
             uint64_t key=mix(mix(vs_key,ps_key),d.target.color[0].id);
@@ -58,7 +97,7 @@ def kit(k):
         }
 #endif
 '''+a)
-    s=rep(s,"    std::set<uint64_t> ssss_binding_keys_;","    std::set<uint64_t> ssss_binding_keys_;\n    uint64_t ssss_geometry_frame_=0;\n    std::set<uint64_t> ssss_geometry_keys_;")
+    s=rep(s,"    std::set<uint64_t> ssss_binding_keys_;","    std::set<uint64_t> ssss_binding_keys_;\n    uint64_t ssss_geometry_frame_=0;\n    std::set<uint64_t> ssss_geometry_keys_;\n    uint64_t ssss_hud_frame_=0;\n    unsigned ssss_hud_draws_=0;")
     p.write_text(s)
 def probe(root):
     host=root/"ssss-host"

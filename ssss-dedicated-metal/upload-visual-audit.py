@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1KeWpyzsLOCKp0q6phbmpGyqys37AmTSW"
+DEST="1QQ4Xm1IOOMAK2XPOcfYWnbgPj-JfVIt5"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build41-visual-audit.pending"
+PENDING="SSSS2iOS-build42-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
@@ -41,12 +41,13 @@ def main():
                     z.write(shader,f"attempt-{i}/shaders/{shader.name}");budget-=size
                 # Original game texture previews and DX9 bytecode are private.
                 # Preserve their stable resource IDs, not public artifacts.
-                budget=24*1024*1024
-                for f in sorted(group.glob("texture-*.ppm"))[:768]:
+                budget=48*1024*1024
+                # Prioritize later resource IDs, particularly battle HUD atlases.
+                for f in sorted(group.glob("texture-*.ppm"),key=lambda p:int(p.stem.split("-")[1]),reverse=True)[:1200]:
                     try:
                         with Image.open(f) as im:
                             im.load();im=im.convert("RGB")
-                        if im.width>192 or im.height>192:continue
+                        if im.width>1024 or im.height>1024:continue
                     except OSError:continue
                     jpg=d/(f.stem+".jpg");im.save(jpg,quality=91)
                     if jpg.stat().st_size<=budget:
@@ -80,7 +81,9 @@ def main():
         if before.get("trashed") or PARENT not in before.get("parents",[]) or not before.get("permissions") or any(p.get("type")!="user" for p in before["permissions"]):
             raise RuntimeError("Private visual destination verification failed")
         if before["name"]!=PENDING:
-            if before["name"]==name and before.get("sha256Checksum")==digest:return
+            if before["name"]==name and before.get("sha256Checksum")==digest:
+                pathlib.Path("build-ssss-host/private-visual-evidence.json").write_text(json.dumps({"sha256":digest,"frames":count,"drive_id":DEST,"name":name},indent=2))
+                return
             raise RuntimeError("Refusing to overwrite completed visual audit")
         media=MediaFileUpload(str(archive),mimetype="application/zip",resumable=True,chunksize=8*1024*1024)
         req=api.files().update(fileId=DEST,body={"name":name},media_body=media,
