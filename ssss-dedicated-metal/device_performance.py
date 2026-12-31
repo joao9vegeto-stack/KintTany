@@ -67,4 +67,6 @@ def apply(k):
     s=rep(s,a,'if(t.dll.size()==sizeof("steam_api.dll")-1&&lower_dll(t.dll.c_str())=="steam_api.dll"')
     compile(s,str(p),"exec");p.write_text(s)
     print("SSSS_STRICT_IMPORT_CLASS_FAST_PATH_READY",flush=True)
+    from dispatch_performance import kit as dispatch_kit
+    dispatch_kit(k)
     print("SSSS_BIT_EXACT_REGISTER_FAST_PATH_READY",flush=True)

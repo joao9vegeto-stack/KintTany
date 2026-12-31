@@ -381,6 +381,8 @@ jobs:
           for cc in gcc clang; do
             "$cc" -std=c11 -Wall -Wextra -Werror -O2 ssss-dedicated-metal/x87-control-test.c -lm -o "$RUNNER_TEMP/ssss-x87-control-test"
             "$RUNNER_TEMP/ssss-x87-control-test"
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/dispatch-cache-test.c -o "$RUNNER_TEMP/ssss-dispatch-cache-test"
+            "$RUNNER_TEMP/ssss-dispatch-cache-test"
           done
       - name: Test actual guest file ABI at 2 GiB, 4 GiB and 6 GiB offsets
         run: |

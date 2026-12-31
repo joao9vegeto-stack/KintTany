@@ -2,6 +2,7 @@
 // No Windows DLL, no synthetic completion timer. Unsupported effects, submix
 // graphs and compressed buffers return explicit failure. Guest callbacks are
 // delivered by the guest frame pump, never called on the real-time audio thread.
+#include "../platform/os.h"
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -191,7 +192,7 @@ static void ssss_xa_pump(X86*c,unsigned budget=512){
             fprintf(stderr,"SSSS_XAUDIO_HEALTH voice=%u started=%u running=%u connected=%u queue=%zu samples=%llu volume=%.3f submitted=%llu blocks=%llu rendered=%llu audible=%llu callbacks=%llu pending=%zu\n",
                 it.first,unsigned(v.started),unsigned(e!=xa_eng.end()&&e->second.running),unsigned(v.connected),v.queue.size(),(unsigned long long)v.samples,v.volume,
                 (unsigned long long)xa_submitted,(unsigned long long)xa_blocks,(unsigned long long)xa_rendered,(unsigned long long)xa_audible,(unsigned long long)xa_callbacks,xa_events.size());
-            fprintf(stderr,"SSSS_XAUDIO_TIMING voice=%u output_frames=%llu underrun_frames=%llu underrun_blocks=%llu\n",it.first,(unsigned long long)v.output_frames,(unsigned long long)v.underrun_frames,(unsigned long long)v.underrun_blocks);
+            fprintf(stderr,"SSSS_XAUDIO_TIMING voice=%u output_frames=%llu underrun_frames=%llu underrun_blocks=%llu mono_ns=%llu source_samples=%llu rate=%u ratio=%.6f\n",it.first,(unsigned long long)v.output_frames,(unsigned long long)v.underrun_frames,(unsigned long long)v.underrun_blocks,(unsigned long long)os_monotonic_ns(),(unsigned long long)v.samples,v.rate,double(v.ratio));
         }
     }
     if(xa_audible&&(!last||xa_audible-last>=480000)){last=xa_audible;fprintf(stderr,"SSSS_XAUDIO_PCM_RENDERED frames=%llu audible=%llu\n",(unsigned long long)xa_rendered,(unsigned long long)xa_audible);}

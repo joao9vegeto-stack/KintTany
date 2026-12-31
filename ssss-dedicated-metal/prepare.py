@@ -574,6 +574,8 @@ def probe():
     binding_probe(ROOT)
     from x87_control_contract import probe as x87_probe
     x87_probe(ROOT)
+    from dispatch_performance import native as dispatch_native
+    dispatch_native(ROOT)
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=Path);p.add_argument("--probe",action="store_true");a=p.parse_args()
