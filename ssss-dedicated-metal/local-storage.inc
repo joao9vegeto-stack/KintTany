@@ -18,6 +18,30 @@ std::string ssss_save_root;
 constexpr const char* ssss_save_dll="ssss.localstorage";
 constexpr unsigned ssss_save_slots=64;
 constexpr uint32_t ssss_save_limit=64u*1024u*1024u;
+// Migrate only real existing files. Keep the old directory intact; never
+// replace a newer file in Documents or follow a symlink out of either root.
+bool ssss_save_migrate(const std::string& previous,const std::string& current){
+    if(previous==current||previous.empty())return true;
+    std::error_code ec;
+    auto st=sf::symlink_status(previous,ec);
+    if(ec==std::errc::no_such_file_or_directory||(!ec&&!sf::exists(st)))return true;
+    if(ec||!sf::is_directory(st))return false;
+    SsssSaveStore from(previous),to(current);
+    sf::directory_iterator it(previous,ec),end;
+    for(;!ec&&it!=end;it.increment(ec)){
+        const std::string name=it->path().filename().string();
+        if(!ssss::local::name_ok(name))continue;
+        auto status=it->symlink_status(ec);if(ec)return false;
+        if(!sf::is_regular_file(status))continue;
+        SsssSaveBytes old,existing;
+        auto present=to.read(name,existing);
+        if(present==SsssSaveResult::ok)continue;
+        if(present!=SsssSaveResult::missing||from.read(name,old)!=SsssSaveResult::ok||
+           to.write(name,old)!=SsssSaveResult::ok||to.read(name,existing)!=SsssSaveResult::ok||old!=existing)return false;
+        fprintf(stderr,"SSSS_SAVE_MIGRATED name=%s bytes=%zu\n",name.c_str(),old.size());
+    }
+    return !ec;
+}
 void ssss_save_reset_locked(){
     if(ssss_save_generation==mem_generation()&&ssss_save_object&&heap_owns(ssss_save_object))
         heap_free(ssss_save_object);
@@ -55,23 +79,41 @@ void ssss_save_write(X86*c){
     std::lock_guard<std::mutex> l(ssss_save_mutex);set_eax(c,0);
     try{
         std::string name;uint32_t data=arg(c,1),n=arg(c,2);
-        if(!ssss_save_ready(c)||!ssss_save_name(arg(c,0),name)||n>ssss_save_limit||(n&&!ssss_save_span(data,n)))return;
+        if(!ssss_save_ready(c)||!ssss_save_name(arg(c,0),name)||n>ssss_save_limit||(n&&!ssss_save_span(data,n))){
+            fprintf(stderr,"SSSS_SAVE_WRITE_REJECTED invalid ABI or name bytes=%u\n",n);return;
+        }
+        fprintf(stderr,"SSSS_SAVE_WRITE_REQUEST name=%s bytes=%u\n",name.c_str(),n);
         SsssSaveBytes old;auto status=ssss_save_store->read(name,old);
-        if(status!=SsssSaveResult::ok&&status!=SsssSaveResult::missing)return;
+        if(status!=SsssSaveResult::ok&&status!=SsssSaveResult::missing){
+            fprintf(stderr,"SSSS_SAVE_WRITE_FAILED old file status=%d\n",int(status));return;
+        }
         uint64_t used=0;uint32_t count=0;
-        if(!ssss_save_stats(used,count)||used<old.size()||used-old.size()+n>ssss_save_limit)return;
+        if(!ssss_save_stats(used,count)||used<old.size()||used-old.size()+n>ssss_save_limit){
+            fprintf(stderr,"SSSS_SAVE_WRITE_FAILED quota or directory status\n");return;
+        }
         SsssSaveBytes b(n);if(n)memcpy(b.data(),gm_ptr(data),n);
-        if(ssss_save_store->write(name,b)==SsssSaveResult::ok)set_eax(c,1);
-    }catch(...){set_eax(c,0);}
+        auto result=ssss_save_store->write(name,b);
+        SsssSaveBytes verify;
+        if(result==SsssSaveResult::ok&&ssss_save_store->read(name,verify)==SsssSaveResult::ok&&verify==b){
+            set_eax(c,1);
+            fprintf(stderr,"SSSS_SAVE_WRITE_VERIFIED name=%s bytes=%u\n",name.c_str(),n);
+        }else fprintf(stderr,"SSSS_SAVE_WRITE_FAILED name=%s status=%d\n",name.c_str(),int(result));
+    }catch(...){fprintf(stderr,"SSSS_SAVE_WRITE_EXCEPTION\n");set_eax(c,0);}
 }
 void ssss_save_read(X86*c){
     std::lock_guard<std::mutex> l(ssss_save_mutex);set_eax(c,0);
     try{
         std::string name;uint32_t data=arg(c,1),n=arg(c,2);
-        if(!ssss_save_ready(c)||!ssss_save_name(arg(c,0),name)||n>ssss_save_limit||(n&&!ssss_save_span(data,n)))return;
-        SsssSaveBytes b;if(ssss_save_store->read(name,b)!=SsssSaveResult::ok)return;
+        if(!ssss_save_ready(c)||!ssss_save_name(arg(c,0),name)||n>ssss_save_limit||(n&&!ssss_save_span(data,n))){
+            fprintf(stderr,"SSSS_SAVE_READ_REJECTED invalid ABI or name bytes=%u\n",n);return;
+        }
+        SsssSaveBytes b;auto result=ssss_save_store->read(name,b);
+        if(result!=SsssSaveResult::ok){
+            fprintf(stderr,"SSSS_SAVE_READ_MISS name=%s status=%d\n",name.c_str(),int(result));return;
+        }
         n=uint32_t(std::min<size_t>(n,b.size()));if(n)memcpy(gm_ptr(data),b.data(),n);set_eax(c,n);
-    }catch(...){set_eax(c,0);}
+        fprintf(stderr,"SSSS_SAVE_READ_VERIFIED name=%s bytes=%u\n",name.c_str(),n);
+    }catch(...){fprintf(stderr,"SSSS_SAVE_READ_EXCEPTION\n");set_eax(c,0);}
 }
 void ssss_save_exists(X86*c){
     std::lock_guard<std::mutex> l(ssss_save_mutex);set_eax(c,0);
@@ -114,12 +156,23 @@ void ssss_save_accessor(X86*c){
         char user[4096]={};const char* override_root=std::getenv("SSSS_LOCAL_SAVE_TEST_ROOT");
         if(override_root&&*override_root)ssss_save_root=override_root;
         else{
-            if(os_user_data_dir("SSSS2iOS",user,sizeof user)!=0||!*user)return;
-            ssss_save_root=std::string(user)+"/local-saves";
+            if(os_user_data_dir("SSSS2iOS",user,sizeof user)!=0||!*user){
+                fprintf(stderr,"SSSS_SAVE_ROOT_FAILED no user data directory\n");return;
+            }
+            const std::string previous=std::string(user)+"/local-saves";
+            const char* visible=std::getenv("SSSS_LOCAL_SAVE_ROOT");
+            ssss_save_root=(visible&&*visible)?visible:previous;
+            std::error_code ec;sf::create_directories(ssss_save_root,ec);
+            if(ec||!ssss_save_migrate(previous,ssss_save_root)){
+                fprintf(stderr,"SSSS_SAVE_MIGRATION_FALLBACK: retaining legacy directory\n");
+                ssss_save_root=previous;
+            }
         }
         if(!sf::path(ssss_save_root).is_absolute())return;
-        std::error_code ec;sf::create_directories(ssss_save_root,ec);if(ec)return;
+        std::error_code ec;sf::create_directories(ssss_save_root,ec);
+        if(ec){fprintf(stderr,"SSSS_SAVE_ROOT_FAILED %s\n",ec.message().c_str());return;}
         auto store=std::make_unique<SsssSaveStore>(ssss_save_root);
+        fprintf(stderr,"SSSS_SAVE_ROOT_ACTIVE %s\n",ssss_save_root.c_str());
         uint32_t obj=heap_alloc(4+ssss_save_slots*4,true);if(!obj)return;
         uint32_t vt=obj+4;
         for(unsigned i=0;i<ssss_save_slots;++i){

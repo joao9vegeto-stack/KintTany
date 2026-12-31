@@ -20,6 +20,21 @@ def apply(k):
                     ? "LandscapeLeft LandscapeRight"
                     : "LandscapeLeft LandscapeRight Portrait");'''
     s=rep(s,a,'    SDL_SetHintWithPriority(SDL_HINT_ORIENTATIONS,"Portrait",SDL_HINT_OVERRIDE);')
+    a='    recomp_env_apply_file((documents_dir() + "/switches.txt").c_str());'
+    s=rep(s,a,a+r'''
+    // Visible, container-specific save directory. Do not use HOME for the
+    // Documents root under LiveContainer. Never create fake save data.
+    const std::string docs=documents_dir();
+    if(!docs.empty()){
+        const std::string root=docs+"/saves";
+        std::error_code ec;
+        fs::create_directories(root,ec);
+        if(!ec&&fs::is_directory(root,ec)&&!ec&&::setenv("SSSS_LOCAL_SAVE_ROOT",root.c_str(),1)==0)
+            fprintf(stderr,"SSSS_VISIBLE_SAVE_ROOT %s\n",root.c_str());
+        else fprintf(stderr,"SSSS_VISIBLE_SAVE_ROOT_FAILED %s\n",ec.message().c_str());
+    }
+''')
+    s=rep(s,'#include <algorithm>','#include <algorithm>\n#include <cstdlib>')
     a='''    SDL_Window *w = SDL_CreateWindow(
         title, 0, 0, surface_flag | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);'''
     s=rep(s,a,'''    SDL_Window *w = SDL_CreateWindow(
@@ -57,19 +72,19 @@ static void ssss_ios_exit_button(SDL_Window *w,bool playing){
         [alert addAction:[UIAlertAction actionWithTitle:@"Sair" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *choice){
             (void)choice;
             SDL_Event ev{};ev.type=SDL_EVENT_QUIT;
-            if(SDL_PushEvent(&ev))fprintf(stderr,"SSSS_EXIT_REQUESTED graceful SDL quit\\n");
-            else fprintf(stderr,"SSSS_EXIT_REQUEST_FAILED %s\\n",SDL_GetError());
+            if(SDL_PushEvent(&ev))fprintf(stderr,"SSSS_EXIT_REQUESTED graceful SDL quit\n");
+            else fprintf(stderr,"SSSS_EXIT_REQUEST_FAILED %s\n",SDL_GetError());
         }]];
         [vc presentViewController:alert animated:YES completion:nil];
     }] forControlEvents:UIControlEventTouchUpInside];
     [view addSubview:button];
     [NSLayoutConstraint activateConstraints:@[
-        [button.centerXAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.centerXAnchor],
-        [button.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:2],
+        [button.centerXAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.centerXAnchor constant:-82],
+        [button.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:8],
         [button.widthAnchor constraintEqualToConstant:56],
-        [button.heightAnchor constraintEqualToConstant:34]
+        [button.heightAnchor constraintEqualToConstant:28]
     ]];
-    fprintf(stderr,"SSSS_EXIT_BUTTON_READY\\n");
+    fprintf(stderr,"SSSS_EXIT_BUTTON_READY\n");
 }
 
 // Only the window owned by this SDL host, on the UI thread. Do not alter

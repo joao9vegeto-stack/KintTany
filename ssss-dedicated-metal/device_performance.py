@@ -41,4 +41,30 @@ def apply(k):
         b=f"        if(write_registers(pl.{which}const, {limit}, arg(c, 1), arg(c, 2), arg(c, 3)))\n            pl.{which}const_serial = d9_const_serial();"
         s=rep(s,a,b)
     p.write_text(s)
+    # Do not change the native lifter or its pinned visual-audit source.
+    # Device-only readbacks remain explicitly opt-in; real macOS CI keeps them.
+    p=k/"host/gpu/metal/d3d9_metal.mm";s=p.read_text()
+    a='''#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+        if(presents_%120==1)ssss_frame_health();
+#else'''
+    s=rep(s,a,'''#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+        if(recomp_env("SSSS_DEVICE_GPU_AUDIT")&&presents_%120==1)ssss_frame_health();
+#else''')
+    p.write_text(s)
+    # Same strict import classification, but avoid building a registry key
+    # and searching a map on every already-explicit handler invocation.
+    # All provider/authorization checks above this branch remain unchanged.
+    p=H.parent/"ssss-host/integrate.py";s=p.read_text()
+    a='''    auto it=registry().find(key_of(t.dll.c_str(),t.name.c_str()));
+    return t.argc!=ARGC_UNKNOWN&&(t.ssss_explicit_handler||(it!=registry().end()&&it->second.fn==t.fn))?1:2;'''
+    s=rep(s,a,'''    if(t.argc==ARGC_UNKNOWN)return 2;
+    if(t.ssss_explicit_handler)return 1;
+    auto it=registry().find(key_of(t.dll.c_str(),t.name.c_str()));
+    return it!=registry().end()&&it->second.fn==t.fn?1:2;''')
+    # The old lower_dll only case-folds the string, so a length mismatch
+    # cannot equal this name. Preserve the original exact platform guard.
+    a='if(lower_dll(t.dll.c_str())=="steam_api.dll"'
+    s=rep(s,a,'if(t.dll.size()==sizeof("steam_api.dll")-1&&lower_dll(t.dll.c_str())=="steam_api.dll"')
+    compile(s,str(p),"exec");p.write_text(s)
+    print("SSSS_STRICT_IMPORT_CLASS_FAST_PATH_READY",flush=True)
     print("SSSS_BIT_EXACT_REGISTER_FAST_PATH_READY",flush=True)
