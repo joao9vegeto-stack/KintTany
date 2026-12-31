@@ -7,7 +7,7 @@ K=pathlib.Path(os.environ["RUNNER_TEMP"])/"ssss-kit"
 O=pathlib.Path("build-ssss-host")
 OUT=R/"ipa"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-DEST="1fau3z_7HCgGU_zQo7X0u3NnhWM0CHqCq"
+DEST="1x0UGDiKPrpRxh14zp6vL3vHqS7C4rSII"
 BUNDLE="SSSS2iOS.app"
 def run(args,**kw):return subprocess.run(args,check=True,**kw)
 def sha(path):
@@ -21,6 +21,9 @@ def report(name,data):
     print(name,json.dumps(data),flush=True)
 def package():
     print("[1/5] Locate the verified native host and inspect bundle",flush=True)
+    visual=json.loads((O/"visual-review-gate.json").read_text())
+    if visual.get("private_experimental_allowed") is not True or visual.get("commit")!=os.environ.get("GITHUB_SHA") or visual.get("run_id")!=os.environ.get("GITHUB_RUN_ID"):
+        raise RuntimeError("Exact private experimental gate missing")
     native=json.loads((O/"native-host.json").read_text())
     if native.get("native_entries",0)<150512 or not native.get("metal_host_linked") or not native.get("entrypoint_linked"):
         raise RuntimeError("Native host validation missing")
@@ -40,6 +43,8 @@ def package():
     info["CFBundleVersion"]=os.environ.get("GITHUB_RUN_NUMBER","1")
     info["CFBundleShortVersionString"]="0.1.7"
     info["SSSSBuildCommit"]=os.environ.get("GITHUB_SHA","local")
+    info["SSSSExperimentalBuild"]=True
+    info["SSSSVisualFidelityApproved"]=visual.get("visual_fidelity_approved") is True
     info["CFBundleDevelopmentRegion"]="pt-BR"
     info["UIFileSharingEnabled"]=True;info["LSSupportsOpeningDocumentsInPlace"]=True
     p.write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_XML))
@@ -72,7 +77,7 @@ def package():
     desc=subprocess.check_output(["file",str(staged/"SSSS2iOS")],text=True)
     if "Mach-O" not in desc or "arm64" not in desc:raise RuntimeError("Invalid Mach-O")
     print("[4/5] Archive Payload and verify all ZIP members",flush=True)
-    name=f"SSSS2iOS-runtime-{os.environ.get('GITHUB_RUN_NUMBER','1')}-{os.environ.get('GITHUB_SHA','local')[:7]}.ipa"
+    name=f"SSSS2iOS-experimental-{os.environ.get('GITHUB_RUN_NUMBER','1')}-{os.environ.get('GITHUB_SHA','local')[:7]}.ipa"
     ipa=OUT/name
     if ipa.exists():ipa.unlink()
     run(["ditto","-c","-k","--keepParent",str(payload),str(ipa)])
@@ -87,7 +92,7 @@ def package():
     print("[5/5] Record verified package metadata",flush=True)
     report("ipa-package.json",{"filename":name,"bytes":ipa.stat().st_size,"sha256":sha(ipa),"icon":icon,
           "device_family":[1,2],"minimum_ios":"26.0","launcher":"Cosmos","signature":"ad-hoc; must be re-signed",
-          "original_game_files_included":False,"gameplay_verified":False,"device_launch_verified":False,"private_upload_pending":True})
+          "original_game_files_included":False,"experimental":True,"visual_fidelity_approved":visual.get("visual_fidelity_approved") is True,"capture_sha256":visual["capture_sha256"],"gameplay_verified":False,"device_launch_verified":False,"private_upload_pending":True})
 def upload():
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
@@ -102,7 +107,7 @@ def upload():
     before=api.files().get(fileId=DEST,fields=fields,supportsAllDrives=True).execute()
     if before.get("trashed") or PARENT not in before.get("parents",[]):raise RuntimeError("Unexpected Drive destination")
     perms=before.get("permissions",[])
-    if any(p.get("type") in {"anyone","domain"} for p in perms):raise RuntimeError("Destination is not private")
+    if not perms or any(p.get("type")!="user" for p in perms):raise RuntimeError("Destination is not private")
     if before["name"]!="SSSS2iOS-runtime.pending":
         if before.get("sha256Checksum")==meta["sha256"] and before["name"]==meta["filename"]:
             print("Exact package already uploaded",flush=True)

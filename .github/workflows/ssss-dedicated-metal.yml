@@ -198,7 +198,7 @@ jobs:
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u ssss-dedicated-metal/upload-visual-audit.py
-      - name: BLOCK IPA unless independent visual review approves exact captured scenes
+      - name: Require actual GPU evidence for private experimental IPA; record visual review separately
         run: python -u ssss-dedicated-metal/visual-review-gate.py
       - name: Link verified native archive into the iOS Metal host
         run: python -u ssss-host/native_pipeline.py link
@@ -362,7 +362,9 @@ jobs:
       - name: Verify prepared Linux and native dispatch modes without modifying source
         run: python -u ssss-host/dispatch_modes.py --kit "$RUNNER_TEMP/ssss-kit"
       - name: Test strict real-Metal publication gate and fault discrimination
-        run: python -u ssss-metal-validation/test.py
+        run: |
+          python -u ssss-metal-validation/test.py
+          python -u ssss-dedicated-metal/visual-review-gate.py --self-test
       - name: Test bounded AOT candidate discovery and ordering
         run: |
           python -u ssss-aot-closure/test.py
