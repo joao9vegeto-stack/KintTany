@@ -87,15 +87,18 @@ def apply(k):
     s=rep(s,"        bool xrgb=t.desc.format==22||t.desc.format==33;",
           """        bool xrgb=t.desc.format==22||t.desc.format==33;
         bool single=t.desc.format==111||t.desc.format==114;
-        bool dual=t.desc.format==34||t.desc.format==112||t.desc.format==115;""")
-    s=rep(s,"        if(!xrgb&&sf==fmt)return tex;","        if(!xrgb&&!single&&!dual&&sf==fmt)return tex;")
+        bool dual=t.desc.format==34||t.desc.format==112||t.desc.format==115;
+        bool luminance=t.desc.format==81;""")
+    s=rep(s,"        if(!xrgb&&sf==fmt)return tex;","        if(!xrgb&&!single&&!dual&&!luminance&&sf==fmt)return tex;")
     s=rep(s,"MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed,MTLTextureSwizzleGreen,MTLTextureSwizzleBlue,xrgb?MTLTextureSwizzleOne:MTLTextureSwizzleAlpha)",
-          "MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed,single?MTLTextureSwizzleOne:MTLTextureSwizzleGreen,(single||dual)?MTLTextureSwizzleOne:MTLTextureSwizzleBlue,(xrgb||single||dual)?MTLTextureSwizzleOne:MTLTextureSwizzleAlpha)")
+          "MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed,luminance?MTLTextureSwizzleRed:single?MTLTextureSwizzleOne:MTLTextureSwizzleGreen,luminance?MTLTextureSwizzleRed:(single||dual)?MTLTextureSwizzleOne:MTLTextureSwizzleBlue,(xrgb||single||dual||luminance)?MTLTextureSwizzleOne:MTLTextureSwizzleAlpha)")
     a="        t.texture = [mtl_ newTextureWithDescriptor:td];"
-    s=rep(s,a,'''        if(!depth&&(d.format==111||d.format==114||d.format==34||d.format==112||d.format==115))
+    s=rep(s,a,'''        if(!depth&&(d.format==111||d.format==114||d.format==34||d.format==112||d.format==115||d.format==81))
             td.usage|=MTLTextureUsagePixelFormatView;
 '''+a)
     s=rep(s,"#if TARGET_OS_OSX\n        bc_ = true;\n#endif","// Respect the actual device BC capability on every Apple platform.")
+    s=rep(s,"MtlFormat format_info(uint32_t fmt, bool bc) {",'''MtlFormat format_info(uint32_t fmt, bool bc) {
+    if(fmt==81){MtlFormat m;m.pixel=MTLPixelFormatR16Unorm;m.conv=Conv::Direct;m.bytes=2;return m;}''')
     # Real fallback for devices lacking native BC: never treat compressed
     # blocks as four bytes per texel. Reuse existing tested DXT decoder.
     s=rep(s,"    MtlFormat m;\n    m.conv = f.conv;",

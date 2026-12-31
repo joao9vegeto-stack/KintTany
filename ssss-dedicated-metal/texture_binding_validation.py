@@ -93,7 +93,7 @@ static void ssss_mark_draw_writes(ComObj*dev,const D9Pipeline&pl){
     a="            id<MTLTexture> use = tex ? tex : depth ? placeholder_depth() : placeholder(cube);"
     s=rep(s,a,a+r'''
 #if !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
-            if(recomp_env("SSSS_FIRST_FRAME")&&presents_>=900&&presents_%120==1){
+            if(recomp_env("SSSS_FIRST_FRAME")&&presents_%120==1){
                 if(ssss_binding_frame_!=presents_){ssss_binding_frame_=presents_;ssss_binding_keys_.clear();}
                 uint64_t binding_key=mix(mix(mix(ps_key,d.target.color[0].id),s),d.sampler_texture[s]);
                 if(ssss_binding_keys_.size()<256&&ssss_binding_keys_.insert(binding_key).second){

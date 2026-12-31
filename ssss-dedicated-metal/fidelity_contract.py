@@ -25,12 +25,12 @@ def apply(k):
         if (!ensure_pass(target))
             return;
         // A partial clear''')
-    # D3D9 samples undefined channels as one. Metal A8 is alpha-only and
-    # samples zero RGB. Map RGB to one for shader reads, preserving A.
+    # D3DFMT_A8 must sample (0,0,0,A), not (1,1,1,A).
+    # Native Metal A8 stores the alpha component; do not redirect red.
     a="        td.storageMode = depth ? MTLStorageModePrivate : MTLStorageModeShared;"
     s=rep(s,a,a+'''
         if(d.format==28&&!target){
-            td.swizzle=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleOne,MTLTextureSwizzleOne,MTLTextureSwizzleOne,MTLTextureSwizzleAlpha);
+            td.swizzle=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleZero,MTLTextureSwizzleZero,MTLTextureSwizzleZero,MTLTextureSwizzleAlpha);
         }''')
     # Trace the actual black-frame render pass inputs. The normal menu uses
     # fewer than 10% lit pixels, so only activate after repeated wholly black

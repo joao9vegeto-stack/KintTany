@@ -37,8 +37,10 @@ def apply(k):
     unsigned ssss_snapshot_count_=0;
     void ssss_snapshot_pass(){
 #if !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
-        if(!cmd_||!recomp_env("SSSS_FIRST_FRAME")||ssss_black_run_<2||
-           presents_<=900||presents_%120!=1)return;
+        // Title and boot use the same postprocess graph. Capture selected
+        // early frames without requiring an already-black battle.
+        if(!cmd_||!recomp_env("SSSS_FIRST_FRAME")||presents_%120!=1||
+           (presents_>900&&ssss_black_run_<2))return;
         if(ssss_snapshot_frame_!=presents_){
             ssss_snapshot_frame_=presents_;ssss_snapshot_count_=0;
         }

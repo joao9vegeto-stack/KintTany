@@ -67,6 +67,57 @@ int main(){
         subprocess.run(["c++","-std=c++17","-O2","-I",str(kit.resolve()),str(src),"-o",str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
 
+def check_gpu(helper):
+    with tempfile.TemporaryDirectory() as d:
+        src=pathlib.Path(d)/"sample-pixels.mm";exe=pathlib.Path(d)/"sample-pixels"
+        src.write_text("#import <Foundation/Foundation.h>\n#import <Metal/Metal.h>\n#include <cstdio>\n#include <cstdint>\n#include <cmath>\n#include <cstdlib>\nstruct Tex { struct {uint32_t format;} desc; id<MTLTexture> texture=nil,linear_sample=nil,srgb_sample=nil; bool cube=false; };\n"+helper+r'''
+static void require(bool ok,const char*what){if(!ok){fprintf(stderr,"SSSS_SAMPLE_GPU_FAIL %s\n",what);exit(1);}}
+int main(){@autoreleasepool{
+    id<MTLDevice> dev=MTLCreateSystemDefaultDevice();require(dev!=nil,"device");
+    id<MTLCommandQueue> q=[dev newCommandQueue];require(q!=nil,"queue");
+    NSError*err=nil;
+    NSString*code=@"#include <metal_stdlib>\nusing namespace metal;\nkernel void probe(texture2d<float> t [[texture(0)]], device float4* o [[buffer(0)]]){constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);o[0]=t.sample(s,float2(.5,.5),level(0));}";
+    id<MTLLibrary> lib=[dev newLibraryWithSource:code options:nil error:&err];
+    if(!lib)fprintf(stderr,"%s\n",err.localizedDescription.UTF8String);
+    require(lib!=nil,"library");
+    id<MTLComputePipelineState> ps=[dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"probe"] error:&err];
+    require(ps!=nil,"pipeline");
+    auto check=[&](uint32_t fmt,MTLPixelFormat pf,const void*bytes,NSUInteger stride,const float*want){
+        Tex t{};t.desc.format=fmt;
+        auto*td=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pf width:1 height:1 mipmapped:NO];
+        td.storageMode=MTLStorageModeShared;td.usage=MTLTextureUsageShaderRead|MTLTextureUsagePixelFormatView;
+        if(fmt==28)td.swizzle=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleZero,MTLTextureSwizzleZero,MTLTextureSwizzleZero,MTLTextureSwizzleAlpha);
+        t.texture=[dev newTextureWithDescriptor:td];require(t.texture!=nil,"texture");
+        [t.texture replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:bytes bytesPerRow:stride];
+        id<MTLTexture> view=ssss_sample_view(t,false);require(view!=nil,"sample view");
+        id<MTLBuffer> out=[dev newBufferWithLength:16 options:MTLResourceStorageModeShared];require(out!=nil,"readback");
+        id<MTLCommandBuffer> cmd=[q commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+        [enc setComputePipelineState:ps];[enc setTexture:view atIndex:0];[enc setBuffer:out offset:0 atIndex:0];
+        [enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];
+        [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+        if(cmd.error)fprintf(stderr,"%s\n",cmd.error.localizedDescription.UTF8String);
+        require(cmd.status==MTLCommandBufferStatusCompleted,"GPU completion");
+        const float*v=(const float*)out.contents;
+        fprintf(stderr,"SSSS_SAMPLE_GPU_PIXEL fmt=%u actual=%.6f,%.6f,%.6f,%.6f expected=%.6f,%.6f,%.6f,%.6f\n",fmt,v[0],v[1],v[2],v[3],want[0],want[1],want[2],want[3]);
+        for(int i=0;i<4;++i)require(std::isfinite(v[i])&&std::fabs(v[i]-want[i])<.006f,"D3D9 sample defaults");
+    };
+    float r32=.25f,rg32[]={.25f,.5f};uint16_t r16=0x3400,rg16[]={0x3400,0x3800};
+    uint16_t lum16=32768;uint8_t a8=128,l8[]={128,128,128,255},xrgb[]={64,128,192,0};
+    const float r[]={.25f,1,1,1},rg[]={.25f,.5f,1,1},l[]={.5f,.5f,.5f,1},a[]={0,0,0,.5f},x[]={192/255.f,128/255.f,64/255.f,1};
+    check(114,MTLPixelFormatR32Float,&r32,4,r);
+    check(111,MTLPixelFormatR16Float,&r16,2,r);
+    check(115,MTLPixelFormatRG32Float,rg32,8,rg);
+    check(112,MTLPixelFormatRG16Float,rg16,4,rg);
+    check(81,MTLPixelFormatR16Unorm,&lum16,2,l);
+    check(50,MTLPixelFormatBGRA8Unorm,l8,4,l);
+    check(28,MTLPixelFormatA8Unorm,&a8,1,a);
+    check(22,MTLPixelFormatBGRA8Unorm,xrgb,4,x);
+    puts("SSSS_SAMPLE_GPU_PIXELS_OK eight production sampling formats");
+}}
+''')
+        subprocess.run(["xcrun","--sdk","macosx","clang++","-std=c++17","-fobjc-arc","-O2",str(src),"-framework","Foundation","-framework","Metal","-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("kit",type=pathlib.Path)
@@ -84,4 +135,5 @@ def main():
             root=subprocess.check_output(["xcrun","--sdk",sdk,"--show-sdk-path"],text=True).strip()
             subprocess.run(["xcrun","--sdk",sdk,"clang++","-target",target,"-isysroot",root,"-std=c++17","-fobjc-arc","-fsyntax-only",str(src)],check=True)
             print("SSSS_METAL_SAMPLE_VIEW_ARC_OK",sdk,flush=True)
+    check_gpu(helper)
 if __name__=="__main__":main()
