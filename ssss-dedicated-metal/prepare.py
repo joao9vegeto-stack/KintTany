@@ -343,6 +343,8 @@ def kit(k):
     followup_apply(k)
     from texture_binding_validation import apply as binding_apply
     binding_apply(k)
+    from dx9_reference_contract import apply as reference_apply
+    reference_apply(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():

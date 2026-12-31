@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1R8jnzvZpJmhnOg9xbN4Q8COBY-XWRkms"
+DEST="1RpEf6cetuWV2ruv1oiaYrKuQwk5IWFku"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build36-visual-audit.pending"
+PENDING="SSSS2iOS-build37-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
@@ -39,6 +39,23 @@ def main():
                     size=shader.stat().st_size
                     if size<=0 or size>budget:continue
                     z.write(shader,f"attempt-{i}/shaders/{shader.name}");budget-=size
+                # Original game texture previews and DX9 bytecode are private.
+                # Preserve their stable resource IDs, not public artifacts.
+                budget=24*1024*1024
+                for f in sorted(group.glob("texture-*.ppm"))[:768]:
+                    try:
+                        with Image.open(f) as im:
+                            im.load();im=im.convert("RGB")
+                        if im.width>192 or im.height>192:continue
+                    except OSError:continue
+                    jpg=d/(f.stem+".jpg");im.save(jpg,quality=91)
+                    if jpg.stat().st_size<=budget:
+                        z.write(jpg,f"attempt-{i}/textures/{jpg.name}");budget-=jpg.stat().st_size
+                budget=16*1024*1024
+                for shader in sorted((group/"shaders").glob("*.dx9")):
+                    size=shader.stat().st_size
+                    if 0<size<=budget:
+                        z.write(shader,f"attempt-{i}/shaders/{shader.name}");budget-=size
                 for page in range(0,len(imgs),12):
                     selected=imgs[page:page+12]
                     sheet=Image.new("RGB",(960,4*204),(20,20,20))

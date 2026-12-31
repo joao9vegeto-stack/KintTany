@@ -70,6 +70,50 @@ int main(int argc,char**argv){
     // No invented support on the unchanged non-Metal backends.
     CHECK(!d9glsl::pixel_source(p,{},&src,&why));
     CHECK(!d9wgsl::pixel_source(p,{},&src,&why));
+    // Real bytecode: two semantics packed into separate components of one SM3 register.
+    auto from_words=[](const std::vector<uint32_t>&w){
+        std::vector<uint8_t>b(w.size()*4);std::memcpy(b.data(),w.data(),b.size());return b;
+    };
+    {
+        const auto&v=program_for(from_words({0xfffe0300u,
+            0x0200001fu,0x80000000u,0xe00f0000u,
+            0x0200001fu,0x80000005u,0xe0030001u,
+            0x0200001fu,0x80010005u,0xe00c0001u,
+            0x02000001u,0xe00f0000u,0xa0e40000u,
+            0x02000001u,0xe00f0001u,0xa0e40001u,0x0000ffffu}));
+        CHECK(v.ok&&v.outputs.size()==3);
+        CHECK(v.outputs.size()==3&&v.outputs[1].mask==3&&v.outputs[2].mask==12);
+        bool ok=d9msl::vertex_source(v,&src,&why);
+        CHECK(ok);if(!ok)std::fprintf(stderr,"%s\n",why.c_str());
+        CHECK(src.find("ot[0].xy = ov[1].xy;")!=std::string::npos);
+        CHECK(src.find("ot[1].zw = ov[1].zw;")!=std::string::npos);
+        if(ok){std::ofstream f(std::string(argv[1])+"/vspacked.metal");f<<src;CHECK(bool(f));}
+    }
+    {
+        const auto&p=program_for(from_words({0xffff0300u,
+            0x0200001fu,0x80000005u,0x90030000u,
+            0x0200001fu,0x80010005u,0x900c0000u,
+            0x02000001u,0x800f0800u,0x90e40000u,0x0000ffffu}));
+        CHECK(p.ok&&p.inputs.size()==2);
+        bool ok=d9msl::pixel_source(p,{},&src,&why);
+        CHECK(ok);if(!ok)std::fprintf(stderr,"%s\n",why.c_str());
+        CHECK(src.find("pv[0].xy = t[0].xy;")!=std::string::npos);
+        CHECK(src.find("pv[0].zw = t[1].zw;")!=std::string::npos);
+        if(ok){std::ofstream f(std::string(argv[1])+"/pspacked.metal");f<<src;CHECK(bool(f));}
+    }
+    {
+        const auto&p=program_for(from_words({0xffff0300u,
+            0x0200001fu,0x80000005u,0x900f0000u,
+            0x0200001fu,0x90000000u,0xa00f0800u,
+            0x03000042u,0x800f0000u,0x90e40000u,0xa01b0800u,
+            0x02000001u,0x800f0800u,0x80e40000u,0x0000ffffu}));
+        CHECK(p.ok);
+        bool ok=d9msl::pixel_source(p,{},&src,&why);
+        CHECK(ok);if(!ok)std::fprintf(stderr,"%s\n",why.c_str());
+        auto sample=src.find("tx0.sample");
+        CHECK(sample!=std::string::npos&&src.find(".wzyx",sample)!=std::string::npos);
+        if(ok){std::ofstream f(std::string(argv[1])+"/psswizzle.metal");f<<src;CHECK(bool(f));}
+    }
     std::printf("SSSS_SM3_BYTECODE_TESTS %d %d\n",checks,failures);
     return failures?1:0;
 }
