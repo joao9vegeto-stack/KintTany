@@ -345,6 +345,8 @@ def kit(k):
     binding_apply(k)
     from dx9_reference_contract import apply as reference_apply
     reference_apply(k)
+    from x87_control_contract import kit as x87_kit
+    x87_kit(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
@@ -539,6 +541,8 @@ def probe():
     resumable_apply(ROOT)
     from texture_binding_validation import probe as binding_probe
     binding_probe(ROOT)
+    from x87_control_contract import probe as x87_probe
+    x87_probe(ROOT)
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=Path);p.add_argument("--probe",action="store_true");a=p.parse_args()

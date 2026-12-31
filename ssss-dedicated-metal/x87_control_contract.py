@@ -1,0 +1,86 @@
+"""Install scoped x87 conversion repair and private vertex-input census."""
+from pathlib import Path
+import shutil
+H=Path(__file__).resolve().parent
+def rep(s,a,b):
+    if s.count(a)!=1:raise RuntimeError("X87/geometry seam changed: "+a[:150])
+    return s.replace(a,b,1)
+def kit(k):
+    p=k/"host/gpu/metal/d3d9_metal.mm";s=p.read_text()
+    # Actual first indexed vertex/stream data and WVP registers; bounded,
+    # CI-only. This is not a synthesized geometry or altered shader.
+    a="        // Geometry.\n        for (int i = 0; i < 8; ++i) {"
+    s=rep(s,a,r'''#if !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+        if(recomp_env("SSSS_FIRST_FRAME")&&presents_>=900&&presents_%120==1){
+            if(ssss_geometry_frame_!=presents_){ssss_geometry_frame_=presents_;ssss_geometry_keys_.clear();}
+            uint64_t key=mix(mix(vs_key,ps_key),d.target.color[0].id);
+            if(ssss_geometry_keys_.size()<64&&ssss_geometry_keys_.insert(key).second){
+                int64_t index=d.start;bool have_index=true;
+                if(d.index_buffer||d.inline_indices){
+                    const uint8_t*ptr=d.inline_indices;size_t size=d.inline_index_bytes;
+                    if(d.index_buffer){auto b=buffers_.find(d.index_buffer);
+                        if(b!=buffers_.end()){ptr=b->second.shadow.data();size=b->second.shadow.size();}
+                        else {ptr=nullptr;size=0;}
+                    }
+                    uint64_t off=uint64_t(d.start)*d.index_size;
+                    if(ptr&&(d.index_size==2||d.index_size==4)&&off+d.index_size<=size){
+                        uint32_t idx=0;memcpy(&idx,ptr+off,d.index_size);index=int64_t(idx)+d.base_vertex;
+                    }else have_index=false;
+                }
+                fprintf(stderr,"SSSS_GEOMETRY_INPUT frame=%llu rt=%u vs=%016llx ps=%016llx prim=%u count=%u index=%lld valid=%u decl=",
+                    (unsigned long long)presents_,d.target.color[0].id,(unsigned long long)vs_key,(unsigned long long)ps_key,d.primitive,d.primitive_count,(long long)index,unsigned(have_index));
+                for(uint32_t j=0;d.decl&&j<std::min(d.decl_size,128u);++j)fprintf(stderr,"%02x",d.decl[j]);
+                fprintf(stderr," c0-c4=");
+                for(uint32_t j=0;d.vconst&&j<std::min(d.vconst_count,5u)*4;++j)fprintf(stderr,"%s%.9g",j?",":"",d.vconst[j]);
+                for(unsigned slot=0;slot<8;++slot)if(stream_mask_&(1u<<slot)){
+                    const auto&st=d.stream[slot];const uint8_t*ptr=d.inline_vertices;size_t size=d.inline_bytes;
+                    if(st.buffer){auto b=buffers_.find(st.buffer);
+                        if(b!=buffers_.end()){ptr=b->second.shadow.data();size=b->second.shadow.size();}
+                        else {ptr=nullptr;size=0;}
+                    }
+                    fprintf(stderr," s%u=%u+%u/%u:",slot,st.buffer,st.offset,st.stride);
+                    int64_t v=(st.frequency&HOST_D9_STREAM_INSTANCE)?0:index;
+                    if(have_index&&v>=0&&ptr){
+                        uint64_t off=uint64_t(st.offset)+uint64_t(v)*st.stride;
+                        if(off<size)for(uint64_t j=0;j<std::min<uint64_t>(64,std::min<uint64_t>(size-off,st.stride));++j)fprintf(stderr,"%02x",ptr[off+j]);
+                    }
+                }
+                fprintf(stderr,"\n");
+            }
+        }
+#endif
+'''+a)
+    s=rep(s,"    std::set<uint64_t> ssss_binding_keys_;","    std::set<uint64_t> ssss_binding_keys_;\n    uint64_t ssss_geometry_frame_=0;\n    std::set<uint64_t> ssss_geometry_keys_;")
+    p.write_text(s)
+def probe(root):
+    host=root/"ssss-host"
+    shutil.copyfile(H/"x87-control.py",host/"x87_control.py")
+    shutil.copyfile(H/"x87-control.h",host/"x87-control.h")
+    p=host/"smoke.py";s=p.read_text()
+    a="    expand(recovery)\n"
+    s=rep(s,a,a+"    from x87_control import apply as repair_x87_control\n    repair_x87_control(recovery)\n")
+    compile(s,str(p),"exec");p.write_text(s)
+    p=host/"integrate.py";s=p.read_text()
+    a='''def write_registry(addrs):
+    with (R/"native_registry.inc").open("w") as f:
+        for a in sorted(addrs):f.write(f"extern void L_{a:08X}(CPU*);\\n")
+        f.write("static const Entry registry[]={\\n")
+        for a in sorted(addrs):f.write(f"{{0x{a:08X}u,L_{a:08X}}},\\n")
+        f.write("};\\n")'''
+    b='''def write_registry(addrs):
+    marker=R/"x87-overrides.json"
+    overrides=set(json.loads(marker.read_text())["addresses"]) if marker.exists() else set()
+    if not overrides<=set(addrs):raise RuntimeError("x87 registry override outside native inventory")
+    def symbol(a):return f"SSSS_X87_{a:08X}" if a in overrides else f"L_{a:08X}"
+    with (R/"native_registry.inc").open("w") as f:
+        for a in sorted(addrs):f.write(f"extern void {symbol(a)}(CPU*);\\n")
+        f.write("static const Entry registry[]={\\n")
+        for a in sorted(addrs):f.write(f"{{0x{a:08X}u,{symbol(a)}}},\\n")
+        f.write("};\\n")'''
+    s=rep(s,a,b)
+    compile(s,str(p),"exec");p.write_text(s)
+    p=host/"host_bridge.cpp";s=p.read_text()
+    s=rep(s,"w.sw=c.fpu_sw;","w.sw=(uint32_t)c.fpu_sw|((uint32_t)(uint16_t(c.fpu_cw)^0x037fu)<<16);")
+    s=rep(s,"c.fpu_sw=(uint16_t)w.sw;","c.fpu_sw=(uint16_t)w.sw;c.fpu_cw=(uint16_t)((w.sw>>16)^0x037fu);")
+    p.write_text(s)
+    print("SSSS_X87_CONTROL_AND_GEOMETRY_CONTRACT_READY",flush=True)

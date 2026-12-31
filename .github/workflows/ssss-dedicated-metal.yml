@@ -365,6 +365,10 @@ jobs:
         run: |
           python -u ssss-aot-closure/test.py
           python -u ssss-dedicated-metal/aot-batch-test.py
+          for cc in gcc clang; do
+            "$cc" -std=c11 -Wall -Wextra -Werror -O2 ssss-dedicated-metal/x87-control-test.c -lm -o "$RUNNER_TEMP/ssss-x87-control-test"
+            "$RUNNER_TEMP/ssss-x87-control-test"
+          done
       - name: Test actual guest file ABI at 2 GiB, 4 GiB and 6 GiB offsets
         run: |
           set -euo pipefail
