@@ -22,5 +22,13 @@ def apply(root):
     # The previous 50-minute startup budget also included the initial
     # discovery and compilation; even a successful large build was blocked.
     s=s.replace(anchor,"    start=time.monotonic() # separate runtime validation budget\n"+anchor)
+    # Keep the first pass byte-for-byte equivalent so the Build31
+    # checkpoint is reusable. Run APK-directed discovery only AFTER it.
+    a="    start=time.monotonic() # separate runtime validation budget"
+    if s.count(a)!=1:raise RuntimeError("APK audit phase seam changed")
+    s=s.replace(a,'''    from apk_symbol_audit import expand
+    expand(recovery)
+'''+a)
     compile(s,str(p),"exec");p.write_text(s)
+    shutil.copyfile(H/"apk_symbol_audit.py",host/"apk_symbol_audit.py")
     print("SSSS_RESUMABLE_AOT_OVERLAY_READY",flush=True)

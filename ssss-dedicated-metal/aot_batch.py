@@ -33,8 +33,24 @@ def partition(pending,mandatory,max_items=32,max_bytes=256*1024):
     if group:result.append(group)
     return result
 
-def source(batch):return (PREFIX+"\n".join(s for _,s in batch)).encode()
-def object_key(identity,batch):return digest(identity.encode()+b"\0"+source(batch))
+CPU_HELPER=re.compile(r"\bssss_(?:rdtsc|cpuid|pushad|popad)\s*\(")
+def source(batch,header_sha=""):
+    body="\n".join(s for _,s in batch)
+    # Preserve exact Build31 source and keys for objects that did not
+    # use the missing CPU helper header. Include the real header identity
+    # only when needed, so its changes cannot silently reuse stale code.
+    extra=('#include "ssss_cpu_query.h"\n/* cpu-query sha256: '+header_sha+' */\n') if CPU_HELPER.search(body) else ""
+    return (PREFIX+extra+body).encode()
+def object_key(identity,batch,header_sha=""):return digest(identity.encode()+b"\0"+source(batch,header_sha))
+
+def reuse_plan(group,has):
+    """Recover original successful sub-batches from the binary split tree.
+    Do not merge them with rejected siblings and invalidate their keys."""
+    if has(group):return [group],True
+    if len(group)<=1:return [group],False
+    mid=len(group)//2
+    left,lh=reuse_plan(group[:mid],has);right,rh=reuse_plan(group[mid:],has)
+    return (left+right,True) if lh or rh else ([group],False)
 
 class Checkpoint:
     def __init__(self,folder,identity,remote=True):
@@ -130,19 +146,36 @@ def compile_pending(recovery,pending,mandatory,start):
             print("SSSS_AOT_CHECKPOINT_RESTORE_FAILED",type(exc).__name__,flush=True)
             cache=Checkpoint(I.R/"private-aot-objects",identity,remote=False)
         _CACHES[identity]=cache
-    groups=partition(pending,mandatory)
+    header_sha=file_sha(I.R/"ssss_cpu_query.h")
+    # The header is supplied by the existing CPU-query stage. Validate it
+    # before launching thousands of compilers.
+    for helper in ("ssss_rdtsc","ssss_cpuid","ssss_pushad","ssss_popad"):
+        if helper not in (I.R/"ssss_cpu_query.h").read_text():raise RuntimeError("Missing CPU helper "+helper)
+    probe=cache.folder/"cpu-helper-preflight.c"
+    probe.write_bytes(source([(0,"void ssss_check_cpu_helpers(CPU*c){ssss_rdtsc(c);ssss_cpuid(c);ssss_pushad(c);ssss_popad(c);}")],header_sha))
+    try:subprocess.run(recovery.flags+["-fsyntax-only",str(probe)],check=True,timeout=30)
+    finally:probe.unlink(missing_ok=True)
+    print("SSSS_AOT_CPU_HELPER_PREFLIGHT_OK",flush=True)
+    original=partition(pending,mandatory)
+    groups=[]
+    def available(group):
+        key=object_key(identity,group,header_sha)
+        return key in cache.entries and (cache.folder/(key+".o")).is_file()
+    for group in original:groups.extend(reuse_plan(group,available)[0])
+    planned=sum(len(g) for g in groups if available(g))
+    print(f"SSSS_AOT_REUSE_PLAN cached_entries={planned} pending_entries={len(pending)-planned}",flush=True)
     workers=max(1,min(3,os.cpu_count() or 1,int(os.environ.get("SSSS_AOT_WORKERS","2"))))
     print(f"SSSS_AOT_PARALLEL_COMPILE_START entries={len(pending)} batches={len(groups)} workers={workers}",flush=True)
     # Each worker uses distinct content-addressed paths; all manifest changes
     # and uploads happen in the coordinator only. No concurrent library edits.
     def compile_group(group):
-        key=object_key(identity,group);obj=cache.folder/(key+".o")
+        key=object_key(identity,group,header_sha);obj=cache.folder/(key+".o")
         addresses={a for a,_ in group}
         entry=cache.entries.get(key)
         if entry and obj.is_file() and sorted(addresses)==entry["addresses"] and file_sha(obj)==entry["sha256"]:
             if set(I.native_addresses(obj))==addresses:return [(key,obj,addresses,True)],[]
         src=cache.folder/(key+".c");tmp=cache.folder/(key+".tmp.o")
-        src.write_bytes(source(group))
+        src.write_bytes(source(group,header_sha))
         reason=""
         try:
             # Kill the entire clang driver/frontend process group on timeout.
@@ -155,7 +188,8 @@ def compile_pending(recovery,pending,mandatory,start):
                     raise
                 if proc.returncode==0 and set(I.native_addresses(tmp))==addresses:
                     os.replace(tmp,obj);return [(key,obj,addresses,False)],[]
-                reason=(stderr or "native symbol mismatch")[-500:]
+                errors=[line for line in stderr.splitlines() if "error:" in line]
+                reason=("\n".join(errors) or stderr or "native symbol mismatch")[:1500]
         except subprocess.TimeoutExpired:reason="compiler timeout (180s)"
         finally:
             src.unlink(missing_ok=True);tmp.unlink(missing_ok=True)
