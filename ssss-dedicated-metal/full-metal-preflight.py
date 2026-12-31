@@ -22,4 +22,8 @@ def main():
            "host/CMakeFiles/pop_smoke.dir/ssss_metal_main.cpp.o",
            "--parallel","4"],cwd=I.K)
     print("SSSS_FULL_METAL_TRANSLATION_UNIT_PREFLIGHT_OK",flush=True)
+    depth_test=Path(__file__).resolve().parent/"shared-depth-test.mm"
+    I.run(["xcrun","--sdk","macosx","clang++","-std=c++17","-fobjc-arc","-O2",
+           str(depth_test),"-framework","Foundation","-framework","Metal","-o",str(I.R/"shared-depth-test")],cwd=I.K)
+    I.run([str(I.R/"shared-depth-test")],cwd=I.K)
 if __name__=="__main__":main()

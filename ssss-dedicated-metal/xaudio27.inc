@@ -87,6 +87,22 @@ static float xa_sample(const uint8_t*p,unsigned tag,unsigned bits){
 static void xa_mix_voice(uint32_t id,XaVoice&v,const XaVoice&master,float*l,float*r,uint32_t frames,double rate){
     if(!v.started||!v.connected||v.master||rate<=0)return;
     const double step=double(v.rate)*v.ratio/rate;
+    // Voice routing is constant over the mixer block (xa_mu is held).
+    // Compute the channel-to-stereo coefficients once, not for each
+    // source sample. The PCM interpolation and completion clock stay exact.
+    float weight_l[8]={},weight_r[8]={};
+    for(unsigned c=0;c<v.channels;++c){
+        if(v.matrix_out){
+            for(unsigned d=0;d<v.matrix_out;++d){
+                float ml,mr;xa_downmix(v.matrix_out,d,ml,mr);
+                const float coeff=v.matrix[c*v.matrix_out+d]*master.gains[d];
+                weight_l[c]+=coeff*ml;weight_r[c]+=coeff*mr;
+            }
+        }else{
+            float ml,mr;xa_downmix(v.channels,c,ml,mr);
+            weight_l[c]=ml*master.gains[0];weight_r[c]=mr*master.gains[1];
+        }
+    }
     for(uint32_t i=0;i<frames;++i){
         while(!v.queue.empty()){
             auto&b=v.queue.front();
@@ -110,8 +126,7 @@ static void xa_mix_voice(uint32_t id,XaVoice&v,const XaVoice&master,float*l,floa
                 const auto&n=v.queue[1];if(n.pos<n.end)next=n.pcm[size_t(uint32_t(n.pos))*v.channels+c];
             }
             float val=(b.pcm[size_t(a)*v.channels+c]*(1-frac)+next*frac)*v.gains[c]*v.volume;
-            if(v.matrix_out){for(unsigned d=0;d<v.matrix_out;++d){float ml,mr;xa_downmix(v.matrix_out,d,ml,mr);float w=val*v.matrix[c*v.matrix_out+d]*master.gains[d];left+=w*ml;right+=w*mr;}}
-            else{float ml,mr;xa_downmix(v.channels,c,ml,mr);left+=val*ml*master.gains[0];right+=val*mr*master.gains[1];}
+            left+=val*weight_l[c];right+=val*weight_r[c];
         }
         left*=master.volume;right*=master.volume;l[i]+=left;r[i]+=right;
         ++xa_rendered;if(std::abs(left)>0.00001f||std::abs(right)>0.00001f)++xa_audible;

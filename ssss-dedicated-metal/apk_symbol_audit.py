@@ -10,6 +10,10 @@ APK_SHA="23838adf587f5934edef0c4eb46decb3fc4d7cc6c43cd7309245bd619854fdac"
 EXE_SHA="509b87df38ca29c3e04b94c11f05edf89782d8efd1175147e9ee8d65485747ac"
 ROOT_BATCH=256
 CLOSURE_BATCH=768
+GLOBAL_ROOT_BATCH=1024
+GLOBAL_CLOSURE_BATCH=3072
+GLOBAL_SECONDS=75*60
+BATTLE_OBSERVED=0x0078e870
 
 def load(recovery):
     import aot_batch as B
@@ -67,6 +71,43 @@ def expand(recovery):
             N.MAX_CLOSURE=CLOSURE_BATCH
             recovery.recover_many([],selected)
         finally:N.MAX_CLOSURE=old
+    # Preserve the original 256-root ordering and therefore existing
+    # Build32 content-addressed checkpoints. Recover the exact subsequent
+    # runtime miss next; the APK also names this address.
+    if BATTLE_OBSERVED not in addresses:raise RuntimeError("APK battle target provenance mismatch")
+    if BATTLE_OBSERVED not in recovery.known:
+        recovery.recover_many([BATTLE_OBSERVED])
+    # No fixed total root cap. Process the complete eligible APK census
+    # in deterministic batches until exhausted or the independent runner
+    # budget is reached. A subsequent run reconstructs the same batches,
+    # reusing verified compiled objects instead of redoing Clang work.
+    started=time.monotonic()
+    old=N.MAX_CLOSURE
+    batch=0
+    attempted_roots=0
+    try:
+        N.MAX_CLOSURE=GLOBAL_CLOSURE_BATCH
+        for pos in range(0,len(eligible),GLOBAL_ROOT_BATCH):
+            if time.monotonic()-started>=GLOBAL_SECONDS:break
+            roots=[a for a in eligible[pos:pos+GLOBAL_ROOT_BATCH]
+                   if a not in recovery.known and a not in recovery.attempted]
+            if not roots:continue
+            batch+=1;attempted_roots+=len(roots)
+            print(f"SSSS_APK_GLOBAL_BATCH {batch} roots={len(roots)} census_offset={pos} total_eligible={len(eligible)}",flush=True)
+            recovery.recover_many([],roots)
+            summary.update(global_batches=batch,global_roots_attempted=attempted_roots,
+                           global_elapsed_seconds=round(time.monotonic()-started,1),
+                           eligible_unexamined=sum(a not in recovery.known and a not in recovery.attempted for a in eligible),
+                           eligible_rejected=sum(a in recovery.attempted and a not in recovery.known for a in eligible),
+                           apk_named_entries_added=len((recovery.known-before)&addresses),
+                           remaining_named_addresses=len(addresses-recovery.known))
+            I.report("apk-symbol-audit.json",summary)
+            print("SSSS_APK_GLOBAL_PROGRESS",json.dumps(summary),flush=True)
+    finally:N.MAX_CLOSURE=old
+    summary.update(global_batches=batch,global_roots_attempted=attempted_roots,
+                   eligible_unexamined=sum(a not in recovery.known and a not in recovery.attempted for a in eligible),
+                   eligible_rejected=sum(a in recovery.attempted and a not in recovery.known for a in eligible))
+    summary["global_census_exhausted"]=summary["eligible_unexamined"]==0
     summary.update(added_native_entries=len(recovery.known-before),
                    remaining_named_addresses=len(addresses-recovery.known),
                    apk_named_entries_added=len((recovery.known-before)&addresses))

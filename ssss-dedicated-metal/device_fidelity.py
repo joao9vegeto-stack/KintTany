@@ -20,6 +20,7 @@ def apply(k):
     // Shorter output period: the original game supplies 800-frame packets.
     // Preserve an explicit operator override and log the negotiated SDL size.
     setenv("RECOMP_AUDIO_FRAMES","512",0);
+    setenv("RECOMP_AUDIO_AHEAD","1024",0);
     fprintf(stderr,"SSSS_DISPLAY_REQUEST mode=%d fps_request=%d hud=%d hdr_request=%d\n",mode,fps,int(hud!=0),hdr);
 ''')
     p.write_text(s)

@@ -57,7 +57,17 @@ def apply(k):
     std::set<uint32_t> ssss_black_targets_;
     void ssss_frame_health(){''')
     a='        fprintf(stderr,"SSSS_GPU_FRAME_HEALTH frame=%llu'
-    s=rep(s,a,r'''        if(presents_>900&&lit==0)++ssss_black_run_;
+    s=rep(s,a,r'''        // The game's HUD stays colored over an entirely black 3D scene.
+        // Inspect the central scene independently from the edges.
+        uint64_t interior_lit=0,interior_samples=0;
+        for(unsigned i=1;i<=5;++i){
+            uint32_t y=uint32_t(uint64_t(h)*(i+1)/8);
+            [kept getBytes:row.data() bytesPerRow:w*4 fromRegion:MTLRegionMake2D(0,y,w,1) mipmapLevel:0];
+            for(uint32_t x=w/10;x<w-w/10;++x){auto*q=&row[x*4];interior_lit+=(q[0]|q[1]|q[2])>16;++interior_samples;}
+        }
+        fprintf(stderr,"SSSS_SCENE_HEALTH frame=%llu center_lit=%llu center_samples=%llu\n",
+            (unsigned long long)presents_,(unsigned long long)interior_lit,(unsigned long long)interior_samples);
+        if(presents_>900&&(lit==0||(interior_samples&&interior_lit*100<interior_samples*3)))++ssss_black_run_;
         else {ssss_black_run_=0;ssss_black_draws_=0;ssss_black_keys_.clear();ssss_black_targets_.clear();}
         // Sample intermediate BGRA render targets only after the submitted
         // command buffer completed. Bound the work to 8 targets, 4 rows.
