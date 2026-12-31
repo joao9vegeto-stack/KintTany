@@ -346,6 +346,8 @@ jobs:
           python -u ssss-first-frame/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-dedicated-metal/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
           python -u ssss-rtti-mi/prepare.py --kit "$RUNNER_TEMP/ssss-kit"
+      - name: Validate exact prepared Metal helper extraction before Apple work
+        run: python -u ssss-dedicated-metal/metal-sample-syntax.py "$RUNNER_TEMP/ssss-kit" --extract-only
       - name: Validate actual shader bytecode translation with GCC and Clang
         run: |
           set -euo pipefail
