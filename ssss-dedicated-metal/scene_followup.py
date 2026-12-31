@@ -39,12 +39,11 @@ def apply(k):
 #if !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
         // Title and boot use the same postprocess graph. Capture selected
         // early frames without requiring an already-black battle.
-        if(!cmd_||!recomp_env("SSSS_FIRST_FRAME")||presents_%120!=1||
-           (presents_>900&&ssss_black_run_<2))return;
+        if(!cmd_||!recomp_env("SSSS_FIRST_FRAME")||presents_%120!=1)return;
         if(ssss_snapshot_frame_!=presents_){
             ssss_snapshot_frame_=presents_;ssss_snapshot_count_=0;
         }
-        for(unsigned i=0;i<4&&ssss_snapshot_count_<32;++i){
+        for(unsigned i=0;i<4&&ssss_snapshot_count_<96;++i){
             id<MTLTexture> t=pass_color_[i];
             if(!t||t.pixelFormat!=MTLPixelFormatBGRA8Unorm)continue;
             NSUInteger level=pass_target_.color[i].level,slice=pass_target_.color[i].face;

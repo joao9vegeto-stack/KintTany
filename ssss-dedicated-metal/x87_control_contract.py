@@ -32,6 +32,14 @@ def kit(k):
                 for(uint32_t j=0;d.decl&&j<std::min(d.decl_size,128u);++j)fprintf(stderr,"%02x",d.decl[j]);
                 fprintf(stderr," c0-c4=");
                 for(uint32_t j=0;d.vconst&&j<std::min(d.vconst_count,5u)*4;++j)fprintf(stderr,"%s%.9g",j?",":"",d.vconst[j]);
+                fprintf(stderr," ps_bound=");
+                for(unsigned reg:{0u,1u,2u,3u,4u,5u,6u,7u,16u,32u,48u,49u,50u,54u,55u,66u,77u,92u,108u,136u,137u}){
+                    if(size_t(reg)*4+4>constants_.size())continue;
+                    fprintf(stderr,"c%u:",reg);
+                    for(unsigned j=0;j<4;++j)fprintf(stderr,"%s%.9g",j?",":"",constants_[reg*4+j]);
+                    fprintf(stderr,";");
+                }
+                fprintf(stderr," pbool=%u,%u,%u,%u",d.pbool[0],d.pbool[1],d.pbool[2],d.pbool[3]);
                 for(unsigned slot=0;slot<8;++slot)if(stream_mask_&(1u<<slot)){
                     const auto&st=d.stream[slot];const uint8_t*ptr=d.inline_vertices;size_t size=d.inline_bytes;
                     if(st.buffer){auto b=buffers_.find(st.buffer);

@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1SF0tmnr_3yVipkT1U9pV9TwH1e4yce1e"
+DEST="1KeWpyzsLOCKp0q6phbmpGyqys37AmTSW"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build40-visual-audit.pending"
+PENDING="SSSS2iOS-build41-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
@@ -92,5 +92,6 @@ def main():
         after=meta()
         if after.get("sha256Checksum")!=digest or int(after.get("size",0))!=archive.stat().st_size or after["name"]!=name or PARENT not in after.get("parents",[]):
             raise RuntimeError("Visual audit checksum/readback mismatch")
+        pathlib.Path("build-ssss-host/private-visual-evidence.json").write_text(json.dumps({"sha256":digest,"frames":count,"drive_id":DEST,"name":name},indent=2))
         print("SSSS_PRIVATE_VISUAL_AUDIT_UPLOADED",count,"frames",digest,flush=True)
 if __name__=="__main__":main()

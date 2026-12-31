@@ -192,6 +192,14 @@ jobs:
         run: |
           python -u ssss-aot-closure/metal-retry.py
           python -u ssss-metal-validation/gate.py
+      - name: Preserve actual GPU frames privately even when the battle gate fails
+        if: always()
+        timeout-minutes: 8
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python -u ssss-dedicated-metal/upload-visual-audit.py
+      - name: BLOCK IPA unless independent visual review approves exact captured scenes
+        run: python -u ssss-dedicated-metal/visual-review-gate.py
       - name: Link verified native archive into the iOS Metal host
         run: python -u ssss-host/native_pipeline.py link
       - name: Require successful Linux ABI preflight from this exact workflow attempt
@@ -205,12 +213,6 @@ jobs:
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python -u ssss-host/package.py upload
-      - name: Preserve actual GPU frames privately even when the battle gate fails
-        if: always()
-        timeout-minutes: 8
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-        run: python -u ssss-dedicated-metal/upload-visual-audit.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -365,6 +367,10 @@ jobs:
         run: |
           python -u ssss-aot-closure/test.py
           python -u ssss-dedicated-metal/aot-batch-test.py
+          for cc in g++ clang++; do
+            "$cc" -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/material-pack-test.cpp -o "$RUNNER_TEMP/ssss-material-pack-test"
+            "$RUNNER_TEMP/ssss-material-pack-test"
+          done
           for cc in gcc clang; do
             "$cc" -std=c11 -Wall -Wextra -Werror -O2 ssss-dedicated-metal/x87-control-test.c -lm -o "$RUNNER_TEMP/ssss-x87-control-test"
             "$RUNNER_TEMP/ssss-x87-control-test"
