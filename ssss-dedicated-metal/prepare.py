@@ -341,6 +341,8 @@ def kit(k):
     scene_apply(k)
     from scene_followup import apply as followup_apply
     followup_apply(k)
+    from texture_binding_validation import apply as binding_apply
+    binding_apply(k)
     positional_read_contract(k)
     print("SSSS_DEDICATED_METAL_TARGET_READY",flush=True)
 def probe():
@@ -533,6 +535,8 @@ def probe():
     collision_apply(ROOT)
     from resumable_aot import apply as resumable_apply
     resumable_apply(ROOT)
+    from texture_binding_validation import probe as binding_probe
+    binding_probe(ROOT)
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=Path);p.add_argument("--probe",action="store_true");a=p.parse_args()

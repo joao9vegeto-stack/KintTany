@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="150-R54Xg50lIcmqbFTP0M_RL9GD4XMD0"
+DEST="1R8jnzvZpJmhnOg9xbN4Q8COBY-XWRkms"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build34-visual-audit.pending"
+PENDING="SSSS2iOS-build36-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
@@ -48,7 +48,7 @@ def main():
                         sheet.paste(im,(x,y));draw.text((x+6,y+183),label,fill="white")
                     sheetfile=d/"contact.jpg";sheet.save(sheetfile,quality=90)
                     z.write(sheetfile,f"attempt-{i}/contact-{page//12+1:02}.jpg")
-            for file in ("first-frame.json","first-frame-metal.log"):
+            for file in ("first-frame.json","first-frame-metal.log","first-frame-differential.json","first-frame-differential.log"):
                 p=pathlib.Path("build-ssss-host")/file
                 if p.is_file():z.write(p,file)
         if not count:raise RuntimeError("No valid complete GPU images")
