@@ -26,10 +26,57 @@ def apply(k):
         title, 540, 960, surface_flag | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);''')
     a='bool platform_ui_handle_lifecycle(const SDL_Event &e) {'
     impl=r'''
+// A real UIKit control outside the guest input surface. Use the existing
+// SDL quit -> guest WM_CLOSE -> normal save/teardown path, never exit(0).
+static void ssss_ios_exit_button(SDL_Window *w,bool playing){
+    UIWindow *window=(__bridge UIWindow *)SDL_GetPointerProperty(
+        SDL_GetWindowProperties(w),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,nullptr);
+    UIView *view=window.rootViewController.view;
+    if(!view)return;
+    constexpr NSInteger tag=0x53535351;
+    UIView *old=[view viewWithTag:tag];
+    if(!playing){[old removeFromSuperview];return;}
+    if(old){[view bringSubviewToFront:old];return;}
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+    button.tag=tag;
+    button.translatesAutoresizingMaskIntoConstraints=NO;
+    [button setTitle:@"Sair" forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    button.titleLabel.font=[UIFont boldSystemFontOfSize:13];
+    button.backgroundColor=[UIColor colorWithWhite:0 alpha:0.70];
+    button.layer.cornerRadius=8;
+    button.accessibilityLabel=@"Sair do jogo";
+    [button addAction:[UIAction actionWithHandler:^(__kindof UIAction *action){
+        (void)action;
+        UIViewController *vc=top_controller(w);
+        if(!vc||[vc isKindOfClass:UIAlertController.class])return;
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Sair do jogo?"
+            message:@"O progresso não salvo pode ser perdido."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Sair" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *choice){
+            (void)choice;
+            SDL_Event ev{};ev.type=SDL_EVENT_QUIT;
+            if(SDL_PushEvent(&ev))fprintf(stderr,"SSSS_EXIT_REQUESTED graceful SDL quit\\n");
+            else fprintf(stderr,"SSSS_EXIT_REQUEST_FAILED %s\\n",SDL_GetError());
+        }]];
+        [vc presentViewController:alert animated:YES completion:nil];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:button];
+    [NSLayoutConstraint activateConstraints:@[
+        [button.centerXAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.centerXAnchor],
+        [button.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:2],
+        [button.widthAnchor constraintEqualToConstant:56],
+        [button.heightAnchor constraintEqualToConstant:34]
+    ]];
+    fprintf(stderr,"SSSS_EXIT_BUTTON_READY\\n");
+}
+
 // Only the window owned by this SDL host, on the UI thread. Do not alter
 // other apps' scenes or use private rotation APIs.
 void ssss_ios_orientation(SDL_Window *w, bool playing) {
     if(!w)return;
+    ssss_ios_exit_button(w,playing);
     const char *phase=playing?"game":"launcher";
     int current_w=0,current_h=0;SDL_GetWindowSize(w,&current_w,&current_h);
     const char *old_hint=SDL_GetHint(SDL_HINT_ORIENTATIONS);

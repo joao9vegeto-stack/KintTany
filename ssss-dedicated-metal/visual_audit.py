@@ -53,7 +53,9 @@ extern "C" unsigned ssss_visual_scene(void){
         if(presents_%120==1)ssss_frame_health();
 #endif"""
     s=rep(s,a,"""#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
-        if(presents_%120==1)ssss_frame_health();
+        // Pixel readbacks are diagnostic, not gameplay work. The normal
+        // device path must not block on waitUntilCompleted every 120 frames.
+        if(recomp_env("SSSS_DEVICE_GPU_AUDIT")&&presents_%120==1)ssss_frame_health();
 #else
         if(recomp_env("SSSS_FIRST_FRAME")&&presents_%120==1)ssss_frame_health();
 #endif""")

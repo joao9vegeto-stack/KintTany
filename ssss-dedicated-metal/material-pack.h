@@ -11,7 +11,8 @@ inline bool pack(unsigned cls,unsigned rows,unsigned cols,unsigned declared,unsi
     const unsigned supplied=unsigned(std::min<size_t>(declared,values.size()/(rows*cols)));
     const unsigned registers=std::min(active,stride*supplied);
     packed.assign(size_t(registers)*4,0);
-    for(unsigned j=0;j<supplied;++j)for(unsigned r=0;r<rows;++r)for(unsigned c=0;c<cols;++c){
+    const unsigned used=std::min(supplied,(registers+stride-1)/stride);
+    for(unsigned j=0;j<used;++j)for(unsigned r=0;r<rows;++r)for(unsigned c=0;c<cols;++c){
         const unsigned index=j*stride*4+(cls==2?r*4+c:cls==3?c*4+r:c);
         if(index<packed.size())packed[index]=values[j*rows*cols+r*cols+c];
     }

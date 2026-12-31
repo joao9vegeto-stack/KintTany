@@ -375,6 +375,8 @@ jobs:
           for cc in g++ clang++; do
             "$cc" -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/material-pack-test.cpp -o "$RUNNER_TEMP/ssss-material-pack-test"
             "$RUNNER_TEMP/ssss-material-pack-test"
+            "$cc" -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/register-bank-test.cpp -o "$RUNNER_TEMP/ssss-register-bank-test"
+            "$RUNNER_TEMP/ssss-register-bank-test"
           done
           for cc in gcc clang; do
             "$cc" -std=c11 -Wall -Wextra -Werror -O2 ssss-dedicated-metal/x87-control-test.c -lm -o "$RUNNER_TEMP/ssss-x87-control-test"
