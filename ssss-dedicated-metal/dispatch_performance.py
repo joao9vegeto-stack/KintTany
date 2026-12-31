@@ -30,7 +30,7 @@ def kit(k):
     s=rep(s,"    const bool due = force || slice_clock_due();",
           "    const bool due = force || clock_now || slice_clock_due();")
     s=rep(s,"void sched_checkpoint() {\n    scheduling_checkpoint(false);\n}",
-          "void sched_checkpoint() {\n    scheduling_checkpoint(false);\n}\nvoid ssss_native_scheduler_checkpoint(){scheduling_checkpoint(false,true);}")
+          "void sched_checkpoint() {\n    scheduling_checkpoint(false);\n}\nextern \"C\" void ssss_native_scheduler_checkpoint(){scheduling_checkpoint(false,true);}")
     p.write_text(s)
     p=k/"host/gpu/d3d9_host.cpp";s=p.read_text()
     a=r'''        fprintf(stderr,"SSSS_D3D9_PRESENT_RETURN frame=%llu size=%ux%u\n",
@@ -45,7 +45,19 @@ def native(root):
     host=root/"ssss-host"
     shutil.copyfile(H/"dispatch-cache.h",host/"ssss_dispatch_cache.h")
     p=host/"aot_bridge.c";s=p.read_text()
-    a='static size_t lookup(uint32_t a){size_t l=0,h=sizeof registry/sizeof registry[0];while(l<h){size_t m=l+(h-l)/2;if(registry[m].a<a)l=m+1;else h=m;}return l;}'
+    # collision_batch.apply has already installed the 4096-slot cache.
+    a=r'''// The registry is immutable for the lifetime of this native host.
+static _Thread_local uint32_t ssss_lookup_cache[4096];
+static size_t lookup(uint32_t a){
+    const size_t count=sizeof registry/sizeof registry[0];
+    const uint32_t slot=((a>>2)^(a>>14))&4095u;
+    size_t i=ssss_lookup_cache[slot];
+    if(i<count&&registry[i].a==a)return i;
+    size_t l=0,h=count;
+    while(l<h){size_t m=l+(h-l)/2;if(registry[m].a<a)l=m+1;else h=m;}
+    if(l<count&&registry[l].a==a)ssss_lookup_cache[slot]=(uint32_t)l;
+    return l;
+}'''
     s=rep(s,a,'''#include "ssss_dispatch_cache.h"
 static _Thread_local uint32_t ssss_dispatch_slots[SSSS_DISPATCH_SLOTS];
 static size_t lookup(uint32_t a){
@@ -61,6 +73,8 @@ static thread_local uint64_t native_polls=0;''')
     # extra native-dispatch poll, not any Win32 import, forced backedge,
     # blocking wait, or host signal handling. This also eliminates the
     # duplicate lock in sched_holds_baton on millions of calls.
+    s=rep(s,'extern "C" void ssss_native_checkpoint(uint32_t target,uint32_t fs){',
+          'extern "C" void ssss_native_scheduler_checkpoint();\nextern "C" void ssss_native_checkpoint(uint32_t target,uint32_t fs){')
     a='''    if(native_depth!=1||host_import_depth||!active||active->fs_base!=fs||
        !sched_is_guest_thread()||(++native_polls&63u)!=0)return;
     if(!sched_holds_baton())return;
@@ -72,7 +86,6 @@ static thread_local uint64_t native_polls=0;''')
     if(poll_ns-last_poll_ns<100000u)return;
     if(!sched_holds_baton())return;
     last_poll_ns=poll_ns;
-    extern void ssss_native_scheduler_checkpoint();
     ssss_native_scheduler_checkpoint();''')
     a='SSSS_NATIVE_HEARTBEAT tid=%u target=%08x fs=%08x calls=%u'
     s=rep(s,a,a.replace("calls=%u","calls=%llu"))

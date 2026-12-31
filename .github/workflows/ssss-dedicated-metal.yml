@@ -372,6 +372,7 @@ jobs:
         run: |
           python -u ssss-aot-closure/test.py
           python -u ssss-dedicated-metal/aot-batch-test.py
+          python -u ssss-dedicated-metal/dispatch-overlay-test.py
           for cc in g++ clang++; do
             "$cc" -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/material-pack-test.cpp -o "$RUNNER_TEMP/ssss-material-pack-test"
             "$RUNNER_TEMP/ssss-material-pack-test"
