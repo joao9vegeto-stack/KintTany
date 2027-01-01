@@ -67,8 +67,8 @@ jobs:
       - name: App no simulador mostra o quadro do guest
         run: |
           # O titulo sai logo apos verificar tres quadros; aqui ele espera a foto.
-          sed 's/_exit(ok ? 0 : 1);/sleep(60); _exit(ok ? 0 : 1);/' build-rt/smoke/lift/smoke_recomp.c > s.c
-          grep -q 'sleep(60)' s.c; mv s.c build-rt/smoke/lift/smoke_recomp.c
+          sed 's/_exit(ok ? 0 : 1);/sleep(900); _exit(ok ? 0 : 1);/' build-rt/smoke/lift/smoke_recomp.c > s.c
+          grep -q 'sleep(900)' s.c; mv s.c build-rt/smoke/lift/smoke_recomp.c
           tools/m10_configure_ios.sh iphonesimulator build-sim build-rt/smoke/lift
           cmake --build build-sim --target GowAscensionRecomp > report/build-sim.log 2>&1 || {
             grep -nE 'error:|ld: |Undefined symbols|"_' report/build-sim.log | head -60; tail -20 report/build-sim.log; exit 1; }

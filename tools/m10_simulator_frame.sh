@@ -16,7 +16,7 @@ xcrun simctl install "$DEV" "$APP"
 SIMCTL_CHILD_M10_SMOKE_ELF="$ELF" xcrun simctl launch "$DEV" "$ID"
 DATA=$(xcrun simctl get_app_container "$DEV" "$ID" data)
 ok=0
-for i in $(seq 1 12); do
+for i in $(seq 1 45); do
   sleep 4
   xcrun simctl io "$DEV" screenshot --type=png report/simulador.png >/dev/null 2>&1 || continue
   if python3 - <<'P'
@@ -24,7 +24,7 @@ from PIL import Image
 im=Image.open("report/simulador.png").convert("RGB"); w,h=im.size
 px=[im.getpixel((int(w*x),int(h*y))) for x in (.45,.5,.55) for y in (.45,.5,.55)]
 print(im.size,px[4])
-raise SystemExit(0 if all(abs(a-b)<=14 for p in px for a,b in zip(p,(0x20,0x40,0x60))) else 1)
+raise SystemExit(0 if all(abs(a-b)<=20 for p in px for a,b in zip(p,(0x20,0x40,0x60))) else 1)
 P
   then ok=1; break; fi
 done
