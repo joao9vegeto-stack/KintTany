@@ -36,7 +36,7 @@ def main():
     I.run([str(body/"cover")],cwd=I.K)
     # The whole Direct3D renderer on this Mac's GPU, then again under Metal's own validation.
     I.run(["xcrun","--sdk","macosx","clang++","-std=c++20","-fobjc-arc","-O2","-w","-I"+str(I.K),"-I"+str(I.K/"host"),"-I"+str(I.K/"runtime"),"-I"+str(metal),
-           str(here/"gpu-cost-test.mm"),str(metal/"d3d9_metal.mm"),str(metal/"metal_device.mm"),str(metal/"frame_output.mm"),str(I.K/"host/gpu/d3d9_warm.cpp"),*dx,
+           str(here/"gpu-cost-test.mm"),str(metal/"d3d9_metal.mm"),str(metal/"metal_device.mm"),str(metal/"frame_output.mm"),str(I.K/"host/gpu/d3d9_warm.cpp"),*dx,str(I.K/"platform/os_posix.cpp"),str(I.K/"platform/env.cpp"),
            "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-framework","CoreVideo","-o",str(body/"renderer")],cwd=I.K)
     I.run([str(body/"renderer")],cwd=body)
     I.run(["env","MTL_DEBUG_LAYER=1",str(body/"renderer")],cwd=body)

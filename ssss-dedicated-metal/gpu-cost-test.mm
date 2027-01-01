@@ -10,7 +10,6 @@
 #include <cstring>
 #include <string>
 #include <vector>
-const char *recomp_env(const char *name) { return getenv((std::string("RECOMP_") + name).c_str()); }
 void *host_d9_take_stage() { return nullptr; }
 bool host_present_drawable(int *, int *) { return false; }
 extern "C" double host_game_passes(void);
