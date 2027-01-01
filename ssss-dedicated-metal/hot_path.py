@@ -94,6 +94,16 @@ def native(root):
     for n in ("hot-bridge.inc","guest-profile.inc"):shutil.copyfile(H/n,h/n)
     shutil.copyfile(H/"hot-relift.py",h/"hot_relift.py")
     shutil.copyfile(H/"hot-functions.txt",h/"hot-functions.txt")
+    # A failed stage names its cause in the public run summary.
+    p=h/"native_pipeline.py";t=p.read_text()
+    c="if __name__ == '__main__':\n"
+    t=rep(t,c,"""def report_failure(kind,value,trace):
+    import traceback
+    text="".join(traceback.format_exception(kind,value,trace))[-3000:]
+    print("::error title=SSSS native pipeline::"+text.replace("%","%25").replace("\\n","%0A"),flush=True)
+    sys.__excepthook__(kind,value,trace)
+"""+c+"    sys.excepthook=report_failure\n")
+    compile(t,str(p),"exec");p.write_text(t)
     p=h/"smoke.py";t=p.read_text()
     c="    repair_x87_control(recovery)\n"
     t=rep(t,c,c+"    from hot_relift import apply as relift_hot\n    relift_hot(recovery)\n")
@@ -104,6 +114,9 @@ def native(root):
     hot=set(json.loads(hot_marker.read_text())["addresses"]) if hot_marker.exists() else set()
     if not hot<=set(addrs):raise RuntimeError("hot registry override outside native inventory")
     def symbol(a):return f"SSSS_HOT_{a:08X}" if a in hot else f"SSSS_X87_{a:08X}" if a in overrides else f"L_{a:08X}"''')
+    # The standalone syntax pass must see the configured arena, as real targets do.
+    c='"-DSSSS_PORT_SCHED_POLL=1","-DSSSS_VC10_SCOPED=1",'
+    t=rep(t,c,c+'"-DGUEST_SIZE=536870912u",')
     compile(t,str(p),"exec");p.write_text(t)
     p=h/"aot_bridge.c";p.write_text(bridge(p.read_text()))
     p=h/"host_bridge.cpp";p.write_text(host(p.read_text()))
