@@ -104,6 +104,21 @@ def native(root):
     hot=set(json.loads(hot_marker.read_text())["addresses"]) if hot_marker.exists() else set()
     if not hot<=set(addrs):raise RuntimeError("hot registry override outside native inventory")
     def symbol(a):return f"SSSS_HOT_{a:08X}" if a in hot else f"SSSS_X87_{a:08X}" if a in overrides else f"L_{a:08X}"''')
+    # Replaced entries are linked under the symbol the registry binds; the
+    # linker drops the unused original. Require exactly the bound symbol.
+    c="def write_registry(addrs):\n"
+    t=rep(t,c,'''def bound_symbol(a):
+    """Executable symbol that the native registry binds for a guest entry."""
+    for marker,prefix in (("hot-overrides.json","SSSS_HOT"),("x87-overrides.json","SSSS_X87")):
+        p=R/marker
+        if p.exists() and a in json.loads(p.read_text())["addresses"]:return f"_{prefix}_{a:08X}"
+    return f"_L_{a:08X}"
+'''+c)
+    t=rep(t,'if f"_L_{ep:08X}" not in nm or','nm=set(nm.split())\n    if bound_symbol(ep) not in nm or')
+    c='if any(f"_L_{a:08X}" not in nm for a in ('
+    i=t.index(c);j=t.index(")):raise RuntimeError(\"Observed device loading root absent",i)
+    if t.count(c)!=1:raise RuntimeError("Linked symbol check changed")
+    t=t[:i]+"absent=[f\"{a:08x}\" for a in ("+t[i+len(c):j]+") if bound_symbol(a) not in nm]\n    if absent:raise RuntimeError(\"Observed device loading root absent from iOS executable: \"+\" \".join(absent))"+t[t.index("\n",j):]
     # The stand-alone syntax check lacks the arena size that CMake defines.
     c='"-std=c++20","-fsyntax-only",'
     t=rep(t,c,c+'"-DGUEST_SIZE=0x20000000u",')

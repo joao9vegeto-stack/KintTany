@@ -6,7 +6,7 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1ExX918CuAcpMWq8JiU5VIC3g9sJuDzaR"
+DEST="1BMyNpAkoKslbjR_uxgK2Pd2ZSMaw0EuW"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
 PENDING="SSSS2iOS-build51-visual-audit.pending"
 def sha(path):
@@ -23,7 +23,7 @@ def main():
         with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
             for i,group in enumerate(groups,1):
                 imgs=[]
-                for f in sorted(group.glob("frame-*.ppm"))[:180]:
+                for f in [x for n,x in enumerate(sorted(group.glob("frame-*.ppm"))[::-1]) if n<60 or n%3==0][:110][::-1]:
                     try:
                         with Image.open(f) as im:
                             im.load();im=im.convert("RGB")
@@ -42,7 +42,7 @@ def main():
                     z.write(shader,f"attempt-{i}/shaders/{shader.name}");budget-=size
                 # Original game texture previews and DX9 bytecode are private.
                 # Preserve their stable resource IDs, not public artifacts.
-                budget=3*1024*1024
+                budget=3*512*1024
                 # Prioritize later resource IDs, particularly battle HUD atlases.
                 for f in sorted(group.glob("texture-*.ppm"),key=lambda p:int(p.stem.split("-")[1]),reverse=True)[:1200]:
                     try:
