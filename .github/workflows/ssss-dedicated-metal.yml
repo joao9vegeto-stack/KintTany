@@ -373,6 +373,7 @@ jobs:
           python -u ssss-aot-closure/test.py
           python -u ssss-dedicated-metal/aot-batch-test.py
           python -u ssss-dedicated-metal/dispatch-overlay-test.py
+          python -u ssss-dedicated-metal/local-state-test.py clang
           g++ -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/battle-test.cpp -o "$RUNNER_TEMP/ssss-battle-test"
           "$RUNNER_TEMP/ssss-battle-test"
           for cc in g++ clang++; do

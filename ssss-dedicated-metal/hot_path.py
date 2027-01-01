@@ -93,6 +93,7 @@ def native(root):
     h=root/"ssss-host"
     for n in ("hot-bridge.inc","guest-profile.inc"):shutil.copyfile(H/n,h/n)
     shutil.copyfile(H/"hot-relift.py",h/"hot_relift.py")
+    shutil.copyfile(H/"local_state.py",h/"local_state.py")
     shutil.copyfile(H/"hot-functions.txt",h/"hot-functions.txt")
     p=h/"smoke.py";t=p.read_text()
     c="    repair_x87_control(recovery)\n"

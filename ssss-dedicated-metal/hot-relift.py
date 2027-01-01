@@ -45,6 +45,7 @@ def rename(body,addr):
 def apply(recovery):
     import integrate as I
     from x87_control import REQUIRED,control_translate
+    import local_state as S
     marker=I.R/"hot-overrides.json"
     if marker.exists():
         want=set(json.loads(marker.read_text())["addresses"])
@@ -55,6 +56,9 @@ def apply(recovery):
         print("SSSS_HOT_RELIFT_EMPTY",flush=True);return
     folder=I.R/"hot";folder.mkdir(exist_ok=True)
     (folder/"cpu.h").write_text(header((I.R/"cpu.h").read_text()))
+    (folder/"local").mkdir(exist_ok=True)
+    (folder/"local/cpu.h").write_text(S.header((folder/"cpu.h").read_text()))
+    local={}
     original=recovery.lf.translate;recovery.lf.translate=control_translate(recovery,original)
     pending=[];rejected={};seen=set()
     try:
@@ -68,6 +72,7 @@ def apply(recovery):
                     raise ValueError("unverified dependency or unsupported instruction")
                 if addr in REQUIRED and "ssss_pc(" not in body:raise RuntimeError("Hot body lost the frame clock precision")
                 pending.append((addr,rename(body,addr)))
+                if addr in S.ENTRIES:local[addr]=S.body(body,addr)
                 # Direct callees of a hot function are usually warm as well.
                 if depth<1:queue+=[(d,depth+1) for d in sorted(deps)]
             except RuntimeError:raise
@@ -77,8 +82,8 @@ def apply(recovery):
     prefix='#include "cpu.h"\n#include "ssss_cpu_query.h"\n#include "ssss_x87_control.h"\n#include <stdio.h>\n#include <stdlib.h>\nvoid dispatch(CPU*,uint32_t);\nvoid dispatch_jmp(CPU*,uint32_t);\n'
     i=recovery.flags.index("-O1")
     flags=recovery.flags[:i]+FLAGS+["-I",str(folder)]+recovery.flags[i+1:]
-    def build(batch,tag):
-        src=folder/f"hot-{tag}.c";obj=src.with_suffix(".o")
+    def build(batch,tag,prefix=prefix,flags=flags,where=folder):
+        src=where/f"hot-{tag}.c";obj=src.with_suffix(".o")
         src.write_text(prefix+"\n".join(s for _,s in batch))
         try:
             p=subprocess.run(flags+["-c",str(src),"-o",str(obj)],capture_output=True,text=True,timeout=240)
@@ -90,9 +95,18 @@ def apply(recovery):
         except subprocess.TimeoutExpired:why="compiler timeout"
         finally:src.unlink(missing_ok=True)
         if len(batch)>1:
-            n=len(batch)//2;a,x=build(batch[:n],tag+"a");b,y=build(batch[n:],tag+"b");return a+b,x+y
+            n=len(batch)//2;a,x=build(batch[:n],tag+"a",prefix,flags,where);b,y=build(batch[n:],tag+"b",prefix,flags,where);return a+b,x+y
         return [],[(batch[0][0],why)]
     objects=[];accepted=set()
+    at=flags.index(str(folder));near=flags[:at]+[str(folder/"local")]+flags[at+1:]
+    # A source finds the header beside it first: each form has its own folder.
+    for a,text in local.items():
+        good,bad=build([(a,text)],f"local-{a:08x}",S.PREFIX+S.copies(),near,folder/"local")
+        for obj,addrs in good:objects.append(obj);accepted|=addrs
+        # The ordinary hot body below still serves an entry refused here.
+        for b,why in bad:print(f"SSSS_LOCAL_STATE_REFUSED {b:08x} {why}",flush=True)
+    print("SSSS_LOCAL_STATE entries="+",".join(f"{a:08x}" for a in sorted(accepted)),flush=True)
+    pending=[x for x in pending if x[0] not in accepted]
     groups=[pending[j:j+12] for j in range(0,len(pending),12)]
     with cf.ThreadPoolExecutor(max_workers=3) as pool:
         for j,(good,bad) in enumerate(pool.map(lambda x:build(x[1],str(x[0])),enumerate(groups)),1):
