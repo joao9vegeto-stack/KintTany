@@ -4,8 +4,8 @@
 Isso prova (ou desmente) o que um build sozinho nao prova: que o codigo PPU
 traduzido executa em arm64, que o HLE responde e que o backend Metal inicia com
 tradutor de shader. Nao prova imagem: sem os PSARC o jogo nao tem o que desenhar.
-So o log sai daqui; falha apenas se o processo morrer por sinal ou nao chegar a
-despachar o ponto de entrada.
+O ponto esperado e' o jogo procurar USRDIR/ARCHIVES, nao achar e abortar por
+conta propria. Chegar la' e' sucesso; morrer antes, nao.
 """
 import argparse, os, re, signal, struct, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -18,6 +18,8 @@ ENV = {  # gowa-pc/scripts/run.sh; os mesmos do app iOS
     "PS3RECOMP_METAL_HEADLESS": "1", "PS3RECOMP_METAL_BC_DECODE": "1",
     "SDL_AUDIODRIVER": "dummy",
 }
+
+DATA = r"\[fs\] open FAIL guest='[^']*USRDIR/ARCHIVES'"
 
 def param_sfo(fields):
     """PARAM.SFO minimo, so com campos de texto."""
@@ -69,17 +71,19 @@ def main():
                       ("tipo do jogo", r"\[cellGame\] CATEGORY.*"),
                       ("cellGcm inicializado", r".*cellGcm.*[Ii]nit.*"),
                       ("SPURS", r".*[Ss]purs.*[Ii]nit.*"),
-                      ("DXT", r"\[rsx engine/metal\] DXT.*")):
+                      ("DXT", r"\[rsx engine/metal\] DXT.*"),
+                      ("policy module do SPURS", r".*PM resolved.*"),
+                      ("parou por falta dos dados", DATA)):
         m = re.search(pat, text)
         facts.append((what, m.group(0).strip()[:160] if m else "NAO apareceu no log"))
-    summary = "### Boot arm64 sem dados do jogo\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in facts) + "\n"
+    summary = "### Boot sem dados do jogo\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in facts) + "\n"
     (a.report / "boot-summary.md").write_text(summary)
     print(summary)
     print("--- fim do log ---\n" + "\n".join(text.splitlines()[-60:]))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write(summary)
-    if "dispatching entry" not in text or (rc is not None and rc < 0):
-        sys.exit("o boot falhou")
+    if not re.search(DATA, text):
+        sys.exit("o boot nao chegou a procurar os dados do jogo")
 
 if __name__ == "__main__":
     main()
