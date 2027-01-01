@@ -82,6 +82,9 @@ extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){
     if(__builtin_expect(!base||a<0x10000u||a>GUEST_SIZE||n>GUEST_SIZE-a,0))ssss_guest_fault(a,n);
     return base+a;
 }
+// Out-of-range access found by the inline check of the relifted functions.
+static_assert(GUEST_SIZE==0x20000000u,"inline guest bounds differ from the arena");
+extern "C" __attribute__((noreturn,nothrow)) void ssss_guest_fault_hot(uint32_t a,size_t n){ssss_guest_fault(a,n);}
 #include "hot-bridge.inc"
 #include "guest-profile.inc"'''+s[j:]
     return rep(s,"    SsssDepth entering(native_depth);","    SsssDepth entering(native_depth);\n    SSSS_PROFILE_JOIN();")
@@ -89,6 +92,19 @@ extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){
 def native(root):
     h=root/"ssss-host"
     for n in ("hot-bridge.inc","guest-profile.inc"):shutil.copyfile(H/n,h/n)
+    shutil.copyfile(H/"hot-relift.py",h/"hot_relift.py")
+    shutil.copyfile(H/"hot-functions.txt",h/"hot-functions.txt")
+    p=h/"smoke.py";t=p.read_text()
+    c="    repair_x87_control(recovery)\n"
+    t=rep(t,c,c+"    from hot_relift import apply as relift_hot\n    relift_hot(recovery)\n")
+    compile(t,str(p),"exec");p.write_text(t)
+    p=h/"integrate.py";t=p.read_text()
+    c='    def symbol(a):return f"SSSS_X87_{a:08X}" if a in overrides else f"L_{a:08X}"'
+    t=rep(t,c,'''    hot_marker=R/"hot-overrides.json"
+    hot=set(json.loads(hot_marker.read_text())["addresses"]) if hot_marker.exists() else set()
+    if not hot<=set(addrs):raise RuntimeError("hot registry override outside native inventory")
+    def symbol(a):return f"SSSS_HOT_{a:08X}" if a in hot else f"SSSS_X87_{a:08X}" if a in overrides else f"L_{a:08X}"''')
+    compile(t,str(p),"exec");p.write_text(t)
     p=h/"aot_bridge.c";p.write_text(bridge(p.read_text()))
     p=h/"host_bridge.cpp";p.write_text(host(p.read_text()))
     print("SSSS_HOT_DISPATCH_AND_PROFILER_READY",flush=True)

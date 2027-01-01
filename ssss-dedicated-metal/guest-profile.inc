@@ -55,7 +55,7 @@ static void run(){
     // Everything in the AOT span is game code; the host links after or before it.
     const uintptr_t lo=m.v.empty()?0:m.v.front().first,hi=m.v.empty()?0:m.v.back().first+0x4000;
     struct Stat{unsigned n=0,wait=0,self=0,mem=0,disp=0,host=0;std::map<uint32_t,unsigned> guest;std::map<std::string,unsigned> sym;};
-    std::map<unsigned,Stat> stats;
+    std::map<unsigned,Stat> stats;std::map<uint32_t,unsigned> total;unsigned rounds=0;
     auto last=std::chrono::steady_clock::now();
     for(;;){
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -77,7 +77,7 @@ static void run(){
                 if(named)snprintf(name,sizeof name,"%.70s",d.dli_sname);
                 else snprintf(name,sizeof name,"app+%lx",(unsigned long)(d.dli_fbase?(s.pc-uintptr_t(d.dli_fbase))&~0xffull:0));
                 ++q.sym[name];}
-            if(g)++q.guest[g];
+            if(g){++q.guest[g];++total[g];}
         }
         const auto t=std::chrono::steady_clock::now();
         if(t-last<std::chrono::seconds(10))continue;
@@ -98,6 +98,14 @@ static void run(){
             fprintf(stderr,"%s\n",line);
         }
         stats.clear();
+        // The running list feeds hot-functions.txt; every 30 s is enough.
+        if(++rounds%3)continue;
+        std::vector<std::pair<unsigned,uint32_t>> f;unsigned sum=0;
+        for(auto&x:total){f.emplace_back(x.second,x.first);sum+=x.second;}
+        std::sort(f.rbegin(),f.rend());
+        std::string row="SSSS_HOTLIST samples="+std::to_string(sum)+" functions="+std::to_string(f.size());
+        for(size_t i=0;i<f.size()&&i<800;++i){char b[16];snprintf(b,sizeof b," %x",f[i].second);row+=b;}
+        fprintf(stderr,"%s\n",row.c_str());
     }
 }
 struct Member{

@@ -7,10 +7,23 @@ OPS={"fldcw","fnstcw","fstcw","fist","fistp","fisttp","frndint"}
 def names(lib):
     s=subprocess.check_output(["xcrun","nm","-gU",str(lib)],text=True)
     return {int(x,16) for x in re.findall(r"\b_SSSS_X87_([0-9A-F]{8})\s*$",s,re.M)}
+def control_translate(recovery,original):
+    from capstone.x86_const import X86_OP_MEM
+    def translate(i,labels):
+        m=i.mnemonic;ops=i.operands
+        if m=="fldcw" and ops and ops[0].type==X86_OP_MEM:
+            return [f"ssss_set_cw(c,rd16({recovery.lf.addr_expr(i,ops[0])}));"]
+        if m in ("fnstcw","fstcw") and ops and ops[0].type==X86_OP_MEM:
+            return [recovery.lf.wr(i,ops[0],"ssss_cw(c)")]
+        if m in ("fist","fistp","fisttp") and ops and ops[0].type==X86_OP_MEM and ops[0].size in (2,4,8):
+            a=recovery.lf.addr_expr(i,ops[0])
+            return [f"ssss_fist_store(c,{a},{ops[0].size*8},{int(m=='fisttp')});"+(" fpop(c);" if m!="fist" else "")]
+        if m=="frndint":return ["*fst(c,0)=ssss_round_x87(*fst(c,0),(ssss_cw(c)>>10)&3u);"]
+        return original(i,labels)
+    return translate
 def apply(recovery):
     import integrate as I
     import capstone
-    from capstone.x86_const import X86_OP_MEM
     marker=I.R/"x87-overrides.json"
     if marker.exists():
         info=json.loads(marker.read_text())
@@ -32,18 +45,7 @@ def apply(recovery):
                 if addr-known[k]<=512:candidates.add(known[k])
     print(f"SSSS_X87_CONTROL_CENSUS sites={sites} candidate_entries={len(candidates)} outside={outside}",flush=True)
     original=recovery.lf.translate
-    def translate(i,labels):
-        m=i.mnemonic;ops=i.operands
-        if m=="fldcw" and ops and ops[0].type==X86_OP_MEM:
-            return [f"ssss_set_cw(c,rd16({recovery.lf.addr_expr(i,ops[0])}));"]
-        if m in ("fnstcw","fstcw") and ops and ops[0].type==X86_OP_MEM:
-            return [recovery.lf.wr(i,ops[0],"ssss_cw(c)")]
-        if m in ("fist","fistp","fisttp") and ops and ops[0].type==X86_OP_MEM and ops[0].size in (2,4,8):
-            a=recovery.lf.addr_expr(i,ops[0])
-            return [f"ssss_fist_store(c,{a},{ops[0].size*8},{int(m=='fisttp')});"+(" fpop(c);" if m!="fist" else "")]
-        if m=="frndint":return ["*fst(c,0)=ssss_round_x87(*fst(c,0),(ssss_cw(c)>>10)&3u);"]
-        return original(i,labels)
-    recovery.lf.translate=translate
+    recovery.lf.translate=control_translate(recovery,original)
     pending=[];rejected={}
     try:
         for j,addr in enumerate(sorted(candidates),1):
