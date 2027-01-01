@@ -25,6 +25,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <TargetConditionals.h>
 
 #ifndef GOWA_ELF_SHA256
 #error "GOWA_ELF_SHA256: sha256 do ELF de que o codigo embutido foi gerado"
@@ -380,6 +381,19 @@ static void* guest_thread(void* arg) {
     NSString* elf = nil;
     NSString* why = prepare_session(&elf);
     if (why) { _message.text = why; return; }
+    [self run:elf];
+}
+
+#if TARGET_OS_SIMULATOR
+/* CI: o titulo sintetico do ps3recomp, sem nada do jogo, pelo mesmo caminho. */
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    const char* smoke = getenv("M10_SMOKE_ELF");
+    if (smoke && !g_guest_state.load()) [self run:@(smoke)];
+}
+#endif
+
+- (void)run:(NSString*)elf {
     if (rsx_metal_backend_set_ios_layer((__bridge void*)_metal.layer) != 0) {
         _message.text = @"Este aparelho nao ofereceu uma camada Metal.";
         ARGameFolderEndGuestSession();

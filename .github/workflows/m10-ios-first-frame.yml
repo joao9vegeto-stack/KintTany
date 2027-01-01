@@ -26,6 +26,57 @@ env:
   SPIRV_CROSS_REF: 300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1
   GOWA_ELF_SHA256: 4bf75c897b82d1beb25514cbadaff3d03e1b0c7bf849fa5d289be4f9183462b5
 jobs:
+  # Sem segredo e sem nada do jogo: o titulo sintetico do ps3recomp no lugar do
+  # lift. Prova o que os builds antigos so presumiam -- o app linka para iPhone,
+  # shaders do guest traduzem, Metal desenha, e a camada UIKit mostra o quadro.
+  host:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Fontes fixadas + patches
+        run: tools/m10_fetch_sources.sh
+      - name: Runtime + testes (macOS arm64)
+        run: |
+          brew list sdl2 >/dev/null 2>&1 || brew install sdl2
+          cmake -S ps3recomp -B build-rt -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DPS3RECOMP_BUILD_TESTS=ON -DPS3RECOMP_SHADER_DEPS="$PWD/deps" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix sdl2)" > report/cmake-rt.log 2>&1 || { tail -40 report/cmake-rt.log; exit 1; }
+          cmake --build build-rt > report/build-rt.log 2>&1 || { grep -n 'error:\|ld: ' report/build-rt.log | head -40; tail -20 report/build-rt.log; exit 1; }
+          ls build-rt/smoke/lift
+      - name: Shaders do guest e backend Metal (sem tela)
+        env: { PS3RECOMP_METAL_HEADLESS: "1" }
+        run: |
+          ./build-rt/test_shader_msl | tail -1
+          for m in --draw --depth --shader --tex --mip --rtt --quads --depthtex --mrt; do
+            echo "== $m"; ./build-rt/ps3recomp_host $m > report/host$m.log 2>&1 || { tail -30 report/host$m.log; exit 1; }; tail -1 report/host$m.log
+          done
+          ./build-rt/ps3recomp_boot_smoke build-rt/smoke/smoke.elf > report/boot-smoke.log 2>&1 || { tail -40 report/boot-smoke.log; exit 1; }
+          grep '\[smoke\]' report/boot-smoke.log | tail -4
+      - name: App para iPhone linka
+        run: |
+          tools/m10_configure_ios.sh iphoneos build-ios build-rt/smoke/lift
+          cmake --build build-ios --target GowAscensionRecomp > report/build-ios.log 2>&1 || {
+            grep -nE 'error:|ld: |Undefined symbols|referenced from|"_' report/build-ios.log | head -80; tail -20 report/build-ios.log; exit 1; }
+          tools/m10_check_app.sh build-ios/GowAscensionRecomp
+      - name: App no simulador mostra o quadro do guest
+        run: |
+          # O titulo sai logo apos verificar tres quadros; aqui ele espera a foto.
+          sed 's/_exit(ok ? 0 : 1);/sleep(60); _exit(ok ? 0 : 1);/' build-rt/smoke/lift/smoke_recomp.c > s.c
+          grep -q 'sleep(60)' s.c; mv s.c build-rt/smoke/lift/smoke_recomp.c
+          tools/m10_configure_ios.sh iphonesimulator build-sim build-rt/smoke/lift
+          cmake --build build-sim --target GowAscensionRecomp > report/build-sim.log 2>&1 || {
+            grep -nE 'error:|ld: |Undefined symbols|"_' report/build-sim.log | head -60; tail -20 report/build-sim.log; exit 1; }
+          tools/m10_simulator_frame.sh build-sim/GowAscensionRecomp build-rt/smoke/smoke.elf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: m10-report-host, path: report/ }
+
   build:
     strategy:
       fail-fast: false
@@ -42,24 +93,17 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - name: Fontes fixadas + patches
-        run: |
-          mkdir -p report deps bin
-          get() { git init -q "$3"; git -C "$3" remote add origin "https://github.com/$1"
-                  git -C "$3" fetch -q --depth 1 origin "$2"; git -C "$3" checkout -q FETCH_HEAD; }
-          get RichardFontoura/ps3recomp "$PS3RECOMP_REF" ps3recomp
-          get RichardFontoura/gowa-pc "$GOWA_PC_REF" gowa-pc
-          get KhronosGroup/glslang "$GLSLANG_REF" deps/glslang
-          get KhronosGroup/SPIRV-Cross "$SPIRV_CROSS_REF" deps/SPIRV-Cross
-          git -C ps3recomp apply "$PWD/.github/patches/m10/ps3recomp.patch"
-          git -C gowa-pc apply "$PWD/.github/patches/m10/gowa-pc.patch"
-          pip install -q -r ps3recomp/requirements.txt
-          command -v ninja || brew install ninja
-          printf '#!/bin/sh\nexec sysctl -n hw.ncpu\n' > bin/nproc; chmod +x bin/nproc
-          echo "$PWD/bin" >> "$GITHUB_PATH"
+        run: tools/m10_fetch_sources.sh
       - name: ELF do repositorio privado
         env: { TOKEN: "${{ secrets.GOWA_ELF_TOKEN }}" }
         run: |
           mkdir -p gowa-pc/game
+          CODE=$(curl -sSL -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" \
+            https://api.github.com/repos/joao9vegeto-stack/gowa-elf-private/contents/GOWA.ELF)
+          if [ "$CODE" != 200 ]; then
+            echo "::error::GOWA_ELF_TOKEN recusado (HTTP $CODE). 401 = token expirado: gere outro com leitura de Contents em gowa-elf-private e atualize o secret."
+            exit 1
+          fi
           curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.raw" \
             "https://api.github.com/repos/joao9vegeto-stack/gowa-elf-private/contents/GOWA.ELF" \
             -o gowa-pc/game/GOWA.update.ELF
@@ -76,21 +120,16 @@ jobs:
           scripts/lift_spu.sh > ../report/lift-spu.log 2>&1 || { tail -40 ../report/lift-spu.log; exit 1; }
           python3 "$PS3RECOMP/tools/lift_jobmods.py" --jobmods analysis/jobmods --out spu \
             --register spu/jobmods_register.c > ../report/lift-jobmods.log 2>&1
+          # So os mnemonicos: distingue dado embutido (.word) de instrucao que falta.
+          { grep -rhoE 'spu_unsupported\(0x[0-9A-Fa-f]+, "[^"]*"' spu || true; } | sed 's/.*, //' \
+            | sort | uniq -c | sort -rn | tee ../report/spu-unsupported.txt | head -20
           test -s recompiled/ppu_recomp.h; test -s spu/jobmods_register.c; test -s spu/spu_workloads.c
           test "$(python3 -c "import json;print(len(json.load(open('spu/jobmods_manifest.json'))))")" -eq 31
 
       # ---------------------------------------------------------------- iPhone
       - name: Configurar (iOS)
         if: matrix.target == 'ios'
-        run: |
-          cmake -S gowa-pc -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_OSX_SYSROOT=iphoneos \
-            -DCMAKE_MACOSX_BUNDLE=OFF -DPS3RECOMP_DIR="$PWD/ps3recomp" \
-            -DPS3RECOMP_SHADER_DEPS="$PWD/deps" -DGOWA_IOS_HOST="$PWD/ios/m10" \
-            -DGOWA_ELF_SHA256="$GOWA_ELF_SHA256" -DGOWA_BUILD_ID="${GITHUB_SHA:0:9}-$GITHUB_RUN_NUMBER" \
-            2>&1 | tee report/cmake.log
-          grep -q 'guest programs translated to MSL' report/cmake.log
+        run: tools/m10_configure_ios.sh iphoneos build gowa-pc/recompiled
       - name: Compilar e linkar (iOS)
         if: matrix.target == 'ios'
         run: |
@@ -106,15 +145,7 @@ jobs:
           cp gowa-pc/LICENSE "$APP/LICENSE-gowa-pc.txt"; cp gowa-pc/THIRD_PARTY_NOTICES.md "$APP/"
           plutil -lint "$APP/Info.plist"
           B="$APP/AscensionRecompProbe"
-          lipo -archs "$B" | grep -qx arm64
-          xcrun vtool -show-build "$B" | tee report/platform.txt; grep -q 'platform IOS' report/platform.txt
-          otool -L "$B" | tee report/dylibs.txt
-          ! grep -E 'AppKit|/opt/homebrew|/usr/local' report/dylibs.txt
-          nm "$B" > syms.txt
-          for s in _rsx_metal_backend_set_ios_layer _rsx_hlsl_to_msl _spu_interp _gowa_guest_main; do
-            printf '%s %s\n' "$s" "$(grep -c "$s\|${s/_gowa/gowa}" syms.txt || true)"; done | tee report/symbols.txt
-          strings -a "$B" | grep -q SPU_INTERP_UNLIFTED
-          ! strings -a "$B" | grep -q ASCENSION_SPU_NATIVE_ONLY
+          tools/m10_check_app.sh "$B"
           strip -S -x "$B"
           zip -qry AscensionRecomp-M10.ipa Payload; ls -la AscensionRecomp-M10.ipa | tee report/ipa.txt
       - name: Empacotar para download
