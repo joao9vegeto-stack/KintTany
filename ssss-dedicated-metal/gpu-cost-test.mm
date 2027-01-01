@@ -17,6 +17,7 @@ extern "C" double host_game_passes(void);
 bool host_present_stage_into(void *, gpu::Texture, int, int, int, int, gpu::CommandBuffer) { return false; }
 bool host_present_stage_texture(gpu::Texture, int, int, int, int, gpu::CommandBuffer) { return false; }
 void host_present_track_command(gpu::CommandBuffer) {}
+double gpu::MetalDevice::refresh_period(gpu::Swapchain) { return 1.0 / 60; } // no window here
 uint32_t host_dump_every(void) { return 0; }
 const char *host_dump_dir(void) { return "."; }
 int host_write_ppm(const char *, const uint8_t *, int, int) { return 0; }
