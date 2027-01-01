@@ -12,6 +12,9 @@ def precision(k):
     s=rep(s,"        c->fpu_cw = uint16_t(c->fpu_cw | 0x3fu);\n",
         "        c->fpu_cw = uint16_t((c->fpu_cw | 0x3fu) & ~0x0300u);\n")
     p.write_text(s)
+    # The kit's own test recorded the omission; expect Direct3D's result.
+    p=k/"dx/tests/d3d9_device_tests.cpp";s=p.read_text()
+    p.write_text(rep(s,"(behavior & 2 ? 0x0360 : 0x037f)","(behavior & 2 ? 0x0360 : 0x007f)"))
 def kit(k):
     precision(k)
     p=k/"host/gpu/metal/d3d9_metal.mm";s=p.read_text()

@@ -86,7 +86,7 @@ def kit(k):
     a='void d3d9_reset() {'
     s=rep(s,a,a+'\n    ssss_hud::state()=ssss_hud::State{};')
     a='    host_d9_draw(&d);\n    ssss_mark_draw_writes(dev,pl);\n}\n\n// Hands one draw to the CPU'
-    s=rep(s,a,'    ssss_hud::observe(d);\n'+a)
+    s=rep(s,a,'    ssss_hud::observe(d);\n    if(ssss_hud::state().face){ssss_face_seen(ssss_hud::state().face,ssss_hud::state().face_x);ssss_hud::state().face=0;}\n'+a)
     p.write_text(s)
 
     p=dx/"d3dx9.cpp"

@@ -1,0 +1,111 @@
+"""Recompile the measured hot functions in a form the compiler can optimise.
+
+The pinned archive calls an external bounds checker on every guest load and
+store, and the compiler must assume each store may change the CPU registers.
+Here the check is inline and the CPU pointer is restrict. Same lifter, same
+instructions, same bounds and same fault report; original L_ symbols stay in
+the archive and only the registry binding changes.
+"""
+import concurrent.futures as cf,json,os,re,subprocess
+from pathlib import Path
+LIST="hot-functions.txt"
+FLAGS=["-O3","-ffp-contract=off"]
+# Entries the dispatcher or the gates observe by address keep their own body.
+RESERVED={0x0089ab90,0x0089fa20,0x004ad840,0x004fc960,0x009cdc90,0x009e9ac0,0x00c2bfdc,
+          0x00c2bef0,0x00c77ab0,0x006f8670,0x00c4b3e0,0x00e79a00,0x00e79a30}
+def parse(text):
+    out=[]
+    for line in text.splitlines():
+        line=line.split("#",1)[0].strip()
+        if line:out+=[int(x,16) for x in line.split()]
+    return list(dict.fromkeys(out))
+def header(text):
+    """Inline the arena check of a prepared cpu.h; leave atomics untouched."""
+    mark="void *ssss_guest_atomic32(uint32_t);"
+    if text.count(mark)!=1 or text.count("void *ssss_guest_ptr(uint32_t,size_t);")!=1:
+        raise RuntimeError("Prepared CPU header changed")
+    n=text.count("ssss_guest_ptr(a,")
+    if n<8:raise RuntimeError("Guest accessors changed")
+    text=text.replace("ssss_guest_ptr(a,","ssss_guest_fast(a,")
+    return text.replace(mark,mark+r'''
+extern uint8_t *g_mem;
+__attribute__((noreturn,nothrow,cold)) void ssss_guest_fault_hot(uint32_t,size_t);
+/* Same range as the host adapter: 0x10000 <= a and a+n <= GUEST_SIZE. */
+static inline __attribute__((always_inline)) void *ssss_guest_fast(uint32_t a,size_t n){
+    if(__builtin_expect(a>=0x10000u&&(uint64_t)a+n<=0x20000000ull,1))return g_mem+a;
+    ssss_guest_fault_hot(a,n);
+}''',1)
+def symbols(lib):
+    s=subprocess.check_output(["xcrun","nm","-gU",str(lib)],text=True)
+    return {int(x,16) for x in re.findall(r"\b_SSSS_HOT_([0-9A-F]{8})\s*$",s,re.M)}
+def rename(body,addr):
+    old=f"void L_{addr:08X}(CPU*c){{"
+    if body.count(old)!=1:raise ValueError("function signature mismatch")
+    return body.replace(old,f"void SSSS_HOT_{addr:08X}(CPU*restrict c){{",1)
+def apply(recovery):
+    import integrate as I
+    from x87_control import REQUIRED,control_translate
+    marker=I.R/"hot-overrides.json"
+    if marker.exists():
+        want=set(json.loads(marker.read_text())["addresses"])
+        if not want<=recovery.known or symbols(recovery.lib)!=want:raise RuntimeError("Hot archive identity mismatch")
+        I.write_registry(recovery.known);return
+    wanted=parse(Path(__file__).with_name(LIST).read_text())
+    if not wanted:
+        print("SSSS_HOT_RELIFT_EMPTY",flush=True);return
+    folder=I.R/"hot";folder.mkdir(exist_ok=True)
+    (folder/"cpu.h").write_text(header((I.R/"cpu.h").read_text()))
+    original=recovery.lf.translate;recovery.lf.translate=control_translate(recovery,original)
+    pending=[];rejected={};seen=set()
+    try:
+        queue=[(a,0) for a in wanted]
+        for addr,depth in queue:
+            if addr in seen or addr in RESERVED or addr not in recovery.known:continue
+            seen.add(addr)
+            try:
+                body,deps=recovery.body(addr)
+                if any(x in body for x in ("AOT_UNSUPPORTED_INSTRUCTION","AOT_INVALID_FALLTHROUGH")) or not deps<=recovery.known:
+                    raise ValueError("unverified dependency or unsupported instruction")
+                if addr in REQUIRED and "ssss_pc(" not in body:raise RuntimeError("Hot body lost the frame clock precision")
+                pending.append((addr,rename(body,addr)))
+                # Direct callees of a hot function are usually warm as well.
+                if depth<1:queue+=[(d,depth+1) for d in sorted(deps)]
+            except RuntimeError:raise
+            except Exception as e:rejected[f"{addr:08x}"]=str(e)[:160]
+            if len(seen)%250==0:print(f"Hot relift {len(seen)} | {len(pending)} bodies",flush=True)
+    finally:recovery.lf.translate=original
+    prefix='#include "cpu.h"\n#include "ssss_cpu_query.h"\n#include "ssss_x87_control.h"\n#include <stdio.h>\n#include <stdlib.h>\nvoid dispatch(CPU*,uint32_t);\nvoid dispatch_jmp(CPU*,uint32_t);\n'
+    i=recovery.flags.index("-O1")
+    flags=recovery.flags[:i]+FLAGS+["-I",str(folder)]+recovery.flags[i+1:]
+    def build(batch,tag):
+        src=folder/f"hot-{tag}.c";obj=src.with_suffix(".o")
+        src.write_text(prefix+"\n".join(s for _,s in batch))
+        try:
+            p=subprocess.run(flags+["-c",str(src),"-o",str(obj)],capture_output=True,text=True,timeout=240)
+            if p.returncode==0:
+                want={a for a,_ in batch}
+                if symbols(obj)==want:return [(obj,want)],[]
+                why="symbol mismatch"
+            else:why="; ".join(x for x in p.stderr.splitlines() if "error:" in x)[:300]
+        except subprocess.TimeoutExpired:why="compiler timeout"
+        finally:src.unlink(missing_ok=True)
+        if len(batch)>1:
+            n=len(batch)//2;a,x=build(batch[:n],tag+"a");b,y=build(batch[n:],tag+"b");return a+b,x+y
+        return [],[(batch[0][0],why)]
+    objects=[];accepted=set()
+    groups=[pending[j:j+12] for j in range(0,len(pending),12)]
+    with cf.ThreadPoolExecutor(max_workers=3) as pool:
+        for j,(good,bad) in enumerate(pool.map(lambda x:build(x[1],str(x[0])),enumerate(groups)),1):
+            for obj,addrs in good:objects.append(obj);accepted|=addrs
+            for a,why in bad:rejected[f"{a:08x}"]=why
+            if j%20==0 or j==len(groups):print(f"Hot compile {j}/{len(groups)} | {len(accepted)} entries",flush=True)
+    if not accepted:raise RuntimeError("No hot function compiled: "+json.dumps(rejected)[:600])
+    new=I.R/"libssss_hot.a";lst=folder/"objects.list"
+    lst.write_text("\n".join(str(x) for x in [recovery.lib,*objects])+"\n")
+    I.run(["xcrun","libtool","-static","-o",str(new),"-filelist",str(lst)])
+    if set(I.native_addresses(new))!=recovery.known or symbols(new)!=accepted:raise RuntimeError("Merged hot archive inventory mismatch")
+    os.replace(new,recovery.lib)
+    info={"listed":len(wanted),"addresses":sorted(accepted),"rejected":rejected}
+    marker.write_text(json.dumps(info,indent=2));I.write_registry(recovery.known)
+    I.report("hot-relift.json",{**info,"addresses":len(accepted)})
+    print(f"SSSS_HOT_RELIFT_READY accepted={len(accepted)} rejected={len(rejected)}",flush=True)

@@ -249,20 +249,6 @@ set_tests_properties(ssss_parallel_tests PROPERTIES LABELS nogame TIMEOUT 60)
 
 def native(root):
     p=root/"ssss-host/host_bridge.cpp";s="#include <atomic>\n"+p.read_text()
-    # The native archive calls this for every guest load and store. Same bounds;
-    # the diagnostics move out of line so the hot path needs no stack frame.
-    i=s.index('extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){')
-    j=s.index('extern "C" void* ssss_guest_atomic32(uint32_t a)')
-    cold=rep(s[i:j],'extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){if(!g_mem||a<0x10000u||a>GUEST_SIZE||n>GUEST_SIZE-a){',
-             "[[noreturn]] __attribute__((noinline,cold)) static void ssss_guest_fault(uint32_t a,size_t n){")
-    cold=rep(cold,"abort();}return g_mem+a;}","abort();}")
-    hot="""extern "C" void* ssss_guest_ptr(uint32_t a,size_t n){
-    uint8_t*const m=g_mem;
-    if(__builtin_expect(!m||a<0x10000u||a>GUEST_SIZE||n>GUEST_SIZE-a,0))ssss_guest_fault(a,n);
-    return m+a;
-}
-"""
-    s=s[:i]+cold+hot+s[j:]
     # Classify a trampoline's name once, not with two string compares per import.
     a='extern "C" int ssss_host_is_vc10_longjmp(uint32_t a){\n'
     s=rep(s,a,"static std::atomic<uint8_t> ssss_jump_kind[TRAMP_MAX];\n"+a+"""    const uint32_t slot=(a-TRAMP_BASE)/TRAMP_STRIDE;

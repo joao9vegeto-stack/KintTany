@@ -6,7 +6,7 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1nYGErSIcVIemt6C4Sufut6AxVkUWIxKl"
+DEST="1ExX918CuAcpMWq8JiU5VIC3g9sJuDzaR"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
 PENDING="SSSS2iOS-build51-visual-audit.pending"
 def sha(path):
@@ -98,4 +98,8 @@ def main():
             raise RuntimeError("Visual audit checksum/readback mismatch")
         pathlib.Path("build-ssss-host/private-visual-evidence.json").write_text(json.dumps({"sha256":digest,"frames":count,"drive_id":DEST,"name":name},indent=2))
         print("SSSS_PRIVATE_VISUAL_AUDIT_UPLOADED",count,"frames",digest,flush=True)
-if __name__=="__main__":main()
+if __name__=="__main__":
+    # Timings first: they must survive a failed or refused upload.
+    import runpy
+    runpy.run_path(str(pathlib.Path(__file__).resolve().parent/"perf-report.py"),run_name="__main__")
+    main()

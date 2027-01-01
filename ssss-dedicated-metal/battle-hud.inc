@@ -1,6 +1,6 @@
 // Observe the scene transition only. No writes to draw state or image data.
 namespace ssss_hud {
-struct State { bool arena=false, interface_seen=false; unsigned intro=0,quiet=0; };
+struct State { bool arena=false, interface_seen=false; unsigned intro=0,quiet=0; uint32_t face=0; float face_x=0; };
 static State& state(){static State s;return s;}
 static void observe(const HostD9Draw& d){
     auto& st=state();
@@ -22,7 +22,7 @@ static void observe(const HostD9Draw& d){
     if(!p||off>bytes||bytes-off<112)return;
     auto get=[&](int i){float f;memcpy(&f,p+off+i,4);return f;};
     if(get(28)-get(0)==128.f&&get(60)-get(4)==128.f&&
-       get(48)-get(20)==.75f&&get(80)-get(24)==.75f)st.interface_seen=true;
+       get(48)-get(20)==.75f&&get(80)-get(24)==.75f){st.interface_seen=true;st.face=tex->id;st.face_x=get(0);}
 }
 static bool end(){
     auto& s=state();

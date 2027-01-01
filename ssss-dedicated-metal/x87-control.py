@@ -43,15 +43,33 @@ def precision_entries(sections,known,md):
 def names(lib):
     s=subprocess.check_output(["xcrun","nm","-gU",str(lib)],text=True)
     return {int(x,16) for x in re.findall(r"\b_SSSS_X87_([0-9A-F]{8})\s*$",s,re.M)}
+def control_translate(recovery,original):
+    # Shared with the hot relift, whose bodies replace the ones built here.
+    precise=getattr(recovery,"x87_precise",None)
+    if precise is None:raise RuntimeError("x87 precision entries not selected")
+    from capstone.x86_const import X86_OP_MEM
+    def translate(i,labels):
+        m=i.mnemonic;ops=i.operands
+        if m=="fldcw" and ops and ops[0].type==X86_OP_MEM:
+            return [f"ssss_set_cw(c,rd16({recovery.lf.addr_expr(i,ops[0])}));"]
+        if m in ("fnstcw","fstcw") and ops and ops[0].type==X86_OP_MEM:
+            return [recovery.lf.wr(i,ops[0],"ssss_cw(c)")]
+        if m in ("fist","fistp","fisttp") and ops and ops[0].type==X86_OP_MEM and ops[0].size in (2,4,8):
+            a=recovery.lf.addr_expr(i,ops[0])
+            return [f"ssss_fist_store(c,{a},{ops[0].size*8},{int(m=='fisttp')});"+(" fpop(c);" if m!="fist" else "")]
+        if m=="frndint":return ["*fst(c,0)=ssss_round_x87(*fst(c,0),(ssss_cw(c)>>10)&3u);"]
+        if ARITH.match(m) and recovery.lf.func_start in precise:return single(original(i,labels))
+        return original(i,labels)
+    return translate
 def apply(recovery):
     import integrate as I
     import capstone
-    from capstone.x86_const import X86_OP_MEM
     marker=I.R/"x87-overrides.json"
     if marker.exists():
         info=json.loads(marker.read_text())
         if not set(info["addresses"])<=recovery.known or names(recovery.lib)!=set(info["addresses"]):
             raise RuntimeError("Previously repaired x87 archive identity mismatch")
+        recovery.x87_precise=set(info["precise"])
         I.write_registry(recovery.known)
         return
     shutil.copyfile(Path(__file__).with_name("x87-control.h"),I.R/"ssss_x87_control.h")
@@ -70,21 +88,9 @@ def apply(recovery):
     precise=precision_entries(recovery.sections,recovery.known,md)
     if not REQUIRED<=recovery.known:raise RuntimeError("Frame clock entries missing from native inventory")
     print(f"SSSS_X87_PRECISION_CENSUS entries={len(precise)} added={len(precise-candidates)}",flush=True)
-    candidates|=precise
+    candidates|=precise;recovery.x87_precise=precise
     original=recovery.lf.translate
-    def translate(i,labels):
-        m=i.mnemonic;ops=i.operands
-        if m=="fldcw" and ops and ops[0].type==X86_OP_MEM:
-            return [f"ssss_set_cw(c,rd16({recovery.lf.addr_expr(i,ops[0])}));"]
-        if m in ("fnstcw","fstcw") and ops and ops[0].type==X86_OP_MEM:
-            return [recovery.lf.wr(i,ops[0],"ssss_cw(c)")]
-        if m in ("fist","fistp","fisttp") and ops and ops[0].type==X86_OP_MEM and ops[0].size in (2,4,8):
-            a=recovery.lf.addr_expr(i,ops[0])
-            return [f"ssss_fist_store(c,{a},{ops[0].size*8},{int(m=='fisttp')});"+(" fpop(c);" if m!="fist" else "")]
-        if m=="frndint":return ["*fst(c,0)=ssss_round_x87(*fst(c,0),(ssss_cw(c)>>10)&3u);"]
-        if ARITH.match(m):return single(original(i,labels))
-        return original(i,labels)
-    recovery.lf.translate=translate
+    recovery.lf.translate=control_translate(recovery,original)
     pending=[];rejected={}
     try:
         for j,addr in enumerate(sorted(candidates),1):
@@ -139,7 +145,7 @@ def apply(recovery):
     I.run(["xcrun","libtool","-static","-o",str(new),"-filelist",str(lst)])
     if set(I.native_addresses(new))!=recovery.known or names(new)!=accepted:
         raise RuntimeError("Merged x87 archive inventory mismatch")
-    info={"instruction_sites":sites,"candidate_entries":len(candidates),"outside_nearest_entry":outside,"precision_entries":len(precise&accepted),
+    info={"instruction_sites":sites,"candidate_entries":len(candidates),"outside_nearest_entry":outside,"precision_entries":len(precise&accepted),"precise":sorted(precise),
           "addresses":sorted(accepted),"rejected":rejected,"preserved_native_entries":len(recovery.known),
           "extended_80bit_arithmetic":False,"full_x87_exception_model":False}
     os.replace(new,recovery.lib)
