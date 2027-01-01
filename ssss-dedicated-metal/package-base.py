@@ -43,6 +43,12 @@ def package():
     info["CFBundleDevelopmentRegion"]="pt-BR"
     info["UIFileSharingEnabled"]=True;info["LSSupportsOpeningDocumentsInPlace"]=True
     p.write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_XML))
+    # How the game combined its effects in this build's own match: numbers only, no game
+    # data. The phone builds them before the first picture and adds its own.
+    known=(R/"effects/d3d9-warm.txt").read_text()
+    if known.count("\nP1 ")<60:raise RuntimeError("Too few recorded effect combinations")
+    (staged/"effects.txt").write_text(known)
+    print(f"SSSS_EFFECTS_PACKED combinations={known.count(chr(10)+'P1 ')} shaders={known.count(chr(10)+'S1 ')}",flush=True)
     for f in staged.rglob("*"):
         if f.is_file() and f.suffix.casefold() in {".exe",".dll",".cpk",".nsp",".xci"}:
             raise RuntimeError("Original game binary/data inside app: "+f.name)

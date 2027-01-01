@@ -187,9 +187,13 @@ int main() {
             }
         }
         const double passes = host_game_passes();
+        size_t done = 0, total = 0;
+        gpu_->building(&done, &total);
+        CHECK(total > 0 && done <= total);
         printf("passes a frame: %.2f\n", passes);
         CHECK(passes > .5 && passes < 1.5);
     }
+    delete gpu_; // joins the workers and writes the combinations
     printf("gpu cost: %d checks, %d failures\n", checks, failures);
     fflush(nullptr);
     _exit(failures != 0);

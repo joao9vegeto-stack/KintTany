@@ -387,6 +387,8 @@ def kit(k):
     presentation_kit(k)
     from gpu_cost import kit as cost_kit
     cost_kit(k)
+    from effects_ready import kit as effects_kit
+    effects_kit(k)
     # Exercise the repaired production COM vtable in the existing Linux ABI suite.
     audit=H.parent/"ssss-host/audit.cpp"
     audit.write_text(rep(audit.read_text(),"            CHECK(!heap_owns(data));","            CHECK(!heap_owns(data));\n            // Actual CTAB COM array reflection, not a simulated shader bind.\n            wr32(src,0xffff0300u);wr32(ct+8,0xffff0300u);\n            wr16(ct+32,3);wr16(ct+34,0);\n            wr16(ct+48,4);wr16(ct+50,12);wr16(ct+52,1);wr16(ct+54,1);wr16(ct+56,16);\n            memcpy(gm_ptr(ct+80),\"ps_3_0\",7);\n            memcpy(gm_ptr(ct+88),\"asamp2D_Texture\",16);\n            for(unsigned count:{1u,2u,4u}){\n                wr16(ct+36,uint16_t(count));\n                CHECK(invoke(c,\"d3dx9_43.dll\",\"D3DXGetShaderConstantTableEx\",{src,0,out},3)==0);\n                view=rd32(out);CHECK(view&&com_this(view,IF_SSSS_CTAB));\n                if(!view||!com_this(view,IF_SSSS_CTAB))continue;\n                uint32_t root=call(8,{0,0});CHECK(root);\n                CHECK(call(5,{desc})==0&&rd32(desc+8)==1);\n                CHECK(call(6,{root,desc,0})==0&&rd32(desc+12)==count&&rd32(desc+32)==16);\n                for(unsigned j=0;j<16;++j){\n                    uint32_t child=call(10,{root,j});CHECK(child&&child!=root);\n                    CHECK(call(10,{root,j})==child);\n                    std::string name=\"asamp2D_Texture[\"+std::to_string(j)+\"]\";\n                    memcpy(gm_ptr(buf),name.c_str(),name.size()+1);\n                    CHECK(call(9,{0,buf})==child);\n                    CHECK(call(6,{child,desc,0})==0&&rd32(desc+8)==j&&rd32(desc+12)==(j<count?1u:0u)&&rd32(desc+32)==1);\n                    CHECK(call(7,{child})==j);\n                }\n                CHECK(call(10,{root,16})==0);\n                CHECK(call(2,{})==0);\n            }\n            // Matrix array with two active elements and one inactive element.\n            wr32(src,0xfffe0300u);wr32(ct+8,0xfffe0300u);\n            wr16(ct+32,2);wr16(ct+34,3);wr16(ct+36,8);\n            wr16(ct+48,2);wr16(ct+50,3);wr16(ct+52,4);wr16(ct+54,4);wr16(ct+56,3);\n            memcpy(gm_ptr(ct+80),\"vs_3_0\",7);memcpy(gm_ptr(ct+88),\"bones\",6);\n            CHECK(invoke(c,\"d3dx9_43.dll\",\"D3DXGetShaderConstantTableEx\",{src,0,out},3)==0);\n            view=rd32(out);CHECK(view&&com_this(view,IF_SSSS_CTAB));\n            if(view&&com_this(view,IF_SSSS_CTAB)){\n                uint32_t root=call(8,{0,0});CHECK(root);\n                for(unsigned j=0;j<3;++j){\n                    uint32_t child=call(10,{root,j});CHECK(child&&child!=root);\n                    CHECK(call(6,{child,desc,0})==0&&rd32(desc+8)==3+4*j&&rd32(desc+12)==(j<2?4u:0u)&&rd32(desc+32)==1);\n                }\n                CHECK(call(10,{root,3})==0);\n                CHECK(call(2,{})==0);\n            }"))
@@ -395,7 +397,7 @@ def kit(k):
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
     s=rep(s,'    script=R/"first-frame.script";script.write_text("# No input: observe the original boot sequence.\\n")\n','')
-    s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",RECOMP_SSSS_MODE="1",RECOMP_D3D9_SCALE="1",RECOMP_SCHED="parallel",RECOMP_D3D9_FRAMES_AHEAD="1",RECOMP_GUEST_CPUS="3",RECOMP_FREE_RUN_STATS="1",')
+    s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",RECOMP_SSSS_MODE="1",RECOMP_D3D9_SCALE="1",RECOMP_SCHED="parallel",RECOMP_D3D9_FRAMES_AHEAD="1",RECOMP_GUEST_CPUS="3",RECOMP_FREE_RUN_STATS="1",RECOMP_EFFECTS_DIR=str(R/"effects"),')
     s=rep(s,'[str(binary),"--script",str(script)]','[str(binary),str(I.EXE)]')
     s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False;last_frame=0;loading_reached=False;loading_return_time=None;loading_return_frame=0')
     s=rep(s,'seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))','seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))')
@@ -415,9 +417,9 @@ def probe():
     s=rep(s,'                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):','                        if pixels==w*h and lit>=max(1,pixels//1000):\n                            last_frame=max(last_frame,n)\n                            if hold_started is not None and time.monotonic()-hold_started>=25 and n>hold_frame and loading_return_time is not None and time.monotonic()-loading_return_time>=15 and n>loading_return_frame:late_frame=True\n                        if pixels==w*h and lit>=max(1,pixels//1000) and sig not in seen and (not frames or n>frames[-1]["frame"]):')
     s=rep(s,'hold_frame=frames[-1]["frame"]','hold_frame=last_frame')
     s=rep(s,'fatal=fatal,exit_code=exit_code,','fatal=fatal,exit_code=exit_code,device_loading_target_observed=loading_reached,device_loading_target_returned=loading_return_time is not None,post_loading_frame_verified=late_frame,last_nonblack_frame=last_frame,minimum_frame_hold_seconds=25,')
-    s=rep(s,'RECOMP_SMOKE_SECONDS="180"','RECOMP_SMOKE_SECONDS="300"')
-    s=rep(s,'while time.monotonic()-started<180:','while time.monotonic()-started<300:')
-    s=s.replace('s / 180s','s / 300s')
+    s=rep(s,'RECOMP_SMOKE_SECONDS="180"','RECOMP_SMOKE_SECONDS="360"')
+    s=rep(s,'while time.monotonic()-started<180:','while time.monotonic()-started<360:')
+    s=s.replace('s / 180s','s / 360s')
     p.write_text(s);compile(s,str(p),"exec")
     # Print proper separate trace lines, not literal backslash-n sequences.
     for name in ("aot_bridge.c","host_bridge.cpp"):

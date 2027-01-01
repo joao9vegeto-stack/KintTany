@@ -82,7 +82,7 @@ void tick(){
     pump_audio();
     replay_pad();
     boot_present_windows();
-    if(boot_elapsed()>300.0&&!boot_close_requested())
+    if(boot_elapsed()>360.0&&!boot_close_requested())
         boot_request_close("dedicated Metal observation deadline");
 }
 int idle_wait(double seconds){
@@ -154,7 +154,7 @@ int main(int argc,char**argv){
     opts.exe=argv[1];opts.name="SSSS dedicated Metal";
     opts.activate=true;opts.load_mods=false;
     opts.tick=tick;opts.idle_wait=idle_wait;opts.report=report;
-    opts.deadline_seconds=300.0;opts.deadline_grace=20.0;opts.close_unwind_grace=10.0;
+    opts.deadline_seconds=360.0;opts.deadline_grace=20.0;opts.close_unwind_grace=10.0;
     if(!boot_load(opts)){
         fprintf(stderr,"SSSS_DEDICATED_LOAD_FAILED %s\n",loader_error());
         host_present_stop();return 2;

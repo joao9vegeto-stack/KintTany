@@ -38,13 +38,23 @@ def main():
     I.run(["xcrun","--sdk","macosx","clang++","-std=c++20","-fobjc-arc","-O2","-w","-I"+str(I.K),"-I"+str(I.K/"host"),"-I"+str(I.K/"runtime"),"-I"+str(metal),
            str(here/"gpu-cost-test.mm"),str(metal/"d3d9_metal.mm"),str(metal/"metal_device.mm"),str(metal/"frame_output.mm"),str(I.K/"host/gpu/d3d9_warm.cpp"),*dx,str(I.K/"platform/os_posix.cpp"),str(I.K/"platform/env.cpp"),
            "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-framework","CoreVideo","-o",str(body/"renderer")],cwd=I.K)
-    I.run([str(body/"renderer")],cwd=body)
-    I.run(["env","MTL_DEBUG_LAYER=1",str(body/"renderer")],cwd=body)
+    kept=body/"effects";known=kept/"d3d9-warm.txt"
+    I.run(["env","RECOMP_EFFECTS_DIR="+str(kept),str(body/"renderer")],cwd=body)
+    # What one run combined, the next one must know before it draws, and learn nothing new.
+    first=known.read_text()
+    if first.count("\nP1 ")<5:raise RuntimeError("Effect combinations were not kept")
+    I.run(["env","MTL_DEBUG_LAYER=1","RECOMP_EFFECTS_DIR="+str(kept),str(body/"renderer")],cwd=body)
+    if known.read_text()!=first:raise RuntimeError("The same pictures needed new combinations")
     print("[1/3] Generate actual game configuration",flush=True)
     I.setup()
     build=I.R/"smoke-build"
     print("[2/3] Configure actual macOS Metal smoke target",flush=True)
     I.config("macos-stub",build)
+    # The native screens, through the iOS SDK now rather than after the long probe.
+    config=next(build.rglob("game_config.h"));sdl=next(build.rglob("SDL3/SDL.h"))
+    I.run(["xcrun","--sdk","iphoneos","clang++","-target","arm64-apple-ios26.0","-isysroot",sdk,"-std=c++20","-fobjc-arc","-fsyntax-only","-w",
+           "-I"+str(config.parent),"-I"+str(sdl.parent.parent),"-I"+str(I.K),"-I"+str(I.K/"host"),"-I"+str(I.K/"runtime"),"-I"+str(I.K/"third_party"),
+           str(I.K/"host/sdl/platform_ui_ios.mm")],cwd=I.K)
     print("[3/3] Compile complete Metal backend and dedicated host translation units",flush=True)
     I.run(["cmake","--build",str(build),"--config","Release","--target",
            "host/CMakeFiles/pop_smoke.dir/gpu/metal/d3d9_metal.mm.o",

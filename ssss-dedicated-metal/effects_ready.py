@@ -1,0 +1,181 @@
+"""Every effect of the game is built before its first picture. Apply after gpu_cost.
+
+The game creates all its shaders while it starts. What is not known then is how it will
+combine them: that list is kept on the phone from run to run, and the package brings the
+one recorded in the build machine's own match."""
+from pathlib import Path
+from gpu_cost import rep
+def warm(k):
+    p=k/"host/gpu/d3d9_warm.h";s=p.read_text()
+    a="    size_t pending() const;\n"
+    s=rep(s,a,a+"    // Jobs ever taken and finished: what is left includes the ones running now.\n    std::atomic<size_t> taken{0}, finished{0};\n")
+    a="    void load();\n"
+    s=rep(s,a,a+"    void add_from(const std::string &path); // a list that came with the package\n")
+    p.write_text(s)
+    p=k/"host/gpu/d3d9_warm.cpp";s=p.read_text()
+    s=rep(s,"        jobs_.push_back(std::move(job));\n","        jobs_.push_back(std::move(job));\n        ++taken;\n")
+    s=rep(s,"        job();\n    }\n","        job();\n        ++self.finished;\n    }\n")
+    a="""void Hints::load() {
+    if (profile_.empty())
+        return;
+    std::ifstream file(profile_ + "/d3d9-warm.txt", std::ios::binary);
+"""
+    s=rep(s,a,"""void Hints::load() {
+    if (!profile_.empty())
+        add_from(profile_ + "/d3d9-warm.txt");
+}
+void Hints::add_from(const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+""")
+    p.write_text(s)
+def backend(k):
+    p=k/"host/gpu/d3d9_backend.h";s=p.read_text()
+    a="    virtual void shader_created(uint64_t, const d9sh::Program &) {}\n"
+    s=rep(s,a,a+"    // Effects being built ahead of their first use. Any thread.\n    virtual void building(size_t *done, size_t *total) { *done = *total = 0; }\n")
+    p.write_text(s)
+    p=k/"host/gpu/metal/d3d9_metal.mm";s=p.read_text()
+    s=rep(s,"std::make_unique<d9warm::Pool>(2);\n            warm_hints_.load();","std::make_unique<d9warm::Pool>(std::clamp(std::thread::hardware_concurrency(), 2u, 6u) - 1);\n            warm_hints_.load();\n            load_brought_hints();")
+    s=rep(s,'d9warm::Hints warm_hints_{recomp_env("PROFILE_DIR") ? recomp_env("PROFILE_DIR") : ""};',
+      '''d9warm::Hints warm_hints_{recomp_env("EFFECTS_DIR")   ? recomp_env("EFFECTS_DIR")
+                              : recomp_env("PROFILE_DIR") ? recomp_env("PROFILE_DIR")
+                                                          : ""};''')
+    a="    bool ok() const {\n        return utility_ != nil;\n"
+    s=rep(s,a,"""    void building(size_t *done, size_t *total) override {
+        *total = warm_pool_ ? warm_pool_->taken.load() : 0;
+        *done = warm_pool_ ? std::min(*total, warm_pool_->finished.load()) : 0;
+    }
+    void load_brought_hints() {
+        if (NSString *path = [NSBundle.mainBundle pathForResource:@"effects" ofType:@"txt"])
+            warm_hints_.add_from(path.UTF8String);
+        fprintf(stderr, "SSSS_EFFECTS known shaders=%zu combinations=%zu\\n", warm_hints_.shaders().size(),
+                warm_hints_.pipelines().size());
+    }
+"""+a)
+    a="            case MTLPixelFormatRGBA16Unorm:\n            case MTLPixelFormatR16Float:\n"
+    s=rep(s,a,"""            case MTLPixelFormatRGBA8Unorm:
+            case MTLPixelFormatR16Unorm:
+            case MTLPixelFormatRG16Unorm:
+            case MTLPixelFormatRG16Float:
+            case MTLPixelFormatRG32Float:
+"""+a)
+    p.write_text(s)
+def hold(k):
+    p=k/"host/gpu/d3d9_host.cpp";s=p.read_text()
+    a="void host_d9_present(uint32_t backbuffer, uint32_t width, uint32_t height) {\n"
+    s=rep(s,a,"""#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+extern "C" void ssss_effects_screen(size_t done, size_t total); // total 0 takes it away
+#else
+static void ssss_effects_screen(size_t, size_t) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+#endif
+// The game has made its shaders and is about to show its first picture. Build them now,
+// behind a progress bar, rather than in the middle of a fight.
+template <class T> static void build_effects_first(T *t) {
+    t->sync([] {}); // the render thread has seen every shader
+    const uint64_t from = os_monotonic_ns();
+    size_t done = 0, total = 0;
+    for (;;) {
+        backend()->building(&done, &total);
+        const uint64_t ms = (os_monotonic_ns() - from) / 1000000;
+        if (done >= total || ms > 240000)
+            break;
+        if (ms < 400)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10)); // too short to be worth a screen
+        else
+            ssss_effects_screen(done, total);
+    }
+    ssss_effects_screen(0, 0);
+    fprintf(stderr, "SSSS_EFFECTS_READY built=%zu of %zu ms=%llu\\n", done, total,
+            (unsigned long long)((os_monotonic_ns() - from) / 1000000));
+}
+"""+a)
+    a="    const uint64_t t0 = os_monotonic_ns();\n    // The earlier phase of an in-run A/B (PRESENT)"
+    s=rep(s,a,"    static bool effects_built = false;\n    if (!effects_built) {\n        effects_built = true;\n        build_effects_first(t);\n    }\n"+a)
+    if "#include <chrono>" not in s:s="#include <chrono>\n"+s
+    if "#include <thread>" not in s:s="#include <thread>\n"+s
+    p.write_text(s)
+    p=k/"host/sdl/main.cpp";s=p.read_text()
+    a='    os_setenv("RECOMP_SSSS_MODE",modes[mode]);\n'
+    s=rep(s,a,a+'    os_setenv("RECOMP_EFFECTS_DIR",host_layout().profile_dir.c_str());\n')
+    p.write_text(s)
+def screen(k):
+    p=k/"host/sdl/platform_ui_ios.mm";s=p.read_text()
+    a="// Only the window owned by this SDL host, on the UI thread. Do not alter\n"
+    s=rep(s,a,r'''// The bar over the launch picture while the game's effects are built.
+static void effects_screen(size_t done, size_t total) {
+    static UIView *card;
+    static UIView *bar;
+    static UILabel *count;
+    static constexpr CGFloat width = 320;
+    if (!total) {
+        UIView *old = card;
+        card = bar = nil;
+        count = nil;
+        [UIView animateWithDuration:0.25 animations:^{ old.alpha = 0; }
+                         completion:^(BOOL) { [old removeFromSuperview]; }];
+        return;
+    }
+    if (!card) {
+        int n = 0;
+        SDL_Window **windows = SDL_GetWindows(&n);
+        UIWindow *window = n ? (__bridge UIWindow *)SDL_GetPointerProperty(
+            SDL_GetWindowProperties(windows[0]), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr) : nil;
+        SDL_free(windows);
+        UIView *view = window.rootViewController.view;
+        if (!view)
+            return;
+        UIColor *gold = [UIColor colorWithRed:1 green:0.80 blue:0.42 alpha:1];
+        card = [[UIView alloc] initWithFrame:CGRectMake((view.bounds.size.width - width) / 2,
+                                                        view.bounds.size.height - 96, width, 64)];
+        card.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                                UIViewAutoresizingFlexibleTopMargin;
+        card.userInteractionEnabled = NO;
+        card.backgroundColor = [UIColor colorWithRed:0.03 green:0.03 blue:0.10 alpha:0.78];
+        card.layer.cornerRadius = 14;
+        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 8, width - 90, 20)];
+        title.text = @"Preparando os efeitos do jogo";
+        title.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        title.textColor = gold;
+        count = [[UILabel alloc] initWithFrame:CGRectMake(width - 74, 8, 58, 20)];
+        count.textAlignment = NSTextAlignmentRight;
+        count.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightSemibold];
+        count.textColor = UIColor.whiteColor;
+        UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 27, width - 32, 16)];
+        note.text = @"Só demora na primeira vez de cada versão";
+        note.font = [UIFont systemFontOfSize:11];
+        note.textColor = [UIColor colorWithWhite:1 alpha:0.7];
+        UIView *track = [[UIView alloc] initWithFrame:CGRectMake(16, 49, width - 32, 4)];
+        track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
+        track.layer.cornerRadius = 2;
+        bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 4)];
+        bar.backgroundColor = gold;
+        bar.layer.cornerRadius = 2;
+        [track addSubview:bar];
+        for (UIView *part in @[ title, count, note, track ])
+            [card addSubview:part];
+        [view addSubview:card];
+    }
+    const CGFloat part = CGFloat(done) / CGFloat(total);
+    bar.frame = CGRectMake(0, 0, (width - 32) * part, 4);
+    count.text = [NSString stringWithFormat:@"%d%%", int(part * 100)];
+}
+// The game's main thread is also the one that owns the screen: let it breathe here.
+extern "C" void ssss_effects_screen(size_t done, size_t total) {
+    if (NSThread.isMainThread) {
+        effects_screen(done, total);
+        if (total)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ effects_screen(done, total); });
+    if (total)
+        usleep(50000);
+}
+
+'''+a)
+    if "#include <unistd.h>" not in s:s="#include <unistd.h>\n"+s
+    p.write_text(s)
+def kit(k):
+    warm(k);backend(k);hold(k);screen(k)
+    print("SSSS_EFFECTS_FIRST_READY built before the first picture, remembered on the phone",flush=True)
