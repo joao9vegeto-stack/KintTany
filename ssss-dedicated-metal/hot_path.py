@@ -104,6 +104,9 @@ def native(root):
     hot=set(json.loads(hot_marker.read_text())["addresses"]) if hot_marker.exists() else set()
     if not hot<=set(addrs):raise RuntimeError("hot registry override outside native inventory")
     def symbol(a):return f"SSSS_HOT_{a:08X}" if a in hot else f"SSSS_X87_{a:08X}" if a in overrides else f"L_{a:08X}"''')
+    # The stand-alone syntax check lacks the arena size that CMake defines.
+    c='"-std=c++20","-fsyntax-only",'
+    t=rep(t,c,c+'"-DGUEST_SIZE=0x20000000u",')
     compile(t,str(p),"exec");p.write_text(t)
     p=h/"aot_bridge.c";p.write_text(bridge(p.read_text()))
     p=h/"host_bridge.cpp";p.write_text(host(p.read_text()))
