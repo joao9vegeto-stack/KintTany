@@ -17,9 +17,14 @@ static void ssss_source_trace(X86*c, ComObj*tex,unsigned phase,uint32_t src=0){
     if(!src)return;
     // #EMB entries are relative to their own offset. Only accept an
     // entry whose offset resolves exactly to this DDS, including size.
-    for(uint32_t back=32;back<=0x1000000u&&back+65536u<=src;back+=16){
-        uint32_t base=src-back;
-        if(rd32(base)!=0x424d4523u)continue;
+    // The portrait pack alone exceeds 16 MiB. Its entries share one container,
+    // so try the previous one before searching again.
+    static uint32_t container=0;
+    for(uint32_t step=16;step<=0x4000000u&&step+65536u<=src;step+=16){
+        uint32_t base=src-step;
+        if(step==16){if(!container||container>=src||src-container>0x4000000u)continue;base=container;}
+        const uint32_t back=src-base;
+        if(back<32||rd32(base)!=0x424d4523u)continue;
         uint32_t n=rd32(base+12),table=rd32(base+24),names=rd32(base+28);
         if(!n||n>4096||table>=back||table+8*n>back)continue;
         for(uint32_t i=0;i<n;++i){
@@ -34,7 +39,7 @@ static void ssss_source_trace(X86*c, ComObj*tex,unsigned phase,uint32_t src=0){
                     fprintf(stderr," name=%s",label);
                 }
             }
-            fputc('\n',stderr);return;
+            fputc('\n',stderr);container=base;return;
         }
     }
 #else

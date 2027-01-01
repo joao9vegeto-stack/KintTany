@@ -1,0 +1,131 @@
+// Workers created by _beginthreadex must really run beside the baton holder,
+// and every shim they reach must stay correct. Guest code is stood in for by a
+// registered module, so this needs no original image.
+#include "../imports.h"
+#include "../loader.h"
+#include "../memory.h"
+#include "../win32.h"
+#include "../../platform/os.h"
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+extern "C" int ssss_import_plain(X86*,uint32_t);
+extern "C" int ssss_import_free(X86*,uint32_t);
+static int checks;
+static std::atomic<int> failures{0};
+#define CHECK(x) do{++checks;if(!(x)){++failures;std::fprintf(stderr,"%d: %s\n",__LINE__,#x);}}while(0)
+#define WORKER(x) do{if(!(x)){++failures;std::fprintf(stderr,"worker %d: %s\n",__LINE__,#x);}}while(0)
+static constexpr uint32_t BASE=0x02000000u;
+static constexpr int THREADS=6,ROUNDS=4000;
+static std::atomic<int> alone{0},inside{0},peak{0};
+static std::atomic<bool> release{false};
+static uint32_t section,counter,event;
+static uint32_t enter,leave,set,copy,rnd,seed,root,lg,err; // the loader binds these before any worker
+static uint32_t shim(const char*dll,const char*name){return imports_resolve(dll,name);}
+// The same order as the native bridge: plain, then baton-free, then ordinary.
+static uint32_t call(X86*c,uint32_t target,std::initializer_list<uint32_t> args,bool cdecl=false){
+    const uint32_t esp=c->r[R_ESP];
+    uint32_t sp=esp-4u*uint32_t(args.size());
+    uint32_t at=sp;for(uint32_t a:args){wr32(at,a);at+=4;}
+    sp-=4;wr32(sp,0x1234);c->r[R_ESP]=sp;
+    const bool free=sched_free_running();
+    if(!(ssss_import_plain(c,target)||(free&&ssss_import_free(c,target))))
+        WORKER(imports_dispatch(c,target));
+    WORKER(c->eip==0x1234&&c->r[R_ESP]==(cdecl?sp+4:esp));
+    c->r[R_ESP]=esp;
+    return c->r[R_EAX];
+}
+static void finish(X86*c,uint32_t value){c->r[R_EAX]=value;c->eip=rd32(c->r[R_ESP]);c->r[R_ESP]+=4;}
+// Progresses only if it runs while the main thread keeps the baton.
+static void beside(X86*c){
+    WORKER(sched_free_running()&&!sched_holds_baton());
+    alone.store(1);
+    while(!release.load())os_sleep_us(50);
+    finish(c,7);
+}
+static void busy(X86*c){
+    const uint32_t id=rd32(c->r[R_ESP]+4),buf=c->r[R_ESP]-4096;
+    c->r[R_ESP]-=8192;
+    call(c,seed,{id},true);
+    uint32_t state=id;
+    for(int i=0;i<ROUNDS;++i){
+        const int now=inside.fetch_add(1)+1;
+        int old=peak.load();while(now>old&&!peak.compare_exchange_weak(old,now));
+        for(int j=0;j<64;++j)wr8(buf+j,uint8_t(id+i+j));
+        call(c,copy,{buf+128,buf,64},true);
+        WORKER(!std::memcmp(gm_ptr(buf),gm_ptr(buf+128),64));
+        state=state*214013u+2531011u;
+        WORKER(call(c,rnd,{},true)==((state>>16)&32767));
+        double x=double(i);uint64_t bits;std::memcpy(&bits,&x,8);
+        call(c,root,{uint32_t(bits),uint32_t(bits>>32)},true);
+        WORKER(std::fabs(fpop(c)-std::sqrt(x))<1e-12);
+        inside.fetch_sub(1);
+        call(c,enter,{section});
+        wr32(counter,rd32(counter)+1);
+        call(c,leave,{section});
+        if(i%256==0){
+            call(c,lg,{0,0},true);                 // a pole: takes the baton for errno
+            fpop(c);
+            WORKER(rd32(call(c,err,{},true))==34);
+            call(c,set,{event});
+            WORKER(sched_free_running());          // and runs free again
+        }
+    }
+    c->r[R_ESP]+=8192;
+    finish(c,id);
+}
+int main(){
+    setenv("RECOMP_SCHED","parallel",1);
+    mem_init();imports_init();win32_init(".");
+    X86*c=loader_context();loader_init_context(c);sched_set_guest_thread(true);
+    enter=shim("kernel32.dll","EnterCriticalSection");leave=shim("kernel32.dll","LeaveCriticalSection");
+    set=shim("kernel32.dll","SetEvent");copy=shim("msvcr100.dll","memcpy");rnd=shim("msvcr100.dll","rand");
+    seed=shim("msvcr100.dll","srand");root=shim("msvcr100.dll","sqrt");lg=shim("msvcr100.dll","log10");
+    err=shim("msvcr100.dll","_errno");
+    static const uint32_t entries[]={BASE+0x1000,BASE+0x2000};
+    static void(*const fns[])(X86*)={beside,busy};
+    static RecompHookFn hooks[2]{};static uint8_t hooked[2]{};
+    static RecompModule module{};
+    module.name="test.dll";module.base=BASE;module.end=BASE+0x10000;
+    module.func_addrs=entries;module.func_count=2;module.base_ptrs=fns;
+    module.hook_ptrs=hooks;module.hooked=hooked;
+    recomp_module_register(&module);
+    auto begin=[&](uint32_t rva,uint32_t arg){
+        const uint32_t args[]={0,0,BASE+rva,arg,0,0};
+        return guest_call(c,shim("msvcr100.dll","_beginthreadex"),args,6);
+    };
+    auto kernel=[&](const char*n,std::initializer_list<uint32_t> a){
+        return guest_call(c,shim("kernel32.dll",n),a.begin(),int(a.size()));
+    };
+    const uint32_t cell=heap_alloc(256,true);section=cell;counter=cell+64;
+    kernel("InitializeCriticalSection",{section});
+    event=kernel("CreateEventA",{0,1,0,0});
+
+    uint32_t h=begin(0x1000,0);CHECK(h);
+    for(int i=0;i<2000&&!alone.load();++i)recomp_backedge_poll(),os_sleep_us(100);
+    CHECK(alone.load()==1);
+    CHECK(sched_holds_baton());
+    release.store(true);
+    CHECK(kernel("WaitForSingleObject",{h,4000})==0);
+    CHECK(kernel("GetExitCodeThread",{h,cell+128})&&rd32(cell+128)==7);
+
+    const uint32_t many=cell+160;
+    for(uint32_t i=0;i<THREADS;++i){const uint32_t t=begin(0x2000,100+i);CHECK(t);wr32(many+4*i,t);}
+    for(int i=0;i<200;++i){ // the main thread keeps calling shims beside them
+        kernel("GetTickCount",{});
+        kernel("EnterCriticalSection",{section});
+        kernel("LeaveCriticalSection",{section});
+    }
+    CHECK(kernel("WaitForMultipleObjects",{THREADS,many,1,20000})==0);
+    CHECK(rd32(counter)==uint32_t(THREADS*ROUNDS));
+    CHECK(kernel("WaitForSingleObject",{event,0})==0);
+    for(uint32_t i=0;i<THREADS;++i)
+        CHECK(kernel("GetExitCodeThread",{rd32(many+4*i),cell+128})&&rd32(cell+128)==100+i);
+    CHECK(inside.load()==0&&peak.load()>=2);
+    sched_set_guest_thread(false);
+    std::printf("SSSS_PARALLEL_RUNTIME %d %d peak=%d\n",checks,failures.load(),peak.load());
+    return failures?1:0;
+}
