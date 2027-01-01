@@ -70,8 +70,6 @@ def main():
             for file in ("first-frame.json","first-frame-metal.log","first-frame-differential.json","first-frame-differential.log"):
                 p=pathlib.Path("build-ssss-host")/file
                 if p.is_file():z.write(p,file)
-            hud=source.parent/"hud-selection.txt"
-            if hud.is_file():z.write(hud,hud.name)
         if not count:raise RuntimeError("No valid complete GPU images")
         digest=sha(archive)
         cred=service_account.Credentials.from_service_account_info(

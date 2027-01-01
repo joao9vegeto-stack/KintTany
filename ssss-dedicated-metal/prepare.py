@@ -224,18 +224,6 @@ def fault_contract():
             print(f'SSSS_FAULT_X86_ENTRY {va:08x}',file=f)
             for ins in md.disasm(pe.get_data(va-base,2048),va,count=512):
                 print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f)
-    # Battle HUD construction, for the portrait selection review. Stays on the
-    # runner; only the private visual audit carries it, never a public artifact.
-    hud=Path(os.environ['RUNNER_TEMP'])/'ssss-host/hud-selection.txt'
-    with hud.open('w') as f:
-        for lo,hi in ((0x403000,0x405800),(0x417000,0x418800),(0x444000,0x445000),(0x450000,0x450800),
-                      (0x461000,0x461800),(0x48e000,0x48e800),(0x4ab000,0x4ab800),(0x5f4000,0x5fc000),(0x6ec000,0x6f8000)):
-            raw=pe.get_data(lo-base,hi-lo);at=0
-            while at<len(raw):
-                start=at
-                for ins in md.disasm(raw[at:],lo+at):
-                    print(f'{ins.address:08x} {ins.mnemonic} {ins.op_str}',file=f);at=ins.address+ins.size-lo
-                if at==start:print(f'{lo+at:08x} db {raw[at]:02x}',file=f);at+=1
     print('SSSS_FAULT_IMPORT_RETURN_AND_X86_DIAGNOSTICS_READY',flush=True)
 
 def local_storage(k):

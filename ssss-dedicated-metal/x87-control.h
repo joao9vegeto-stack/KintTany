@@ -6,6 +6,10 @@
  * This corrects integer conversion of existing double values, not ext80. */
 static inline uint16_t ssss_cw(const CPU*c){return (uint16_t)((c->fpu_sw>>16)^0x037fu);}
 static inline void ssss_set_cw(CPU*c,uint16_t v){c->fpu_sw=(c->fpu_sw&0xffffu)|((uint32_t)(v^0x037fu)<<16);}
+/* Precision control 00 is single. Rounding one double add, subtract,
+ * multiply, divide or square root of single operands to float yields the
+ * correctly rounded single result. Other settings keep double. */
+static inline double ssss_pc(const CPU*c,double x){return (ssss_cw(c)&0x0300u)?x:(double)(float)x;}
 static inline double ssss_round_x87(double x,unsigned mode){
     if(!isfinite(x)||x==0.0)return x;
     if(mode==1)return floor(x);
