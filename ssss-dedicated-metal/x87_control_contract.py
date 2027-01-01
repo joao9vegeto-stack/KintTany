@@ -5,7 +5,18 @@ H=Path(__file__).resolve().parent
 def rep(s,a,b):
     if s.count(a)!=1:raise RuntimeError("X87/geometry seam changed: "+a[:150])
     return s.replace(a,b,1)
+def precision(k):
+    """Direct3D 9 selects single x87 precision on the thread that creates a
+    device, unless the game asks to preserve its floating-point state."""
+    p=k/"dx/d3d9.cpp";s=p.read_text()
+    s=rep(s,"        c->fpu_cw = uint16_t(c->fpu_cw | 0x3fu);\n",
+        "        c->fpu_cw = uint16_t((c->fpu_cw | 0x3fu) & ~0x0300u);\n")
+    p.write_text(s)
+    # The kit's own test recorded the omission; expect Direct3D's result.
+    p=k/"dx/tests/d3d9_device_tests.cpp";s=p.read_text()
+    p.write_text(rep(s,"(behavior & 2 ? 0x0360 : 0x037f)","(behavior & 2 ? 0x0360 : 0x007f)"))
 def kit(k):
+    precision(k)
     p=k/"host/gpu/metal/d3d9_metal.mm";s=p.read_text()
     # Actual first indexed vertex/stream data and WVP registers; bounded,
     # CI-only. This is not a synthesized geometry or altered shader.

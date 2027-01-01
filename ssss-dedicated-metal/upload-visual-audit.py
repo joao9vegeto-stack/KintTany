@@ -6,9 +6,9 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1IeEE6wsqDuhRVZQtrA93N2zHzTFXiIUg"
+DEST="1JDKNBq5eeyeIgO4lSn8WWh2IAxDaZISX"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
-PENDING="SSSS2iOS-build50-visual-audit.pending"
+PENDING="SSSS2iOS-build57-visual-audit.pending"
 def sha(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def main():
@@ -29,19 +29,20 @@ def main():
                             im.load();im=im.convert("RGB")
                         if im.width>640 or im.height>640:continue
                     except OSError:continue
-                    jpg=d/(f.stem+".jpg");im.save(jpg,quality=92)
+                    jpg=d/(f.stem+".jpg");im.save(jpg,quality=80)
                     z.write(jpg,f"attempt-{i}/{jpg.name}");count+=1
                     im.thumbnail((320,180))
                     imgs.append((f.stem,im))
                 # Generated shaders and actual readback evidence remain private.
-                budget=24*1024*1024
+                # Keep the archive below 10 MB so that it can be reviewed from Drive.
+                budget=1024*1024
                 for shader in sorted((group/"shaders").glob("*.msl")):
                     size=shader.stat().st_size
                     if size<=0 or size>budget:continue
                     z.write(shader,f"attempt-{i}/shaders/{shader.name}");budget-=size
                 # Original game texture previews and DX9 bytecode are private.
                 # Preserve their stable resource IDs, not public artifacts.
-                budget=48*1024*1024
+                budget=3*1024*1024
                 # Prioritize later resource IDs, particularly battle HUD atlases.
                 for f in sorted(group.glob("texture-*.ppm"),key=lambda p:int(p.stem.split("-")[1]),reverse=True)[:1200]:
                     try:
@@ -49,10 +50,10 @@ def main():
                             im.load();im=im.convert("RGB")
                         if im.width>1024 or im.height>1024:continue
                     except OSError:continue
-                    jpg=d/(f.stem+".jpg");im.save(jpg,quality=91)
+                    jpg=d/(f.stem+".jpg");im.save(jpg,quality=80)
                     if jpg.stat().st_size<=budget:
                         z.write(jpg,f"attempt-{i}/textures/{jpg.name}");budget-=jpg.stat().st_size
-                budget=16*1024*1024
+                budget=512*1024
                 for shader in sorted((group/"shaders").glob("*.dx9")):
                     size=shader.stat().st_size
                     if 0<size<=budget:

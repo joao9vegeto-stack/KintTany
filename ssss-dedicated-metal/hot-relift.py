@@ -12,7 +12,7 @@ LIST="hot-functions.txt"
 FLAGS=["-O3","-ffp-contract=off"]
 # Entries the dispatcher or the gates observe by address keep their own body.
 RESERVED={0x0089ab90,0x0089fa20,0x004ad840,0x004fc960,0x009cdc90,0x009e9ac0,0x00c2bfdc,
-          0x00c2bef0,0x00c77ab0,0x006f8670,0x00c4b3e0,0x00e79a00,0x00e79a30}
+          0x00c2bef0,0x00c77ab0,0x006f8670,0x00c4b3e0,0x00e79a00,0x00e79a30,0x00e6c5d4}
 def parse(text):
     out=[]
     for line in text.splitlines():
@@ -44,7 +44,7 @@ def rename(body,addr):
     return body.replace(old,f"void SSSS_HOT_{addr:08X}(CPU*restrict c){{",1)
 def apply(recovery):
     import integrate as I
-    from x87_control import control_translate
+    from x87_control import REQUIRED,control_translate
     marker=I.R/"hot-overrides.json"
     if marker.exists():
         want=set(json.loads(marker.read_text())["addresses"])
@@ -66,9 +66,11 @@ def apply(recovery):
                 body,deps=recovery.body(addr)
                 if any(x in body for x in ("AOT_UNSUPPORTED_INSTRUCTION","AOT_INVALID_FALLTHROUGH")) or not deps<=recovery.known:
                     raise ValueError("unverified dependency or unsupported instruction")
+                if addr in REQUIRED and "ssss_pc(" not in body:raise RuntimeError("Hot body lost the frame clock precision")
                 pending.append((addr,rename(body,addr)))
                 # Direct callees of a hot function are usually warm as well.
                 if depth<1:queue+=[(d,depth+1) for d in sorted(deps)]
+            except RuntimeError:raise
             except Exception as e:rejected[f"{addr:08x}"]=str(e)[:160]
             if len(seen)%250==0:print(f"Hot relift {len(seen)} | {len(pending)} bodies",flush=True)
     finally:recovery.lf.translate=original

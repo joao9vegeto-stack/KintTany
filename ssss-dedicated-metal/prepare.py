@@ -377,6 +377,8 @@ def kit(k):
     performance_apply(k)
     from battle_runtime import kit as battle_kit
     battle_kit(k)
+    from parallel_runtime import kit as parallel_kit
+    parallel_kit(k)
     from hot_path import kit as hot_kit
     hot_kit(k)
     # Exercise the repaired production COM vtable in the existing Linux ABI suite.
@@ -387,7 +389,7 @@ def kit(k):
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
     s=rep(s,'    script=R/"first-frame.script";script.write_text("# No input: observe the original boot sequence.\\n")\n','')
-    s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",RECOMP_SSSS_MODE="1",RECOMP_D3D9_SCALE="1",')
+    s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",RECOMP_SSSS_MODE="1",RECOMP_D3D9_SCALE="1",RECOMP_SCHED="parallel",RECOMP_D3D9_FRAMES_AHEAD="1",RECOMP_FREE_RUN_STATS="1",')
     s=rep(s,'[str(binary),"--script",str(script)]','[str(binary),str(I.EXE)]')
     s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False;last_frame=0;loading_reached=False;loading_return_time=None;loading_return_frame=0')
     s=rep(s,'seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))','seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))')
@@ -582,6 +584,8 @@ def probe():
     dispatch_native(ROOT)
     from battle_runtime import native as battle_native
     battle_native(ROOT)
+    from parallel_runtime import native as parallel_native
+    parallel_native(ROOT)
     from hot_path import native as hot_native
     hot_native(ROOT)
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)

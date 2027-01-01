@@ -117,6 +117,22 @@ def native(root):
     # The standalone syntax pass must see the configured arena, as real targets do.
     c='"-DSSSS_PORT_SCHED_POLL=1","-DSSSS_VC10_SCOPED=1",'
     t=rep(t,c,c+'"-DGUEST_SIZE=536870912u",')
+    # A required root counts as linked under whichever body the registry binds.
+    c='    if any(f"_L_{a:08X}" not in nm for a in ('
+    t=rep(t,c,"""    linked=set(re.findall(r"_(?:L|SSSS_HOT|SSSS_X87)_([0-9A-F]{8})\\b",nm))
+    if any(f"{a:08X}" not in linked for a in (""")
+    # Xcode's diagnostics only reached the job log; name them in the summary too.
+    c='"--target","recomp_app","--parallel","3","--","CODE_SIGNING_ALLOWED=NO"],cwd=K)'
+    i=t.index(c);j=t.rindex("    run([",0,i)
+    if t.count(c)!=1:raise RuntimeError("iOS link seam changed")
+    call=t[j+len("    run("):i]+c[:-len(",cwd=K)")]
+    t=t[:j]+"""    log=O/"first-frame-ios-link.log"
+    with log.open("w") as f:code=subprocess.run("""+call+""",cwd=K,stdout=f,stderr=subprocess.STDOUT).returncode
+    text=log.read_text(errors="replace");print(text[-20000:],flush=True)
+    if code:
+        bad=[x for x in text.splitlines() if re.search(r"error:|Undefined symbol|ld:|duplicate symbol",x)]
+        raise RuntimeError("iOS link failed: "+" | ".join(dict.fromkeys(bad))[:2400])
+"""+t[i+len(c)+1:]
     compile(t,str(p),"exec");p.write_text(t)
     p=h/"aot_bridge.c";p.write_text(bridge(p.read_text()))
     p=h/"host_bridge.cpp";p.write_text(host(p.read_text()))
