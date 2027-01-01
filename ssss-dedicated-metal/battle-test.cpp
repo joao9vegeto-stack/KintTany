@@ -3,13 +3,11 @@
 #include <unordered_map>
 #include <vector>
 #include "intro-audio.h"
-struct ComObj{unsigned id=0,kind=1,rmask=0x35545844,width=2048,height=1024,caps=0;std::vector<uint8_t> blob;};
+struct ComObj{unsigned id=0,kind=1,rmask=0x35545844,width=256,height=256,caps=0;std::vector<uint8_t> blob;};
 static ComObj grid;
 constexpr int K_D3D9TEXTURE=1;
 static ComObj* com_get(unsigned n){return n==grid.id?&grid:nullptr;}
 static uint8_t* resource_bytes(ComObj*p){return p->blob.data();}
-static void com_addref(ComObj*){}
-static void gpu_sync(ComObj*){}
 struct HostD9Draw {
     uint64_t vs_key=0xb8fdd0223c4fd49dull,ps_key=0xfffd2936117f9729ull;
     unsigned primitive=5,primitive_count=2,index_buffer=0,start=0,base_vertex=0;
@@ -18,35 +16,37 @@ struct HostD9Draw {
     const uint8_t *inline_vertices=nullptr,*inline_indices=nullptr;
 };
 #include "battle-hud.inc"
+#include "guest-sort.h"
+#include <random>
 static void test_hud(){
     using namespace ssss_hud;
-    grid.id=8181;
-    observe(&grid,nullptr,0);assert(hash(nullptr,0)==14695981039346656037ull);
-    state().grid=grid.id;
-    uint8_t quad[112]{},tmp[112]{};
-    HostD9Draw d;d.inline_vertices=quad;
-    for(int side=0;side<2;side++){
-        d.sampler_texture[0]=70+side;state().hashes[70+side]=name[side];
-        put(quad,side?801.f:224.f);put(quad+48,.375f);
-        put(quad+24,side?240.f/2048.f:0.f);put(quad+80,get(quad+24)+60.f/2048.f);
-        fix(d,tmp);
-    }
-    end();assert(state().previous==3);
-    for(int side=0;side<2;side++){
-        for(int i=0;i<4;++i){
-            auto p=quad+28*i;
-            put(p,(side?1029.f:121.f)+(i&1)*128.f);
-            put(p+4,1.f+(i>>1)*128.f);
-            put(p+20,(i&1)*.75f);put(p+24,(i>>1)*.75f);
+    grid.id=100;
+    uint8_t q[112]{},before[112];
+    HostD9Draw d;d.inline_vertices=q;d.sampler_texture[0]=100;
+    auto put=[&](int i,float value){memcpy(q+i,&value,4);};
+    put(28,128);put(60,128);put(48,.75f);put(80,.75f);
+    memcpy(before,q,112);
+    state().arena=true;assert(end());
+    state().arena=true;observe(d);assert(!end());
+    assert(!memcmp(before,q,112)&&d.sampler_texture[0]==100&&d.inline_vertices==q);
+    std::mt19937 rng(19);
+    for(unsigned n=2;n<=2048;n+=7){
+        using Pair=std::pair<uint32_t,uint32_t>;
+        std::vector<Pair> ref;
+        std::vector<uint8_t> buf(n*8),tmp(n*8);
+        for(unsigned j=0;j<n;++j){
+            uint32_t k=(rng()%9)*0x30000000u;
+            ref.emplace_back(k,j);
+            memcpy(buf.data()+8*j,&j,4);memcpy(buf.data()+8*j+4,&k,4);
         }
-        d.inline_vertices=quad;d.sampler_texture[0]=90+side;
-        state().hashes[90+side]=face[1-side];fix(d,tmp);assert(d.inline_vertices==quad);
-        state().hashes[90+side]=face[side];fix(d,tmp);
-        assert(d.inline_vertices==tmp&&d.sampler_texture[0]==grid.id);
-        assert(get(tmp+20)==(side?253.f:1.f)/2048.f&&get(tmp+24)==(side?64.f:1.f)/1024.f);
-        assert(get(quad+20)==0.f&&get(quad+24)==0.f);
+        std::sort(ref.begin(),ref.end());
+        ssss_sort(buf.data(),tmp.data(),n);
+        assert(buf==tmp);
+        for(unsigned j=0;j<n;++j){
+            uint32_t id;memcpy(&id,buf.data()+8*j,4);
+            assert(ref[j].second==id&&ref[j].first==ssss_key(buf.data()+8*j));
+        }
     }
-    end();assert(state().previous==0);
 }
 int main(){
     test_hud();

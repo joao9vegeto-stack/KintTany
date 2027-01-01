@@ -1,4 +1,4 @@
-"""Build 49. Apply after the existing device and dispatch overlays."""
+"""Build 50. Apply after the existing device and dispatch overlays."""
 from pathlib import Path
 import shutil
 H=Path(__file__).resolve().parent
@@ -73,14 +73,29 @@ def kit(k):
           '\n        ssss_intro_present(ssss_hud::end(),os_monotonic_ns()-start_present);')
     a='// Uploads every slot the game changed since the GPU last saw it.'
     s=rep(s,a,'#include "battle-hud.inc"\n'+a)
-    a='        host_d9_texture_upload_copy(o->id, r.face, r.level, resource_bytes(s), s->pitch,'
-    s=rep(s,a,'        if(!slot)ssss_hud::observe(o,resource_bytes(s),s->blob.size());\n'+a)
+    trace=(H/"source-trace.inc").read_text().replace('    if(!src)return;', '    if((phase==1||phase==3)&&gpu_on())gpu_sync(tex);\n    if(!src)return;')
+    s=rep(s,'#include "battle-hud.inc"','#include "battle-hud.inc"\n'+trace)
+    a='    uint32_t view_ = d9_api_view(tex, IF_D3DTEXTURE9);'
+    s=rep(s,a,a+'\n    ssss_source_trace(c,tex,0);')
+    a='void Dev_SetTexture(X86 *c) {\n    ComObj *dev = this_device9(c);\n    ComObj *tex = com_this(arg(c, 2));'
+    s=rep(s,a,a+'\n    ssss_source_trace(c,tex,2);')
+    a='    if(info){\n        const uint32_t fields[]={d.w,d.h,1,d.mips,d.fmt,Cube?5u:3u,4};'
+    s=rep(s,a,'    if(!Cube)ssss_source_trace(c,tex,1,src);\n'+a)
+    a='    ssss_surface_unlock(c,texture_level(com_this_arg(c),arg(c,1)));'
+    s=rep(s,a,a+'\n    ssss_source_trace(c,com_this_arg(c),3);')
     a='void d3d9_reset() {'
     s=rep(s,a,a+'\n    ssss_hud::state()=ssss_hud::State{};')
     a='    host_d9_draw(&d);\n    ssss_mark_draw_writes(dev,pl);\n}\n\n// Hands one draw to the CPU'
-    s=rep(s,a,'    uint8_t hud_quad[112];\n    ssss_hud::fix(d,hud_quad);\n'+a)
+    s=rep(s,a,'    ssss_hud::observe(d);\n'+a)
     p.write_text(s)
 
+    p=dx/"d3dx9.cpp"
+    s='#include "../platform/os.h"\n'+p.read_text()
+    a='void Fx_SetTexture(X86 *c) {'
+    s=rep(s,a,(H/"source-trace.inc").read_text()+'\n'+a)
+    a='    ComObj *tex = arg(c, 2) ? com_this(arg(c, 2)) : nullptr;'
+    s=rep(s,a,a+'\n    ssss_source_trace(c,tex,4);')
+    p.write_text(s)
     p=k/"host/gpu/metal/d3d9_metal.mm"
     s=p.read_text()
     # Sprite.vs sends c41.x to t2.x. Its paired pixel shader selects DEF
@@ -148,12 +163,32 @@ def native(root):
     # start above this region; enforce that invariant in the host TU.
     if s.count(a)!=2:raise RuntimeError("import branches changed")
     s=s.replace(a,'    if(a>=0x03000000u&&ssss_host_is_import(a)){')
+    shutil.copyfile(H/"guest-sort.h",p.parent/"guest-sort.h")
+    a="void dispatch(CPU*c,uint32_t a){"
+    s=rep(s,a,'#include "guest-sort.h"\n'+a)
+    a="    case 0x004fc960u:"
+    s=rep(s,a,"    case 0x004ad840u: if(ssss_sort_call(c,a))return;break;\n"+a)
+    # On Darwin, each separate TLS symbol requires a TLV resolver.
+    a="static _Thread_local uint32_t ssss_dispatch_slots[SSSS_DISPATCH_SLOTS];"
+    s=rep(s,"typedef struct {uint32_t target,esp,ecx,fs;} SsssFaultRecord;\nstatic _Thread_local SsssFaultRecord ssss_fault_ring[32];\nstatic _Thread_local uint32_t ssss_fault_seq;","")
+    s=rep(s,a,"""typedef struct {uint32_t target,esp,ecx,fs;} SsssFaultRecord;
+static _Thread_local struct {
+    uint32_t seq;
+    SsssFaultRecord ring[32];
+    uint32_t slots[SSSS_DISPATCH_SLOTS];
+} ssss_tls;
+#define ssss_fault_seq ssss_tls.seq
+#define ssss_fault_ring ssss_tls.ring
+#define ssss_dispatch_slots ssss_tls.slots""")
     p.write_text(s)
     p=root/"ssss-host/host_bridge.cpp";s=p.read_text()
     s=rep(s,'       (++native_polls&63u)!=0||!sched_is_guest_thread())return;',
           '       !sched_is_guest_thread())return;\n    native_polls+=64;')
     a='extern "C" int ssss_host_is_import(uint32_t a){'
     s=rep(s,a,'static_assert(GUEST_SHIM_BASE>=0x03000000u,"native import fast path overlaps trampoline layout");\n'+a)
+    # Keep a stable value copy in the diagnostic ring, without printf formatting per import.
+    a='const char*n=imports_describe(target);snprintf(r.name,sizeof r.name,"%s",n?n:"unknown");'
+    s=rep(s,a,'const char*n=imports_describe(target);if(!n)n="unknown";size_t len=strnlen(n,sizeof(r.name)-1);memcpy(r.name,n,len);r.name[len]=0;')
     # Counts are sampled dispatch arrivals, no longer exact eligible calls.
     s=rep(s,'fs=%08x calls=%llu','fs=%08x estimated_calls=%llu')
     p.write_text(s)
