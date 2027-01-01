@@ -101,10 +101,10 @@ def launcher(k):
     s=rep(s,a,"""        int patience = busy ? 50 : 250;
         if (presenter.sky && !away) {
             // 60 a second while something answers the finger, 30 for the sky alone, and
-            // 10 once nobody has touched it for a while: a launcher must not heat a phone.
+            // 20 once nobody has touched it for a while: a launcher must not heat a phone.
             const uint64_t now = SDL_GetTicksNS();
             const float idle = seconds(active);
-            const uint64_t step = (idle < 1.5f ? 16 : idle < 45 ? 33 : 100) * 1000000ull;
+            const uint64_t step = (idle < 1.5f ? 16 : idle < 45 ? 33 : 50) * 1000000ull;
             patience = frame_at + step > now ? int((frame_at + step - now) / 1000000) : 0;
         }
         if (SDL_WaitEventTimeout(&e, patience)) {
@@ -168,6 +168,7 @@ def launcher(k):
     s=rep(s,"""            presenter.show(canvas);
             fprintf(stderr,"SSSS_LAUNCH_CARD landscape=%dx%d text=%d scale=%d\\n",pw,ph,tw,scale);""","""            presenter.show(canvas);
             if (presenter.sky) { // the light of the launch settles into the sky it opened
+                look.ui[3] = 1; // the emblem, whatever the sky was doing
                 const uint64_t from = SDL_GetTicksNS();
                 for (float t = 0; t < 1;) {
                     t = std::min(1.f, seconds(from) / .45f);

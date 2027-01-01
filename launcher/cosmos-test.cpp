@@ -33,6 +33,7 @@ static float fract(float a) { return a - std::floor(a); }
 static float3 fract(float3 a) { return float3{fract(a.x), fract(a.y), fract(a.z)}; }
 static float mix(float a, float b, float t) { return a + (b - a) * t; }
 static float3 mix(float3 a, float3 b, float t) { return a + (b - a) * t; }
+static float sqrt(float a) { return std::sqrt(a); }
 static float exp(float a) { return std::exp(a); }
 static float sin(float a) { return std::sin(a); }
 static float smoothstep(float a, float b, float x) { const float t = clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
@@ -78,8 +79,8 @@ int main(int argc, char **argv) {
             for (size_t i = 0; i < ui.px.size(); ++i) ui.px[i] = float4{raw[i * 4] / 255.f, raw[i * 4 + 1] / 255.f, raw[i * 4 + 2] / 255.f, raw[i * 4 + 3] / 255.f};
         }
         const bool wide = w > h;
-        const CosmosParams u{{float(w), float(h), float(atof(argv[3])), float(atof(argv[4]))}, {.5f, .62f, touch, launch}, {1, 0, 1, 0},
-                             {wide ? .74f : .5f, wide ? .5f : .345f, wide ? .36f : .185f, 0}};
+        const CosmosParams u{{float(w), float(h), float(atof(argv[3])), float(atof(argv[4]))}, {.5f, .62f, touch, launch}, {1, 0, 1, getenv("KEEP") ? 1.f : 0.f},
+                             {wide ? .74f : .5f, wide ? .5f : .4f, wide ? .36f : .19f, 0}};
         std::ofstream o(argv[8], std::ios::binary);
         o << "P6\n" << w << " " << h << "\n255\n";
         for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
