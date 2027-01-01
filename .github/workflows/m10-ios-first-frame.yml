@@ -30,6 +30,8 @@ jobs:
   # lift. Prova o que os builds antigos so presumiam -- o app linka para iPhone,
   # shaders do guest traduzem, Metal desenha, e a camada UIKit mostra o quadro.
   host:
+    needs: build        # runners macOS sao poucos: o IPA vai primeiro
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
