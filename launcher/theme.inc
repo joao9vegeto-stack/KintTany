@@ -401,7 +401,7 @@ void Launcher::draw(Canvas &c, int) {
         if (b.id == kRate0) caption("IMAGENS POR SEGUNDO");
         if (screen_ == Screen::Settings && b.id == kBack) {
             const char *tip =
-                cosmos_fps_ == 2 ? "120: o app cria imagens entre as do jogo. A velocidade do jogo não muda e os comandos respondem um pouco depois."
+                cosmos_fps_ == 2 ? "120: cada imagem do jogo aparece na hora, e o app prevê a seguinte para o movimento ficar mais liso. Os comandos respondem como em 60."
                 : cosmos_fps_ == 0 ? "30: metade das imagens, na mesma velocidade. É o modo que menos esquenta o aparelho."
                 : cosmos_resolution_ >= 3 ? "Acima de 1080p a imagem fica mais nítida, mas o aparelho esquenta mais e pode perder velocidade."
                 : cosmos_resolution_ <= 1 ? "720p ou menos alivia a GPU. Use se o aparelho esquentar em partidas longas."
@@ -545,7 +545,7 @@ void Launcher::draw_session(paint::Paint &p, float x, float y, float W, float u)
     const Fact facts[] = {
         {std::to_string(s.steady) + "%", "no ritmo certo", s.steady >= 90 ? good : s.steady >= 60 ? warm : bad},
         {std::to_string(s.hitches), s.hitches == 1 ? "travada" : "travadas", s.hitches == 0 ? good : s.hitches < 10 ? warm : bad},
-        {decimal(s.worst / 1000, 2) + " s", "pior travada", s.worst < 200 ? good : s.worst < 500 ? warm : bad},
+        {decimal(s.worst / 1000, 2) + " s", "maior pausa", s.worst < 120 ? good : s.worst < 500 ? warm : bad},
         {heats[s.heat], "temperatura", tint[s.heat]}};
     for (int i = 0; i < 4; ++i) {
         const float cw = iw / 4, cx = in + cw * i;
@@ -554,10 +554,10 @@ void Launcher::draw_session(paint::Paint &p, float x, float y, float W, float u)
     }
     const std::string advice =
         s.heat >= 2 ? "O aparelho esquentou, e aí ele mesmo reduz a velocidade. Tente 720p, ou 30 FPS, e jogue sem carregar."
-        : s.average >= goal * .93f && s.hitches < 10 ? "Partida estável. Se quiser, dá para tentar uma resolução maior."
+        : s.average >= goal * .93f && s.steady >= 90 && s.hitches < 10 ? "Partida estável. Se quiser, dá para tentar uma resolução maior."
         : s.hitches >= 10 ? "Houve travadas. O log da partida mostra onde: envie para quem cuida do app."
-        : s.mode > 2 ? "O jogo ficou abaixo da velocidade certa. Em 1080p ou menos ele deve correr melhor."
-                     : "O jogo ficou abaixo da velocidade certa. O log da partida mostra o motivo.";
+        : s.mode > 1 ? "Em parte da partida o aparelho não deu conta e o jogo andou mais devagar que o certo. Uma resolução menor deixa o ritmo mais constante."
+                     : "Em parte da partida o jogo andou mais devagar que o certo. O log da partida mostra onde: envie para quem cuida do app.";
     flow(p, in, y + 252 * u, iw, 13 * u, advice, pearl, Face::Body, Align::Left, 5);
 }
 

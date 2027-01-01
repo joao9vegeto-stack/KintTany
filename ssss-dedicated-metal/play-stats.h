@@ -26,10 +26,8 @@ class PlayStats {
                 bucket_seconds_ += gap;
                 ++frames_;
                 ++bucket_frames_;
-                if (gap > kHitch) {
-                    ++hitches_;
-                    worst_ = std::max(worst_, gap);
-                }
+                worst_ = std::max(worst_, gap);
+                hitches_ += gap > kHitch;
             }
             if (bucket_seconds_ >= step_)
                 close_bucket();

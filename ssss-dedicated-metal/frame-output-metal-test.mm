@@ -60,6 +60,8 @@ int main(int argc, char **argv) {
         const double made = psnr(o, b), mixed = psnr(fade, b);
         printf("generated %.2f dB, cross-fade %.2f dB, GPU %.2f ms on %s\n", made, mixed, both, device.name.UTF8String);
         check(made > mixed + 5, "the generated picture beats a cross-fade");
+        const auto later = scene(1.5f); const auto on = make(ta, tc, 1.5f, 0, out); const double ahead = psnr(on, later), again = psnr(c, later);
+        printf("ahead %.2f dB, newest repeated %.2f dB, GPU %.2f ms\n", ahead, again, ms); check(ahead > again + 4, "the picture ahead beats showing the newest twice");
         int bar = 0; for (int y = 64; y < 86; ++y) for (int x = 210; x < 2390; ++x) for (int k = 0; k < 3; ++k) { const size_t i = (size_t(y) * W + x) * 4 + k; bar += std::abs(o[i] - b[i]) > 3; }
         printf("changed values in the fixed bar: %d\n", bar); check(bar == 0, "the fixed bar stays exact");
         check(psnr(make(ta, tz, .4f, 0, out), a) > 50, "a cut keeps the older scene"); check(psnr(make(ta, tz, .6f, 0, out), z) > 50, "then shows the new one");
@@ -79,12 +81,24 @@ int main(int argc, char **argv) {
             check(sky != nil, "the launcher sky compiles");
             if (sky) {
                 const std::vector<uint8_t> empty(a.size(), 0); id<MTLTexture> page = texture(MTLPixelFormatBGRA8Unorm, &empty);
-                const float look[16] = {float(W), float(H), 12.5f, 0, .5f, .5f, 99, 0, 1, 0, 1, 0, .5f, .4f, .2f, 0};
+                float look[16] = {float(W), float(H), 12.5f, 0, .5f, .5f, 99, 0, 1, 0, 1, 0, .5f, .4f, .2f, 1};
+                MTLTextureDescriptor *less = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W / 6 height:H / 6 mipmapped:NO];
+                less.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget; less.storageMode = MTLStorageModePrivate;
+                id<MTLTexture> gas = [device newTextureWithDescriptor:less];
                 MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                pass.colorAttachments[0].texture = out; pass.colorAttachments[0].loadAction = MTLLoadActionDontCare; pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                id<MTLCommandBuffer> cb = [queue commandBuffer]; id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
-                [e setRenderPipelineState:sky]; [e setFragmentBytes:look length:sizeof look atIndex:0]; [e setFragmentTexture:page atIndex:0];
-                [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4]; [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
+                pass.colorAttachments[0].loadAction = MTLLoadActionDontCare; pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLCommandBuffer> cb;
+                for (int again = 0; again < 2; ++again) { // the first time includes what the driver puts off
+                    cb = [queue commandBuffer];
+                    for (int full = 0; full < 2; ++full) { // the gas, then everything over it
+                        pass.colorAttachments[0].texture = full ? out : gas; look[15] = full ? 0 : 1;
+                        id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+                        [e setRenderPipelineState:sky]; [e setFragmentBytes:look length:sizeof look atIndex:0];
+                        [e setFragmentTexture:page atIndex:0]; [e setFragmentTexture:full ? gas : page atIndex:1];
+                        [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4]; [e endEncoding];
+                    }
+                    [cb commit]; [cb waitUntilCompleted];
+                }
                 std::vector<uint8_t> r(a.size()); [out getBytes:r.data() bytesPerRow:W * 4 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
                 double sum = 0; int brightest = 0; for (size_t i = 0; i < r.size(); i += 4) { sum += r[i]; brightest = std::max(brightest, int(r[i])); }
                 printf("launcher sky %.2f ms, mean blue %.1f, brightest %d\n", (cb.GPUEndTime - cb.GPUStartTime) * 1e3, sum / (r.size() / 4), brightest);

@@ -1,6 +1,7 @@
 // frame-output-test.cpp - runs frame-output.metal itself on the CPU (clang
 // vectors stand in for Metal's types) and measures the generated image against
-// the true one. With three .ppm files A B C: generates B from A and C.
+// the true one. With three .ppm files A B C: generates B from A and C; with a fifth
+// argument, C from A and B (`phase` past 1, by that much).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -117,7 +118,7 @@ static Pair match(Image &a, Image &b) {
 static Image between(Image &a, Image &b, Pair &m, float phase, float peak = 0) {
     Image o(a.w, a.h); const OutputParams p{phase, 1, peak, 0.02f};
     Image front(m.field[0].w, m.field[0].h), behind = front;
-    for (uint v = 0; v < (uint)front.h; ++v) for (uint u = 0; u < (uint)front.w; ++u) fo_carry({&m.field[0]}, {&m.field[1]}, {&front}, {&behind}, p, uint2{u, v});
+    for (uint v = 0; v < (uint)front.h; ++v) for (uint u = 0; u < (uint)front.w; ++u) if (phase > 1) fo_smooth({&m.field[1]}, {&front}, uint2{u, v}); else fo_carry({&m.field[0]}, {&m.field[1]}, {&front}, {&behind}, p, uint2{u, v});
     for (int y = 0; y < o.h; ++y) for (int x = 0; x < o.w; ++x) {
         OutputVertex v; v.uv = float2{(x + .5f) / o.w, (y + .5f) / o.h};
         o.px[size_t(y) * o.w + x] = fo_fragment(v, {&a}, {&b}, {&front}, {&behind}, p, m.scene);
@@ -160,6 +161,11 @@ int main(int argc, char **argv) {
     using namespace shim;
     if (argc >= 4) {
         Image a, b, c; if (!load(argv[1], a) || !load(argv[2], b) || !load(argv[3], c)) return 2;
+        if (argc > 5) {
+            const float by = atof(argv[5]); Pair m = match(a, b); Image o = between(a, b, m, 1 + by);
+            printf("ahead %.2f dB, repeated %.2f dB, disorder %.2f motion %.1f\n", psnr(o, c), psnr(b, c), m.scene.disorder, m.scene.motion * 4);
+            save(argv[4], o); return 0;
+        }
         Pair m = match(a, c); Image o = between(a, c, m, .5f);
         printf("generated %.2f dB, cross-fade %.2f dB, repeated %.2f dB, residual %.4f still %.4f motion %.1f\n", psnr(o, b), psnr(blend(a, c), b), psnr(a, b), m.scene.residual, m.scene.still, m.scene.motion * 4);
         if (argc > 4) save(argv[4], o);
@@ -175,7 +181,13 @@ int main(int argc, char **argv) {
     check(third > fade + 4, "other phases");
     float worst = 0; for (int y = 19; y < 27; ++y) for (int x = 42; x < 598; ++x) worst = std::max(worst, std::fabs(o.px[size_t(y) * o.w + x].x - b.px[size_t(y) * o.w + x].x));
     check(worst < .01f, "the fixed bar stays exact");
-    Pair cut = match(a, z); Image k = between(a, z, cut, .4f), k2 = between(a, z, cut, .6f);
+    // What the 120 mode shows: half a step past the newest picture.
+    Image truth = scene(1.5f), on = between(a, c, m, 1.5f); const double ahead = psnr(on, truth), again = psnr(c, truth);
+    printf("ahead %.2f dB, newest repeated %.2f dB\n", ahead, again);
+    check(ahead > again + 4, "the picture ahead beats showing the newest twice by 4 dB");
+    worst = 0; for (int y = 19; y < 27; ++y) for (int x = 42; x < 598; ++x) worst = std::max(worst, std::fabs(on.px[size_t(y) * on.w + x].x - c.px[size_t(y) * on.w + x].x));
+    check(worst < .01f, "the fixed bar stays exact ahead too");
+    Pair cut = match(a, z); check(psnr(between(a, z, cut, 1.5f), z) > 60, "after a cut: the new scene as it is"); Image k = between(a, z, cut, .4f), k2 = between(a, z, cut, .6f);
     printf("residual/still: pan %.3f/%.3f, cut %.3f/%.3f\n", m.scene.residual, m.scene.still, cut.scene.residual, cut.scene.still);
     check(psnr(k, a) > 60 && psnr(k2, z) > 60, "a scene cut is never mixed");
     // Smooth pictures, as large as the phone's: blocks of one scene are easily found in the other.

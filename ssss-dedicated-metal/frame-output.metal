@@ -14,7 +14,7 @@ struct SearchParams {
     int finest;    // finish with half-pixel steps
 };
 struct OutputParams {
-    float phase;    // 0: the older image, 1: the newer one
+    float phase;    // 0: the older image, 1: the newer one, above 1: where the movement leads
     int generate;   // 0: show `next` as it is
     float peak;     // HDR: brightness of full white, in SDR whites; 0: SDR output
     float cut;      // residual above which the two images may be another scene
@@ -156,6 +156,28 @@ kernel void fo_carry(texture2d<float, access::read> forward [[texture(0)]],
     front.write(most, id);
     behind.write(least, id);
 }
+// Past the newer image: one smooth field, its own movement (older to newer, luma-0
+// pixels). There is nothing on the other side to check a choice against, and a field
+// without jumps bends a wrong guess a little where sharp choices would tear it.
+kernel void fo_smooth(texture2d<float, access::read> back [[texture(1)]],
+                      texture2d<float, access::write> flow [[texture(2)]],
+                      uint2 id [[thread_position_in_grid]]) {
+    const int2 limit = int2(back.get_width(), back.get_height()) - 1;
+    const int2 centre = int2(float2(id));
+    float2 sum = float2(0.f, 0.f);
+    float weight = 0.f, all = 0.f;
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
+            const float4 f = back.read(uint2(clamp(centre + int2(x, y), int2(0, 0), limit)));
+            const float w = exp(-0.3f * float(x * x + y * y)), sure = w * exp(-f.z * 25.f);
+            sum += f.xy * sure;
+            weight += sure;
+            all += w;
+        }
+    // Where few blocks found themselves again, move less.
+    const float trust = smoothstep(0.1f, 0.45f, weight / all);
+    flow.write(float4(sum * (-trust / max(weight, 1e-6f)), 0.f, 1.f), id);
+}
 // One thread: is this still the same scene?
 kernel void fo_scene(texture2d<float, access::read> field [[texture(0)]],
                      device Scene &scene [[buffer(0)]], uint id [[thread_position_in_grid]]) {
@@ -261,6 +283,55 @@ static float3 fo_between(texture2d<float, access::sample> prev,
     return mix(mix(a0, b0, t), made.xyz, 1.f - smoothstep(0.06f, 0.18f, made.w));
 }
 
+static float2 fo_flow(texture2d<float, access::read> flow, float2 uv) {
+    const int2 limit = int2(flow.get_width(), flow.get_height()) - 1;
+    const float2 g = uv * float2(flow.get_width(), flow.get_height()) - 0.5f;
+    const float2 base = floor(g), f = g - base;
+    float2 sum = float2(0.f, 0.f);
+    for (int i = 0; i < 4; ++i)
+        sum += flow.read(uint2(clamp(int2(base) + int2(i & 1, i >> 1), int2(0, 0), limit))).xy *
+               ((i & 1 ? f.x : 1.f - f.x) * (i >> 1 ? f.y : 1.f - f.y));
+    return sum;
+}
+// How surely this point belongs to something that stands still over a moving scene (life
+// bars, text, the touch buttons): the same in both images although there is an edge in it.
+static float fo_fixed(texture2d<float, access::sample> prev,
+                      texture2d<float, access::sample> next, float2 uv, float2 px) {
+    const float2 taps[4] = {float2(-1.f, 0.f), float2(1.f, 0.f), float2(0.f, -1.f), float2(0.f, 1.f)};
+    const float3 b = next.sample(fo_linear, uv).xyz;
+    float3 d = abs(prev.sample(fo_linear, uv).xyz - b);
+    const float own = max(d.x, max(d.y, d.z));
+    float with = 0.f, edge = 0.f; // neighbours that stand still too: a lone one is chance
+    for (int i = 0; i < 4; ++i) {
+        const float3 n = next.sample(fo_linear, uv + taps[i] * px).xyz;
+        d = abs(prev.sample(fo_linear, uv + taps[i] * px).xyz - n);
+        with += 1.f - smoothstep(0.006f, 0.02f, max(d.x, max(d.y, d.z)));
+        d = abs(n - b);
+        edge = max(edge, max(d.x, max(d.y, d.z)));
+    }
+    const float same = 1.f - smoothstep(0.006f, 0.02f, own);
+    return same * max(smoothstep(3.2f, 3.9f, with), smoothstep(1.3f, 2.f, with) * smoothstep(0.03f, 0.08f, edge));
+}
+// The newer image carried on by `by` of the last movement.
+static float3 fo_ahead(texture2d<float, access::sample> prev,
+                       texture2d<float, access::sample> next,
+                       texture2d<float, access::read> flow, float2 uv, float by) {
+    const float2 px = 1.f / float2(next.get_width(), next.get_height());
+    const float3 b0 = next.sample(fo_linear, uv).xyz;
+    // Two looks: what arrives here moves as it does where it comes from.
+    const float2 reach = px * (4.f * by);
+    float2 v = fo_flow(flow, uv);
+    v = fo_flow(flow, uv - v * reach);
+    v = fo_flow(flow, uv - v * reach);
+    const float2 from = uv - v * reach;
+    if (length(v) < 0.02f || from.x < 0.f || from.y < 0.f || from.x > 1.f || from.y > 1.f) return b0;
+    // What stands still stays exact, and is not dragged over what moves beside it.
+    const float fixed = fo_fixed(prev, next, uv, px);
+    if (fixed > 0.99f) return b0;
+    const float3 moved = next.sample(fo_linear, from).xyz;
+    return mix(moved, b0, max(fixed, fo_fixed(prev, next, from, px)));
+}
+
 static float3 fo_linearize(float3 c) {
     const float3 low = c / 12.92f, high = pow((c + 0.055f) / 1.055f, float3(2.4f, 2.4f, 2.4f));
     return float3(c.x <= 0.04045f ? low.x : high.x, c.y <= 0.04045f ? low.y : high.y,
@@ -298,7 +369,9 @@ fragment float4 fo_fragment(OutputVertex in [[stage_in]],
     // point every way. Measured on a recorded match: 28 cuts at 2.3 and more,
     // 158 ordinary pairs, fast blows included, at 2.0 and less.
     const bool same = scene.residual < p.cut || scene.disorder < 2.12f;
-    if (p.generate && same)
+    if (p.generate && same && p.phase > 1.f)
+        c = fo_ahead(prev, next, front, in.uv, p.phase - 1.f);
+    else if (p.generate && same)
         c = fo_between(prev, next, front, behind, in.uv, p.phase);
     else if (p.generate && p.phase < 0.5f)
         c = prev.sample(fo_linear, in.uv).xyz;

@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
-// The launcher's sky: one full-screen pass draws a slow nebula, three layers of
+// The launcher's sky. The slow nebula is soft and costs most, so a first pass draws it
+// alone into a small texture (sky.w = 1); the full-screen pass adds three layers of
 // stars, the constellation of Pegasus (real positions) with cosmo running through
 // it, the golden emblem that cosmo forges, a meteor now and then, and the interface
 // on top. cosmos-test.cpp runs this same file on the CPU.
@@ -9,7 +10,7 @@ struct CosmosParams {
     float4 screen; // width, height in pixels; seconds; how much the sky steps back (0-1)
     float4 touch;  // uv of the last touch, seconds since it, launch (0-1)
     float4 ui;     // interface opacity, its slide in uv, the whole picture's light, 1: the emblem stays
-    float4 sky;    // centre of the constellation in uv, its half width over the height
+    float4 sky;    // centre of the constellation in uv, its half width over the height; 1: only the gas
 };
 
 static float cosmos_hash(float2 p) {
@@ -76,6 +77,7 @@ static float3 cosmos_constellation(float2 p, float point, float time, float laun
         const float3 a = kPegasus[kPegasusLines[2 * i]], b = kPegasus[kPegasusLines[2 * i + 1]];
         const float2 s = cosmos_segment(p, float2(a.x, a.y), float2(b.x, b.y));
         const float d = s.x / point;
+        if (d > 42.f) continue; // its light ends before this
         const float here = (i > 8 ? float(i) - 2.f : float(i)) + s.y - run;
         const float pulse = exp(-here * here * 7.f);
         sum += float3(0.42f, 0.62f, 1.f) * (0.30f * exp(-d * d * 1.6f) + 0.05f * exp(-d * 0.35f));
@@ -85,6 +87,7 @@ static float3 cosmos_constellation(float2 p, float point, float time, float laun
         const float3 a = kPegasus[i];
         const float2 e = (p - float2(a.x, a.y)) / point;
         const float d = length(e), size = 4.4f - a.z * 0.75f;
+        if (d > 42.f) continue;
         const float beat = 0.82f + 0.18f * sin(time * (1.1f + 0.17f * float(i)) + float(i) * 2.4f);
         const float rays = exp(-abs(e.x) * 0.22f - abs(e.y) * 2.2f) + exp(-abs(e.y) * 0.22f - abs(e.x) * 2.2f);
         sum += float3(0.9f, 0.95f, 1.f) * (exp(-d * d / (size * size) * 2.2f) + rays * 0.3f * beat * clamp(3.6f - a.z, 0.f, 1.f));
@@ -204,23 +207,33 @@ vertex CosmosVertex cosmos_vertex(uint i [[vertex_id]]) {
     return v;
 }
 fragment float4 cosmos_fragment(CosmosVertex v [[stage_in]], constant CosmosParams& u [[buffer(0)]],
-                                texture2d<float, access::sample> ui [[texture(0)]]) {
+                                texture2d<float, access::sample> ui [[texture(0)]],
+                                texture2d<float, access::sample> small [[texture(1)]]) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
     const float w = u.screen.x, h = u.screen.y, time = u.screen.z, back = u.screen.w, launch = u.touch.w;
     const float side = min(w, h), point = 1.f / 402.f; // lengths below: the short side is 1
     const float2 p = float2(v.uv.x * w, v.uv.y * h) / side;
     const float2 centre = float2(u.sky.x * w, u.sky.y * h) / side;
     const float2 q = p - centre;
+    const float4 page = ui.sample(linear, float2(v.uv.x, v.uv.y - u.ui.y));
+    if (u.sky.w < 0.5f && page.w * u.ui.x > 0.997f && launch <= 0.f) // nothing of the sky shows here
+        return float4(clamp(float3(page.x, page.y, page.z) * u.ui.z, float3(0.f, 0.f, 0.f), float3(1.f, 1.f, 1.f)), 1.f);
 
-    // Gas, folded onto itself so it seems to breathe instead of sliding by.
-    const float fold = cosmos_cloud(p * 1.7f + float2(time * 0.012f, -time * 0.008f));
-    const float gas = cosmos_cloud(p * 2.3f + fold * 2.1f + float2(-time * 0.01f, time * 0.006f));
-    const float near = exp(-dot(float3(q.x, q.y * 0.85f, 0.f), float3(q.x, q.y * 0.85f, 0.f)) * 3.2f);
-    const float dense = smoothstep(0.34f, 0.86f, gas);
-    float3 c = mix(float3(0.016f, 0.024f, 0.062f), float3(0.030f, 0.046f, 0.125f), 1.f - v.uv.y);
-    c += float3(0.085f, 0.170f, 0.430f) * dense * (0.25f + 1.05f * near);
-    c += float3(0.330f, 0.110f, 0.420f) * smoothstep(0.5f, 0.95f, fold + 0.25f * gas) * (0.15f + 0.6f * near);
-    c += float3(0.620f, 0.380f, 0.140f) * dense * dense * near * 0.34f;
+    float3 c;
+    if (u.sky.w > 0.5f) {
+        // Gas, folded onto itself so it seems to breathe instead of sliding by.
+        const float fold = cosmos_cloud(p * 1.7f + float2(time * 0.012f, -time * 0.008f));
+        const float gas = cosmos_cloud(p * 2.3f + fold * 2.1f + float2(-time * 0.01f, time * 0.006f));
+        const float near = exp(-dot(float3(q.x, q.y * 0.85f, 0.f), float3(q.x, q.y * 0.85f, 0.f)) * 3.2f);
+        const float dense = smoothstep(0.34f, 0.86f, gas);
+        c = mix(float3(0.016f, 0.024f, 0.062f), float3(0.030f, 0.046f, 0.125f), 1.f - v.uv.y);
+        c += float3(0.085f, 0.170f, 0.430f) * dense * (0.25f + 1.05f * near);
+        c += float3(0.330f, 0.110f, 0.420f) * smoothstep(0.5f, 0.95f, fold + 0.25f * gas) * (0.15f + 0.6f * near);
+        c += float3(0.620f, 0.380f, 0.140f) * dense * dense * near * 0.34f;
+        return float4(sqrt(c.x), sqrt(c.y), sqrt(c.z), 1.f); // eight bits go further in the dark
+    }
+    c = small.sample(linear, v.uv).xyz;
+    c = c * c;
 
     c += cosmos_stars(p + time * 0.0006f, 0.045f, point, time);
     c += cosmos_stars(p + 4.1f + time * 0.0013f, 0.085f, point * 1.4f, time);
@@ -233,7 +246,7 @@ fragment float4 cosmos_fragment(CosmosVertex v [[stage_in]], constant CosmosPara
     const float unit = reach * 0.77f;
     const float2 m = float2(q.x, q.y + unit * 0.13f) / unit;
     if (forged > 0.f && abs(m.x) < 1.6f && m.y > -1.45f && m.y < 1.75f) {
-        const float grainy = cosmos_cloud(m * 3.4f + 2.f) * 0.8f + 0.10f + 0.16f * m.y; // it grows from below
+        const float grainy = forged >= 1.f ? 1.f : cosmos_cloud(m * 3.4f + 2.f) * 0.8f + 0.10f + 0.16f * m.y; // it grows from below
         const float born = (forged * 1.5f - 0.1f) - (1.f - grainy) ;
         const float there = smoothstep(0.f, 0.05f, born);
         const float2 relief = cosmos_emblem(m);
@@ -268,7 +281,6 @@ fragment float4 cosmos_fragment(CosmosVertex v [[stage_in]], constant CosmosPara
     }
     c = c / (1.f + max(c.x, max(c.y, c.z)) * 0.22f); // bright cores keep their colour
 
-    const float4 page = ui.sample(linear, float2(v.uv.x, v.uv.y - u.ui.y));
     c = c * (1.f - page.w * u.ui.x) + float3(page.x, page.y, page.z) * u.ui.x;
 
     if (launch > 0.f) { // JOGAR: everything rushes into light

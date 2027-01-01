@@ -37,7 +37,7 @@ static float sqrt(float a) { return std::sqrt(a); }
 static float exp(float a) { return std::exp(a); }
 static float sin(float a) { return std::sin(a); }
 static float smoothstep(float a, float b, float x) { const float t = clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
-struct Image { int w = 0, h = 0; std::vector<float4> px; };
+struct Image { int w = 0, h = 0; std::vector<float4> px; bool soft = false; };
 namespace access { enum kind { sample }; }
 namespace coord { enum kind { normalized }; }
 namespace address { enum kind { clamp_to_edge }; }
@@ -47,6 +47,12 @@ template <class T, access::kind> struct texture2d {
     Image *i;
     float4 sample(sampler, float2 uv) const {
         if (i->px.empty()) return float4{0, 0, 0, 0};
+        if (i->soft) {
+            const float a = uv.x * i->w - .5f, b = uv.y * i->h - .5f, fx = std::floor(a), fy = std::floor(b);
+            const auto at = [&](int c, int d) { return i->px[size_t(std::clamp(d, 0, i->h - 1)) * i->w + std::clamp(c, 0, i->w - 1)]; };
+            const int c = int(fx), d = int(fy);
+            return (at(c, d) * (1 - a + fx) + at(c + 1, d) * (a - fx)) * (1 - b + fy) + (at(c, d + 1) * (1 - a + fx) + at(c + 1, d + 1) * (a - fx)) * (b - fy);
+        }
         const int x = std::clamp(int(uv.x * i->w), 0, i->w - 1), y = std::clamp(int(uv.y * i->h), 0, i->h - 1);
         return i->px[size_t(y) * i->w + x];
     }
@@ -66,6 +72,16 @@ template <class T, access::kind> struct texture2d {
 #undef constant
 } // namespace shim
 using namespace shim;
+static Image gas(CosmosParams u) { // the first pass, as the launcher draws it
+    Image o, none; o.soft = true; o.w = std::max(16, int(u.screen.x) / 6); o.h = std::max(16, int(u.screen.y) / 6); u.sky.w = 1;
+    for (int y = 0; y < o.h; ++y) for (int x = 0; x < o.w; ++x) {
+        CosmosVertex v; v.uv = float2{(x + .5f) / o.w, (y + .5f) / o.h};
+        const float4 c = cosmos_fragment(v, u, {&none}, {&none});
+        const auto eight = [](float a) { return std::floor(std::clamp(a, 0.f, 1.f) * 255 + .5f) / 255; };
+        o.px.push_back(float4{eight(c.x), eight(c.y), eight(c.z), 1});
+    }
+    return o;
+}
 int main(int argc, char **argv) {
     if (argc == 9) {
         const int w = atoi(argv[1]), h = atoi(argv[2]);
@@ -81,11 +97,12 @@ int main(int argc, char **argv) {
         const bool wide = w > h;
         const CosmosParams u{{float(w), float(h), float(atof(argv[3])), float(atof(argv[4]))}, {.5f, .62f, touch, launch}, {1, 0, 1, getenv("KEEP") ? 1.f : 0.f},
                              {wide ? .74f : .5f, wide ? .5f : .4f, wide ? .36f : .19f, 0}};
+        Image soft = gas(u);
         std::ofstream o(argv[8], std::ios::binary);
         o << "P6\n" << w << " " << h << "\n255\n";
         for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
             CosmosVertex v; v.uv = float2{(x + .5f) / w, (y + .5f) / h};
-            const float4 c = cosmos_fragment(v, u, {&ui});
+            const float4 c = cosmos_fragment(v, u, {&ui}, {&soft});
             const unsigned char p[3] = {(unsigned char)(c.x * 255 + .5f), (unsigned char)(c.y * 255 + .5f), (unsigned char)(c.z * 255 + .5f)};
             o.write(reinterpret_cast<const char *>(p), 3);
         }
@@ -98,18 +115,18 @@ int main(int argc, char **argv) {
     for (int wide = 0; wide < 2; ++wide) for (float t : {0.f, .4f, 9.3f, 100.25f, 3601.f, 40000.5f}) for (float launch : {0.f, .5f, 1.f}) {
         const float w = wide ? 874 : 402, h = wide ? 402 : 874;
         CosmosParams u{{w, h, t, 0}, {.5f, .5f, .3f, launch}, {1, 0, 1, 0}, {.5f, .35f, .2f, 0}};
-        float top = 0, sum = 0; int n = 0;
+        float top = 0, sum = 0; int n = 0; Image soft = gas(u);
         for (int y = 0; y < int(h); y += 7) for (int x = 0; x < int(w); x += 5) {
             CosmosVertex v; v.uv = float2{(x + .5f) / w, (y + .5f) / h};
-            const float4 c = cosmos_fragment(v, u, {&none});
+            const float4 c = cosmos_fragment(v, u, {&none}, {&soft});
             check(c.x >= 0 && c.x <= 1 && c.y >= 0 && c.y <= 1 && c.z >= 0 && c.z <= 1 && c.w == 1, "finite colour", t);
             top = std::max(top, c.z); sum += (c.x + c.y + c.z) / 3; ++n;
-            if (!launch) { const float4 k = cosmos_fragment(v, u, {&page}); check(std::fabs(k.x - .5f) < .01f, "the interface covers the sky", t); }
+            if (!launch) { const float4 k = cosmos_fragment(v, u, {&page}, {&soft}); check(std::fabs(k.x - .5f) < .01f, "the interface covers the sky", t); }
         }
         if (!launch) { check(top > .3f, "stars are visible", t); check(sum / n < .22f, "the sky stays dark", t); }
         else if (launch == 1) check(sum / n > .6f, "the launch ends in light", t);
         u.ui.z = 0; CosmosVertex v; v.uv = float2{.5f, .35f};
-        check(cosmos_fragment(v, u, {&none}).x == 0, "leaving ends in black", t);
+        check(cosmos_fragment(v, u, {&none}, {&soft}).x == 0, "leaving ends in black", t);
     }
     printf("SSSS_COSMOS_TEST failures=%d\n", failures);
     return failures != 0;

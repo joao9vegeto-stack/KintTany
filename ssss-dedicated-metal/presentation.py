@@ -76,6 +76,12 @@ def presenter(k):
     s=rep(s,a,"""extern "C" __attribute__((weak)) double host_game_gpu_ms(void) {
     return 0;
 }
+extern "C" __attribute__((weak)) double host_game_draws(void) {
+    return 0;
+}
+extern "C" __attribute__((weak)) double host_game_passes(void) {
+    return 0;
+}
 extern "C" __attribute__((weak)) int host_heat(void) {
     return 0;
 }
@@ -139,7 +145,8 @@ static int ssss_env(const char *name, int other) {
         }
         if (line.empty())
             return;
-        fprintf(stderr, "%s game_gpu=%.1f heat=%d\\n", line.c_str(), host_game_gpu_ms(), heat);
+        fprintf(stderr, "%s game_gpu=%.1f draws=%.0f passes=%.0f heat=%d\\n", line.c_str(),
+                host_game_gpu_ms(), host_game_draws(), host_game_passes(), heat);
         const std::string path = std::string(mods_overlay_profile_dir()) + "/ssss-last-session.txt";
         if (FILE *out = fopen((path + ".tmp").c_str(), "wb")) {
             const bool ok = fwrite(summary.data(), 1, summary.size(), out) == summary.size();
@@ -154,11 +161,15 @@ static int ssss_env(const char *name, int other) {
     a="        const uint64_t gpu_us = gpu_us_.exchange(0);\n"
     s=rep(s,a,"        const uint64_t gpu_total = gpu_us_.load(), gpu_us = gpu_total - gpu_reported_;\n        gpu_reported_ = gpu_total;\n")
     a="    std::atomic<uint64_t> gpu_us_{0};"
-    s=rep(s,a,"    uint64_t gpu_reported_ = 0, gpu_frame_ = 0;\n"+a)
+    s=rep(s,a,"    uint64_t gpu_reported_ = 0, gpu_frame_ = 0, draws_frame_ = 0, passes_frame_ = 0;\n"+a)
     a="    void present(uint32_t backbuffer, uint32_t w, uint32_t h) override {\n"
     s=rep(s,a,a+"""        {
             const uint64_t total = gpu_us_.load();
             g_game_gpu_ms = g_game_gpu_ms + ((total - gpu_frame_) / 1e3 - g_game_gpu_ms) * 0.06;
+            g_game_draws = g_game_draws + (double(draws_ - draws_frame_) - g_game_draws) * 0.06;
+            g_game_passes = g_game_passes + (double(passes_frame_) - g_game_passes) * 0.06;
+            draws_frame_ = draws_;
+            passes_frame_ = 0;
             gpu_frame_ = total;
         }
 """)
@@ -169,8 +180,16 @@ static int ssss_env(const char *name, int other) {
         if l.startswith("#if"):depth+=1
         elif l.startswith("#endif"):depth-=1
     if depth:raise RuntimeError("Metal renderer includes changed")
-    lines.insert(at+1,'static std::atomic<double> g_game_gpu_ms{0};\nextern "C" double host_game_gpu_ms(void) { return g_game_gpu_ms.load(); }')
-    p.write_text("\n".join(lines))
+    lines.insert(at+1,'static std::atomic<double> g_game_gpu_ms{0}, g_game_draws{0}, g_game_passes{0};\nextern "C" double host_game_gpu_ms(void) { return g_game_gpu_ms.load(); }\nextern "C" double host_game_draws(void) { return g_game_draws.load(); }\nextern "C" double host_game_passes(void) { return g_game_passes.load(); }')
+    s="\n".join(lines)
+    a="        enc_ = [cmd_ renderCommandEncoderWithDescriptor:rp];\n        es_ = EncoderState{};\n"
+    s=rep(s,a,"        ++passes_frame_;\n"+a)
+    # Most of a frame's GPU time is in the game's pixel shaders. `Relaxed` is what Metal
+    # uses on Apple chips unless told otherwise: infinities and NaN keep the meaning the
+    # D3D9 code relies on, only the order of operations is free. Vertex shaders stay `Safe`,
+    # so passes that draw the same geometry twice still agree on every depth.
+    s=rep(s,"                opts.mathMode = MTLMathModeSafe;\n","                opts.mathMode = pixel ? MTLMathModeRelaxed : MTLMathModeSafe;\n")
+    p.write_text(s)
 def settings(k):
     p=k/"host/sdl/main.cpp";s=p.read_text()
     a="    int format=0;\n"

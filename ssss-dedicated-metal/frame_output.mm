@@ -40,7 +40,7 @@ struct OutputParams { float phase; int generate; float peak, cut; };
 struct FrameEncoder::State {
     id<MTLDevice> device;
     id<MTLLibrary> library;
-    id<MTLComputePipelineState> quarter, half, search, agree, carry, scene;
+    id<MTLComputePipelineState> quarter, half, search, agree, carry, smooth, scene;
     id<MTLRenderPipelineState> draw8, draw16;
     id<MTLTexture> luma[2][kLevels], raw[2][kLevels], field[2][kLevels], front, behind;
     id<MTLBuffer> stats;
@@ -120,6 +120,7 @@ FrameEncoder::FrameEncoder(id<MTLDevice> device) : s_(std::make_unique<State>())
     s_->search = s_->compute(@"fo_search");
     s_->agree = s_->compute(@"fo_agree");
     s_->carry = s_->compute(@"fo_carry");
+    s_->smooth = s_->compute(@"fo_smooth");
     s_->scene = s_->compute(@"fo_scene");
     s_->draw8 = s_->render(MTLPixelFormatBGRA8Unorm);
     s_->draw16 = s_->render(MTLPixelFormatRGBA16Float);
@@ -127,7 +128,7 @@ FrameEncoder::FrameEncoder(id<MTLDevice> device) : s_(std::make_unique<State>())
 }
 FrameEncoder::~FrameEncoder() = default;
 bool FrameEncoder::ok() const {
-    return s_->quarter && s_->half && s_->search && s_->agree && s_->carry && s_->scene &&
+    return s_->quarter && s_->half && s_->search && s_->agree && s_->carry && s_->smooth && s_->scene &&
            s_->draw8 && s_->draw16 && s_->stats;
 }
 
@@ -172,7 +173,7 @@ void FrameEncoder::draw(id<MTLCommandBuffer> cb, id<MTLTexture> older, id<MTLTex
     const OutputParams p{phase, make, peak, 0.02f};
     if (make) {
         id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
-        [e setComputePipelineState:s.carry];
+        [e setComputePipelineState:phase > 1 ? s.smooth : s.carry];
         [e setTexture:s.field[0][0] atIndex:0];
         [e setTexture:s.field[1][0] atIndex:1];
         [e setTexture:s.front atIndex:2];
@@ -228,8 +229,11 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
     std::vector<Slot> slots;
     uint64_t next_id = 1;
     OutputClock clock;
+    double stamps[8] = {}; // when the game handed over each of its last pictures
+    double waited = 0;     // from there to the display, of those shown this second
+    unsigned arrived = 0;
     std::atomic<bool> generate{false}, active{true}, stop{false}, hot{false};
-    std::atomic<double> last_step{0}, lead{1 / 60.0};
+    std::atomic<double> last_step{0}, lead{1 / 60.0}, match_ms{0};
     std::atomic<float> headroom{1};
     std::atomic<int> working{0};
     std::thread thread;
@@ -337,8 +341,8 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
           const double done = CACurrentMediaTime();
           {
               std::lock_guard lock(self->mutex);
-              self->clock.add(number, now, done + self->lead, 1 / 120.0,
-                              [&](uint64_t old) { self->unuse(old); });
+              self->stamps[number % 8] = now;
+              self->clock.add(number, now, [&](uint64_t old) { self->unuse(old); });
           }
           // The presenter may go on: the picture is ours now.
           if (*fn)
@@ -391,9 +395,9 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
             const unsigned game = real.exchange(0);
             if (++reports % 10 == 1)
                 fprintf(stderr,
-                        "SSSS_FRAMEGEN game=%u shown=%u made=%u refreshes=%u late=%u delay_ms=%.1f "
-                        "gpu_ms=%.2f peak=%.2f hot=%d\n",
-                        game, shown, made, steps, skipped, clock_delay() * 1e3,
+                        "SSSS_FRAMEGEN game=%u shown=%u made=%u refreshes=%u late=%u to_screen=%.1f "
+                        "lead=%.1f gpu_ms=%.2f peak=%.2f hot=%d\n",
+                        game, shown, made, steps, skipped, to_screen_ms(), lead * 1e3,
                         making_ms(), hdr ? peak : 0.f, (int)hot);
             window = now;
             steps = shown = made = skipped = 0;
@@ -404,7 +408,8 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
             return;
         }
         OutputClock::Pick p;
-        id<MTLTexture> older, newer;
+        bool allowed = false;
+        id<MTLTexture> older, newer, prior;
         {
             std::lock_guard lock(mutex);
             // A hot phone, or a GPU without room: the game's own pictures, at once.
@@ -413,6 +418,7 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
                 std::lock_guard held(budget_mutex);
                 make = budget.allowed(now, host_game_gpu_ms());
             }
+            allowed = make;
             const auto gone = [&](uint64_t old) { unuse(old); };
             p = make ? clock.pick(at, gone) : clock.latest(gone);
             if (!p.older || (p.older == last.older && p.newer == last.newer && p.phase == last.phase))
@@ -421,10 +427,19 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
             newer = find(p.newer);
             if (!older || !newer)
                 return;
+            if (p.phase > 0 && working >= 2) { // the game's own pictures come first
+                ++skipped;
+                return;
+            }
+            // The movement that leads to this picture, for the refreshes after it.
+            if (allowed && p.phase == 0 && p.prior && matched_new != p.newer)
+                prior = find(p.prior);
             for (auto &s : slots) {
                 if (s.texture == older)
                     ++s.users;
                 if (s.texture == newer)
+                    ++s.users;
+                if (prior && (s.texture == prior || s.texture == newer))
                     ++s.users;
             }
         }
@@ -437,9 +452,20 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
             matched_new = p.newer;
         }
         encoder->draw(cb, older, newer, p.phase, hdr ? level() : 0, update.drawable.texture);
+        auto self = shared_from_this();
+        if (!making) {
+            const uint64_t picture = p.newer;
+            [update.drawable addPresentedHandler:^(id<MTLDrawable> d) {
+              std::lock_guard lock(self->mutex);
+              const double took = d.presentedTime - self->stamps[picture % 8];
+              if (d.presentedTime > 0 && took > 0 && took < 0.5) {
+                  self->waited += took;
+                  ++self->arrived;
+              }
+            }];
+        }
         [cb presentDrawable:update.drawable];
         ++working;
-        auto self = shared_from_this();
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
           const double ms = (done.GPUEndTime - done.GPUStartTime) * 1e3;
           if (done.status == MTLCommandBufferStatusError) {
@@ -450,7 +476,7 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
           }
           if (making) {
               std::lock_guard held(self->budget_mutex);
-              self->budget.cost(ms);
+              self->budget.cost(ms + self->match_ms);
           }
           --self->working;
           std::lock_guard lock(self->mutex);
@@ -458,6 +484,19 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
           self->unuse(newer);
         }];
         [cb commit];
+        if (prior) { // after the picture itself, which waits for nothing
+            id<MTLCommandBuffer> ahead = [own commandBuffer];
+            encoder->match(ahead, prior, newer);
+            matched_old = p.prior;
+            matched_new = p.newer;
+            [ahead addCompletedHandler:^(id<MTLCommandBuffer> done) {
+              self->match_ms = (done.GPUEndTime - done.GPUStartTime) * 1e3;
+              std::lock_guard lock(self->mutex);
+              self->unuse(prior);
+              self->unuse(newer);
+            }];
+            [ahead commit];
+        }
         ++shown;
         made += making;
     }
@@ -466,9 +505,11 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
         std::lock_guard held(budget_mutex);
         return budget.ms();
     }
-    double clock_delay() {
+    double to_screen_ms() {
         std::lock_guard lock(mutex);
-        return clock.delay();
+        const double ms = arrived ? waited / arrived * 1e3 : 0;
+        waited = arrived = 0;
+        return ms;
     }
     void start() API_AVAILABLE(ios(17.0)) {
         last_step = CACurrentMediaTime();
@@ -490,6 +531,7 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
                 CAMetalDisplayLink *link = [[CAMetalDisplayLink alloc] initWithMetalLayer:s->layer];
                 link.delegate = target;
                 link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+                link.preferredFrameLatency = 1; // the default holds every picture one refresh more
                 [link addToRunLoop:NSRunLoop.currentRunLoop forMode:NSDefaultRunLoopMode];
                 {
                     std::lock_guard lock(s->mutex);

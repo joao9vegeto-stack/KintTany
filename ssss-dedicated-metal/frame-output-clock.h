@@ -9,7 +9,7 @@
 // again after a while, so neither the first picture nor one heavy scene decides for good.
 class MakingBudget {
   public:
-    // `ms`: what one refresh of ours cost the GPU while making pictures.
+    // `ms`: what one made picture cost the GPU, the search for movement included.
     void cost(double ms) {
         if (ms <= 0 || ms > 100 || ++seen_ <= 12) return; // pipelines still warming up
         // Another queue's work can fall inside the measured time: trust the low side.
@@ -17,7 +17,7 @@ class MakingBudget {
     }
     // `game_ms`: the game's own drawing for one of its pictures.
     bool allowed(double now, double game_ms) {
-        const double most = std::clamp((15.5 - game_ms) / 2, 2.2, 6.0);
+        const double most = std::clamp(15.0 - game_ms, 2.2, 6.0);
         if (now < paused_) return false;
         if (ms_ > most) {
             paused_ = now + wait_;
@@ -35,64 +35,57 @@ class MakingBudget {
     unsigned seen_ = 0;
 };
 
-// The game's pictures carry the time the game finished them. The display plays
-// them `delay` later, so that the next picture is already there when the
-// moments between two of them are needed. The game itself is never sped up.
+// The game's newest picture goes to the display at the first refresh that can show it,
+// never later than without generation: nothing waits for the picture after it. While the
+// next one is not there, the refreshes in between show where the movement of the last two
+// leads (`phase` past 1). The game itself is never sped up.
 class OutputClock {
   public:
     struct Frame { uint64_t id = 0; double stamp = 0; };
-    struct Pick { uint64_t older = 0, newer = 0; float phase = 0; }; // phase 0: `older` as it is
+    // phase 0: `newer` (== `older`) as the game drew it, and `prior`, the one before it.
+    // Above 1: made from both, (phase - 1) of their distance after `newer`.
+    struct Pick { uint64_t older = 0, newer = 0; float phase = 0; uint64_t prior = 0; };
     static constexpr double kLongest = 0.045; // farther apart: do not invent anything
+    static constexpr double kFarthest = 0.9;  // the real next picture is never overtaken
 
-    // A finished picture. `ready` is the first refresh that can show it.
+    // A finished picture, `stamp`: when the game handed it over.
     // Returns through `gone` the ids that will never be shown again.
-    template <class F> void add(uint64_t id, double stamp, double ready, double tick, F &&gone) {
-        if (!frames_.empty()) {
-            const Frame last = frames_.back();
-            stamp = std::max(stamp, last.stamp + 1e-4);
-            if (stamp - last.stamp < kLongest) {
-                // Moments just after the older picture may fall back to it: a third of a
-                // refresh less delay for the player and the steps stay even.
-                lags_.push_back(std::clamp(ready - last.stamp - tick * 0.3, 0.0, 0.060));
-                if (lags_.size() > 24) lags_.pop_front();
-                const double want = *std::max_element(lags_.begin(), lags_.end());
-                delay_ += delay_ <= 0 ? want : (want - delay_) * (want > delay_ ? 0.25 : 0.04);
-            }
-        }
+    template <class F> void add(uint64_t id, double stamp, F &&gone) {
+        if (!frames_.empty()) stamp = std::max(stamp, frames_.back().stamp + 1e-4);
         frames_.push_back({id, stamp});
-        while (frames_.size() > 5) { gone(frames_.front().id); frames_.pop_front(); }
+        while (frames_.size() > 2) { gone(frames_.front().id); frames_.pop_front(); }
     }
-    template <class F> Pick pick(double shown_at, F &&gone) {
-        Pick p;
-        if (frames_.empty()) return p;
-        now_ = std::max(now_, shown_at - delay_); // never backwards
-        while (frames_.size() >= 2 && now_ >= frames_[1].stamp) { gone(frames_.front().id); frames_.pop_front(); }
-        p.older = p.newer = frames_[0].id;
-        if (frames_.size() < 2 || now_ <= frames_[0].stamp) return p;
+    template <class F> Pick pick(double shown_at, F &&) {
+        Pick p = newest();
+        if (!p.newer) return p;
+        if (p.newer != current_) { current_ = p.newer; since_ = shown_at; return p; }
+        if (!p.prior) return p;
         const double gap = frames_[1].stamp - frames_[0].stamp;
         if (gap >= kLongest) return p;
-        const double phase = (now_ - frames_[0].stamp) / gap;
-        if (phase < 0.08) return p;
-        p.newer = frames_[1].id;
-        if (phase > 0.92) { p.older = p.newer; return p; }
-        p.phase = float(phase);
+        const double ahead = std::min((shown_at - since_) / gap, kFarthest);
+        if (ahead < 0.08) return p;
+        p.older = p.prior;
+        p.phase = float(1 + ahead);
         return p;
     }
     // The newest picture, at once: what is shown while nothing is being made.
     template <class F> Pick latest(F &&gone) {
-        Pick p;
-        if (frames_.empty()) return p;
         while (frames_.size() > 1) { gone(frames_.front().id); frames_.pop_front(); }
-        now_ = std::max(now_, frames_[0].stamp);
-        p.older = p.newer = frames_[0].id;
+        Pick p = newest();
+        current_ = p.newer;
         return p;
     }
-    double delay() const { return delay_; }
-    double content_time() const { return now_; }
     size_t size() const { return frames_.size(); }
 
   private:
+    Pick newest() const {
+        Pick p;
+        if (frames_.empty()) return p;
+        p.older = p.newer = frames_.back().id;
+        if (frames_.size() > 1) p.prior = frames_.front().id;
+        return p;
+    }
     std::deque<Frame> frames_;
-    std::deque<double> lags_;
-    double delay_ = 0, now_ = -1e18;
+    uint64_t current_ = 0;
+    double since_ = 0;
 };

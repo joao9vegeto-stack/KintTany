@@ -35,6 +35,8 @@ def launcher(k):
 """)
     a="    void show(const Canvas &c) {\n"
     s=rep(s,a,"""    gpu::Pipeline sky; // null: pages bring their own background
+    gpu::Texture gas;  // the nebula, small
+    int gas_w = 0, gas_h = 0;
     struct Look { // CosmosParams in cosmos.metal
         float screen[4] = {0, 0, 0, 0}, touch[4] = {.5f, .5f, 99, 0}, ui[4] = {1, 0, 1, 0}, sky[4] = {.5f, .4f, .19f, 0};
     };
@@ -52,7 +54,31 @@ def launcher(k):
             look.sky[1] = .5f;
             look.sky[2] = .36f;
         }
+        const int gw = std::max(16, d.width / 6), gh = std::max(16, d.height / 6);
+        if (!gas || gas_w != gw || gas_h != gh) {
+            if (gas)
+                device->destroy(gas);
+            gas = device->create_texture({gw, gh, format, gpu::UsageSampled | gpu::UsageRenderTarget, 1});
+            gas_w = gw;
+            gas_h = gh;
+        }
         gpu::CommandBuffer cb = device->begin();
+        if (gas) {
+            Look only = look;
+            only.sky[3] = 1;
+            gpu::RenderPass soft;
+            soft.color_count = 1;
+            soft.color[0].texture = gas;
+            soft.color[0].load = gpu::Load::DontCare;
+            soft.color[0].store = gpu::Store::Store;
+            device->begin_render_pass(cb, soft);
+            device->set_pipeline(cb, sky);
+            device->set_bytes(cb, gpu::Stage::Fragment, 0, &only, sizeof only);
+            device->set_texture(cb, gpu::Stage::Fragment, 0, texture);
+            device->set_texture(cb, gpu::Stage::Fragment, 1, texture);
+            device->draw(cb, gpu::Primitive::TriangleStrip, 0, 4);
+            device->end_render_pass(cb);
+        }
         gpu::RenderPass pass;
         pass.color_count = 1;
         pass.color[0].texture = drawable;
@@ -62,6 +88,7 @@ def launcher(k):
         device->set_pipeline(cb, sky);
         device->set_bytes(cb, gpu::Stage::Fragment, 0, &look, sizeof look);
         device->set_texture(cb, gpu::Stage::Fragment, 0, texture);
+        device->set_texture(cb, gpu::Stage::Fragment, 1, gas ? gas : texture);
         device->draw(cb, gpu::Primitive::TriangleStrip, 0, 4);
         device->end_render_pass(cb);
         device->present(cb, chain, drawable, 0, nullptr);
@@ -72,6 +99,8 @@ def launcher(k):
 """+a)
     a="        gpu::Texture drawable = device->acquire(chain);\n        if (!drawable)\n            return;\n"
     s=rep(s,a,"        if (sky)\n            return; // compose() puts it on the screen\n"+a)
+    a="        texture = {};\n        if (chain)\n"
+    s=rep(s,a,"        texture = {};\n        if (gas)\n            device->destroy(gas);\n        gas = {};\n        if (chain)\n")
     a="    Canvas canvas;\n    std::vector<SDL_Gamepad *> pads;\n"
     s=rep(s,a,"""    launcher.set_layered(bool(presenter.sky));
     // Pages fade in over the sky; a page reads better when the sky steps back.
