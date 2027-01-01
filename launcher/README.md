@@ -2,7 +2,7 @@
 
 Arte procedural original, sem nenhum arquivo do jogo.
 
-- `cosmos.metal`: o céu (nebulosa, estrelas, constelação de Pégaso, meteoros, toque), um único passo de GPU. `cosmos-test.cpp` roda o mesmo arquivo na CPU.
+- `cosmos.metal`: o céu (nebulosa, estrelas, constelação de Pégaso, meteoros, toque), em dois passos de GPU, o segundo com o brasão em relevo. `cosmos-test.cpp` roda o mesmo arquivo na CPU.
 - `theme.inc`: as páginas (principal, configurações, última partida, arquivos, avisos) sobre o modelo do host.
 - `paint.h`: formas suavizadas e texto CoreText; os contadores do jogo também usam.
 - `prepare.py`: aplica o modelo e as páginas ao host fixado; `sky.py` (chamado no fim de `ssss-dedicated-metal/prepare.py`) liga o céu ao laço do launcher.

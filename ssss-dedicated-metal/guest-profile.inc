@@ -1,6 +1,8 @@
 // Statistical profiler: where each guest thread really spends its time.
 // Every 20 ms it briefly stops a thread, reads its PC and frame chain, and lets
 // it go. No allocation, lock or log happens while a thread is stopped.
+// Only on request (RECOMP_SSSS_PROFILE): stopping every thread 50 times a second and naming
+// each address costs the phone real work, and a thread that ends takes its stack with it.
 #if defined(__APPLE__)&&defined(__aarch64__)&&defined(SSSS_PORT_SCHED_POLL)
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -144,7 +146,7 @@ static void run(){
 struct Member{
     mach_port_t port=MACH_PORT_NULL;
     void join(){
-        if(port!=MACH_PORT_NULL||recomp_env("SSSS_NO_PROFILE")||!sched_is_guest_thread())return;
+        if(port!=MACH_PORT_NULL||!recomp_env("SSSS_PROFILE")||!sched_is_guest_thread())return;
         port=pthread_mach_thread_np(pthread_self());
         const uintptr_t top=uintptr_t(pthread_get_stackaddr_np(pthread_self()));
         std::lock_guard<std::mutex> l(mu);

@@ -193,10 +193,12 @@ static float3 cosmos_gold(float2 p, float h, float point, float time) { // h: it
     c += float3(1.f, 0.88f, 0.58f) * 0.55f * exp(-sweep * sweep * 26.f) * (0.35f + key);
     return c;
 }
-// How much of the emblem is there: cosmo forges it, and lets Pegasus return later.
+// How much of the emblem is there. It is the first thing seen: alight as the launcher
+// opens, whole a third of a second later. After a while it lets Pegasus have the sky alone.
 static float cosmos_forged(float time, float keep) {
-    const float t = fract(time / 44.f) * 44.f;
-    return max(keep, smoothstep(1.6f, 4.2f, t) * (1.f - smoothstep(35.f, 37.5f, t)));
+    const float t = fract(time / 52.f) * 52.f;
+    const float away = smoothstep(38.f, 40.5f, t) * (1.f - smoothstep(47.f, 49.5f, t));
+    return max(keep, (0.72f + 0.28f * smoothstep(0.f, 0.35f, time)) * (1.f - away));
 }
 
 vertex CosmosVertex cosmos_vertex(uint i [[vertex_id]]) {

@@ -369,8 +369,8 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
         if (room > 1.1f)
             brightness_since = now;
         const double silent = now - brightness_since;
-        if (silent > 14)
-            brightness_since = now - 1; // ask again
+        if (silent > 90)
+            brightness_since = now - 1; // ask again, seldom: a screen asked to glow is a warm one
         const float want = room > 1.1f ? std::clamp(room, 1.5f, 4.0f) : silent < 5 ? 2.5f : 1.0f;
         peak += (want - peak) * 0.04f;
         if (now - hdr_told > 10) {

@@ -403,7 +403,7 @@ void Launcher::draw(Canvas &c, int) {
             const char *tip =
                 cosmos_fps_ == 2 ? "120: cada imagem do jogo aparece na hora, e o app prevê a seguinte para o movimento ficar mais liso. Os comandos respondem como em 60."
                 : cosmos_fps_ == 0 ? "30: metade das imagens, na mesma velocidade. É o modo que menos esquenta o aparelho."
-                : cosmos_resolution_ >= 3 ? "Acima de 1080p a imagem fica mais nítida, mas o aparelho esquenta mais e pode perder velocidade."
+                : cosmos_resolution_ >= 3 ? "Acima de 1080p a imagem fica mais nítida, mas o aparelho esquenta mais. Se ele não der conta, o jogo baixa a resolução sozinho e volta depois."
                 : cosmos_resolution_ <= 1 ? "720p ou menos alivia a GPU. Use se o aparelho esquentar em partidas longas."
                                           : "1080p com 60 imagens é o modo original do jogo. Vale a partir do próximo JOGAR.";
             flow(p, bx + 2 * u, y - 52 * u, W - 4 * u, 12 * u, tip, soft, Face::Body, Align::Left, 3);

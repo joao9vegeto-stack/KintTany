@@ -31,6 +31,15 @@ def main():
     for source in ("host/performance_overlay.cpp","host/launcher/launcher_ui.cpp","host/gpu/metal/metal_device.mm"):
         I.run(["xcrun","--sdk","iphoneos","clang++","-target","arm64-apple-ios26.0","-isysroot",sdk,"-std=c++20","-fobjc-arc","-fsyntax-only",
                "-I"+str(I.K),"-I"+str(I.K/"runtime"),"-I"+str(I.K/"third_party"),"-I"+str(I.K/"host"),str(I.K/source)],cwd=I.K)
+    dx=[str(I.K/"dx"/f) for f in ("d3d9_shader.cpp","d3d9_shadergen.cpp")]
+    I.run(["c++","-std=c++17","-O2","-I"+str(I.K),str(here/"full-cover-test.cpp"),*dx,"-o",str(body/"cover")],cwd=I.K)
+    I.run([str(body/"cover")],cwd=I.K)
+    # The whole Direct3D renderer on this Mac's GPU, then again under Metal's own validation.
+    I.run(["xcrun","--sdk","macosx","clang++","-std=c++20","-fobjc-arc","-O2","-w","-I"+str(I.K),"-I"+str(I.K/"host"),"-I"+str(I.K/"runtime"),"-I"+str(metal),
+           str(here/"gpu-cost-test.mm"),str(metal/"d3d9_metal.mm"),str(metal/"metal_device.mm"),str(metal/"frame_output.mm"),str(I.K/"host/gpu/d3d9_warm.cpp"),*dx,
+           "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-framework","CoreVideo","-o",str(body/"renderer")],cwd=I.K)
+    I.run([str(body/"renderer")],cwd=body)
+    I.run(["env","MTL_DEBUG_LAYER=1",str(body/"renderer")],cwd=body)
     print("[1/3] Generate actual game configuration",flush=True)
     I.setup()
     build=I.R/"smoke-build"
