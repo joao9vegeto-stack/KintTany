@@ -9,10 +9,35 @@ the archive and only the registry binding changes.
 import concurrent.futures as cf,json,os,re,subprocess
 from pathlib import Path
 LIST="hot-functions.txt"
-FLAGS=["-O3","-ffp-contract=off"]
+# Every device of iOS 26 has at least this processor; the default is the one of 2013.
+FLAGS=["-O3","-ffp-contract=off","-mcpu=apple-a12"]
 # Entries the dispatcher or the gates observe by address keep their own body.
 RESERVED={0x0089ab90,0x0089fa20,0x004ad840,0x004fc960,0x009cdc90,0x009e9ac0,0x00c2bfdc,
           0x00c2bef0,0x00c77ab0,0x006f8670,0x00c4b3e0,0x00e79a00,0x00e79a30,0x00e6c5d4}
+# A call whose target is known went through the run-time table all the same: a hash, a
+# load from a quarter of a megabyte and an indirect jump, millions of times a second.
+# Keep the thread's poll count and its trail for a crash, and call the function itself.
+DIRECT="""typedef struct {uint32_t seq;struct {uint32_t target,esp,ecx,fs;} ring[32];} SsssTrail;
+typedef struct {CPU cpu;SsssTrail*trail;} SsssCaller;
+void ssss_native_checkpoint(uint32_t,uint32_t);
+static inline __attribute__((always_inline)) void ssss_direct(CPU*c,uint32_t a,void(*f)(CPU*)){
+    SsssTrail*const t=((SsssCaller*)c)->trail;const uint32_t n=t->seq;
+    t->ring[n&31u].target=a;t->ring[n&31u].esp=c->esp;t->ring[n&31u].ecx=c->ecx;t->ring[n&31u].fs=c->fs_base;
+    t->seq=n+1u;
+    if(__builtin_expect(((n+1u)&63u)==0,0))ssss_native_checkpoint(a,c->fs_base);
+    f(c);
+}
+"""
+CALL=re.compile(r"\bdispatch\(c,\s*0x([0-9a-fA-F]{1,8})u?\);")
+def direct(text,targets,used):
+    def one(m):
+        a=int(m[1],16)
+        if a not in targets:return m[0]
+        used.add(a);return f"ssss_direct(c,0x{a:08X}u,SSSS_HOT_{a:08X});"
+    return CALL.sub(one,text)
+def declared(batch):
+    names=sorted({x for _,t in batch for x in re.findall(r"ssss_direct\(c,0x([0-9A-F]{8})u",t)})
+    return "".join(f"void SSSS_HOT_{x}(CPU*restrict);\n" for x in names)
 def parse(text):
     out=[]
     for line in text.splitlines():
@@ -100,9 +125,13 @@ def apply(recovery):
     prefix='#include "cpu.h"\n#include "ssss_cpu_query.h"\n#include "ssss_x87_control.h"\n#include <stdio.h>\n#include <stdlib.h>\nvoid dispatch(CPU*,uint32_t);\nvoid dispatch_jmp(CPU*,uint32_t);\n'
     i=recovery.flags.index("-O1")
     flags=recovery.flags[:i]+FLAGS+["-I",str(folder)]+recovery.flags[i+1:]
+    # Entries with their own handling in the dispatcher never have a hot body (RESERVED).
+    targets={a for a,_ in pending};used=set()
+    pending=everything=[(a,direct(t,targets,used)) for a,t in pending]
+    prefix+=DIRECT
     def build(batch,tag,prefix=prefix,flags=flags,where=folder):
         src=where/f"hot-{tag}.c";obj=src.with_suffix(".o")
-        src.write_text(prefix+"\n".join(s for _,s in batch))
+        src.write_text(prefix+declared(batch)+"\n".join(s for _,s in batch))
         try:
             p=subprocess.run(flags+["-c",str(src),"-o",str(obj)],capture_output=True,text=True,timeout=240)
             if p.returncode==0:
@@ -139,6 +168,20 @@ def apply(recovery):
             for obj,addrs in good:objects.append(obj);accepted|=addrs
             for a,why in bad:rejected[f"{a:08x}"]=why
             if j%20==0 or j==len(groups):print(f"Hot compile {j}/{len(groups)} | {len(accepted)} entries",flush=True)
+    # A target whose own hot body was refused: the same name leads to its original body.
+    lost=sorted(used-accepted)
+    if lost:
+        if set(lost)&REQUIRED:raise RuntimeError("Hot body of the frame clock refused")
+        # An x87-corrected entry keeps that body.
+        fixed=I.R/"x87-overrides.json";fixed=set(json.loads(fixed.read_text())["addresses"]) if fixed.exists() else set()
+        bodies=[]
+        for a in lost:
+            name=f"SSSS_X87_{a:08X}" if a in fixed else f"L_{a:08X}"
+            bodies.append((a,f"void {name}(CPU*);\nvoid SSSS_HOT_{a:08X}(CPU*restrict c){{{name}(c);}}"))
+        good,bad=build(bodies,"lost")
+        for obj,addrs in good:objects.append(obj);accepted|=addrs
+        if bad:raise RuntimeError("Direct call target unavailable: "+str(bad)[:400])
+    print(f"SSSS_DIRECT_CALLS targets={len(used)} sites={sum(t.count('ssss_direct(c,') for _,t in everything)} through_original={len(lost)}",flush=True)
     if not accepted:raise RuntimeError("No hot function compiled: "+json.dumps(rejected)[:600])
     new=I.R/"libssss_hot.a";lst=folder/"objects.list"
     lst.write_text("\n".join(str(x) for x in [recovery.lib,*objects])+"\n")

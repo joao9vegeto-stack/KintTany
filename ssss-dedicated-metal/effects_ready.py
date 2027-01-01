@@ -59,6 +59,94 @@ def backend(k):
             case MTLPixelFormatRG32Float:
 """+a)
     p.write_text(s)
+def late(k):
+    """A combination nobody has seen yet must not stop the fight: the phone froze for 0.83 s
+    while 30 were built one after the other inside a frame. An object of the scene waits a
+    few frames, built on every free processor; the rest of the picture goes on."""
+    p=k/"host/gpu/metal/d3d9_metal.mm";s=p.read_text()
+    s=rep(s,"""        id<MTLFunction> vfn = function(vs_key, vp, variant, false);
+        id<MTLFunction> ffn = function(ps_key, pp, variant, true);
+        if (!vfn || !ffn) {
+            skip("untranslated shader");
+            return;
+        }
+        const uint32_t *rs = d.render_state;
+""","""        const uint32_t *rs = d.render_state;
+        // Only what is drawn again every frame: solid objects of the scene and their shadows,
+        // never a full-screen step, the fight's panel or a small picture made once.
+        const bool may_wait = late_ && warm_pool_ && rs[7] && pass_depth_ &&
+                              (!pass_color_[0] || pass_color_[0].width >= 1000);
+        const auto translated = [&] {
+            return function(vs_key, vp, variant, false) && function(ps_key, pp, variant, true);
+        };
+        if (!may_wait && !translated()) {
+            skip("untranslated shader");
+            return;
+        }
+""")
+    s=rep(s,"""        id<MTLRenderPipelineState> pso = pipeline(key, d, vp, pp, variant, cf, df);
+        if (!pso) {
+""","""        id<MTLRenderPipelineState> pso = pipeline(key, d, vp, pp, variant, cf, df, may_wait);
+        if (!pso && waiting_) {
+            ++late_draws_;
+            return;
+        }
+        if (may_wait && !translated()) {
+            skip("untranslated shader");
+            return;
+        }
+        if (!pso) {
+""")
+    s=rep(s,"const MTLPixelFormat cf[4], MTLPixelFormat df) {\n        key = mix(key, 0x5a3f0000ull + pass_samples_);\n",
+            "const MTLPixelFormat cf[4], MTLPixelFormat df,\n                                        bool may_wait) {\n        waiting_ = false;\n        key = mix(key, 0x5a3f0000ull + pass_samples_);\n")
+    a="        d9warm::PipelineHint hint;\n        hint.vertex = d.vs_key"
+    s=rep(s,a,"""        auto awaited = may_wait ? awaited_.find(key) : awaited_.end();
+        if (awaited != awaited_.end()) {
+            const auto state = warm_pipelines_.state(awaited->second.entry);
+            using S = decltype(warm_pipelines_)::State;
+            // A second is more than it takes; after that this draw waits like any other.
+            if ((state == S::Queued || state == S::Running) &&
+                CACurrentMediaTime() - awaited->second.since < 1.0) {
+                waiting_ = true;
+                return nil;
+            }
+            awaited_.erase(awaited);
+            may_wait = false;
+        }
+"""+a)
+    a="        auto value = warm_pipelines_.get(\n"
+    s=rep(s,a,"""        if (may_wait) {
+            const std::string line = hint.line();
+            auto build = [this, hint, &vp, &pp] { return compile_pipeline(hint, vp, pp); };
+            auto entry = warm_pipelines_.reserve(line, build);
+            warm_pipelines_.enqueue(*warm_pool_, line, build);
+            const auto state = warm_pipelines_.state(entry);
+            using S = decltype(warm_pipelines_)::State;
+            if (state == S::Queued || state == S::Running) {
+                awaited_[key] = {entry, CACurrentMediaTime()};
+                ++late_pipelines_;
+                waiting_ = true;
+                return nil;
+            }
+        }
+"""+a)
+    a="    d9warm::OnceCache<std::shared_ptr<WarmPipeline>> warm_pipelines_;\n"
+    s=rep(s,a,a+"""    // Combinations being built while the picture goes on without them.
+    struct Awaited {
+        d9warm::OnceCache<std::shared_ptr<WarmPipeline>>::Handle entry;
+        double since;
+    };
+    std::unordered_map<uint64_t, Awaited> awaited_;
+    const bool late_ = warm_enabled_ && recomp_env("EFFECTS_LATE");
+    bool waiting_ = false; // the last pipeline() found its combination still being built
+    uint64_t late_pipelines_ = 0, late_draws_ = 0;
+""")
+    a="            compile_us_.load() / 1000.0);\n"
+    s=rep(s,a,a+"""        if (late_)
+            fprintf(stderr, "SSSS_EFFECTS_LATE combinations=%llu draws_left_out=%llu\\n",
+                    (unsigned long long)late_pipelines_, (unsigned long long)late_draws_);
+""")
+    p.write_text(s)
 def hold(k):
     p=k/"host/gpu/d3d9_host.cpp";s=p.read_text()
     a="void host_d9_present(uint32_t backbuffer, uint32_t width, uint32_t height) {\n"
@@ -97,7 +185,7 @@ template <class T> static void build_effects_first(T *t) {
     p.write_text(s)
     p=k/"host/sdl/main.cpp";s=p.read_text()
     a='    os_setenv("RECOMP_SSSS_MODE",modes[mode]);\n'
-    s=rep(s,a,a+'    os_setenv("RECOMP_EFFECTS_DIR",host_layout().profile_dir.c_str());\n')
+    s=rep(s,a,a+'    os_setenv("RECOMP_EFFECTS_DIR",host_layout().profile_dir.c_str());\n    os_setenv("RECOMP_EFFECTS_LATE","1");\n')
     p.write_text(s)
 def screen(k):
     p=k/"host/sdl/platform_ui_ios.mm";s=p.read_text()
@@ -177,5 +265,5 @@ extern "C" void ssss_effects_screen(size_t done, size_t total) {
     if "#include <unistd.h>" not in s:s="#include <unistd.h>\n"+s
     p.write_text(s)
 def kit(k):
-    warm(k);backend(k);hold(k);screen(k)
+    warm(k);backend(k);late(k);hold(k);screen(k)
     print("SSSS_EFFECTS_FIRST_READY built before the first picture, remembered on the phone",flush=True)

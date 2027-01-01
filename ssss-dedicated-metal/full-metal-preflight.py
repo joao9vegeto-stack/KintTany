@@ -40,6 +40,7 @@ def main():
            "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-framework","CoreVideo","-o",str(body/"renderer")],cwd=I.K)
     kept=body/"effects";known=kept/"d3d9-warm.txt"
     I.run(["env","RECOMP_EFFECTS_DIR="+str(kept),str(body/"renderer")],cwd=body)
+    I.run(["env","MTL_DEBUG_LAYER=1","RECOMP_EFFECTS_LATE=1","RECOMP_EFFECTS_DIR="+str(body/"late"),str(body/"renderer")],cwd=body)
     # What one run combined, the next one must know before it draws, and learn nothing new.
     first=known.read_text()
     if first.count("\nP1 ")<5:raise RuntimeError("Effect combinations were not kept")

@@ -6,7 +6,7 @@ from PIL import Image,ImageDraw
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-DEST="1cpTYqF7YMVB-_b9nl_qLt8nSXxylGmYN"
+DEST="1yA3h_IkeOyX0i9jQgRmQVxvbkKdQZ5Fj"
 PARENT="15A_cjEye6luQzy8E7j97BzkbcWrNgv0m"
 PENDING="SSSS2iOS-build51-visual-audit.pending"
 def sha(path):

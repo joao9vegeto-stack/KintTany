@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <unistd.h>
 void *host_d9_take_stage() { return nullptr; }
 bool host_present_drawable(int *, int *) { return false; }
 extern "C" double host_game_passes(void);
@@ -113,6 +114,34 @@ int main() {
         texture(3, 21, 0);
         texture(4, 21, HOST_D9_USAGE_RENDERTARGET);
         CHECK(at(.5) == 0); // a new target holds no old memory
+        if (getenv("RECOMP_EFFECTS_LATE")) {
+            // An object whose combination is new joins the picture a little later, by itself.
+            State t;
+            t.rs[7] = 1;
+            int frames = 0;
+            bool missing = false;
+            for (; frames < 400; ++frames) {
+                clear(3, 0xff00ff00);
+                quad(t, -1, 1, .5f, 1, 0, 0, 1);
+                const uint32_t c = at(.5);
+                CHECK(c == 0xff0000 || c == 0x00ff00);
+                if (c == 0xff0000)
+                    break;
+                missing = true;
+                usleep(5000);
+            }
+            CHECK(missing && frames < 300);
+            printf("new combination drawn after %d frames\n", frames);
+            // Without the depth test nothing may be left out.
+            t.rs[7] = 0, t.rs[27] = 1;
+            clear(3, 0xff00ff00);
+            quad(t, -1, 1, .5f, 1, 0, 0, 1);
+            CHECK(at(.5) == 0xffff00);
+            delete gpu_;
+            printf("late effects: %d checks, %d failures\n", checks, failures);
+            fflush(nullptr);
+            _exit(failures != 0);
+        }
         std::vector<uint8_t> px(size_t(kW) * kH * 4);
         for (uint32_t i = 0; i < kW * kH; ++i) {
             const bool left = i % kW < kW / 2;
