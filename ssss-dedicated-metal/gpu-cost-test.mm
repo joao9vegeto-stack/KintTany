@@ -22,8 +22,9 @@ uint32_t host_dump_every(void) { return 0; }
 const char *host_dump_dir(void) { return "."; }
 int host_write_ppm(const char *, const uint8_t *, int, int) { return 0; }
 static int checks = 0, failures = 0;
-#define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("gpu cost line %d: %s\n", __LINE__, #x); } } while (0)
+#define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("gpu cost line %d: %s (read %06x %06x)\n", __LINE__, #x, seen[0], seen[1]); } } while (0)
 using W = std::vector<uint32_t>;
+static uint32_t seen[2]; // the last two pixels read, for a failure's message
 static D9Backend *gpu_;
 static const uint32_t kW = 1280, kH = 720;
 static const W kVs = {0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001,
@@ -37,7 +38,7 @@ struct State {
     uint32_t texture = 0, clip = 0, color = 1, depth = 2;
     float plane[4] = {};
     State() {
-        rs[8] = 3; rs[14] = 1; rs[19] = 2; rs[20] = 1; rs[22] = 1; rs[23] = 4; rs[25] = 8; rs[171] = 1;
+        rs[8] = 3; rs[14] = 1; rs[19] = 2; rs[20] = 2; rs[22] = 1; rs[23] = 4; rs[25] = 8; rs[171] = 1;
         rs[53] = rs[54] = rs[55] = 1; rs[56] = 8; rs[58] = rs[59] = 0xffffffff;
         rs[168] = rs[190] = rs[191] = rs[192] = 15;
     }
@@ -85,7 +86,8 @@ static uint32_t at(double x, uint32_t id = 1) {
     if (!gpu_->read(id, 0, 0, px.data(), kW * 4))
         return 0xdeadbeef;
     const uint8_t *q = &px[(size_t(kH / 2) * kW + size_t(x * kW)) * 4];
-    return uint32_t(q[2]) << 16 | uint32_t(q[1]) << 8 | q[0];
+    seen[0] = seen[1];
+    return seen[1] = uint32_t(q[2]) << 16 | uint32_t(q[1]) << 8 | q[0];
 }
 static void texture(uint32_t id, uint32_t format, uint32_t usage) {
     HostD9TextureDesc t{};
