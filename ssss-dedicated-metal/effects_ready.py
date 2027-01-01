@@ -5,6 +5,7 @@ combine them: that list is kept on the phone from run to run, and the package br
 one recorded in the build machine's own match."""
 from pathlib import Path
 from gpu_cost import rep
+H=Path(__file__).resolve().parent
 def warm(k):
     p=k/"host/gpu/d3d9_warm.h";s=p.read_text()
     a="    size_t pending() const;\n"
@@ -44,6 +45,14 @@ def backend(k):
         *total = warm_pool_ ? warm_pool_->taken.load() : 0;
         *done = warm_pool_ ? std::min(*total, warm_pool_->finished.load()) : 0;
     }
+    // Says so in the log: a list that is not kept looks like one that is.
+    void write_hints() {
+        const bool ok = warm_hints_.flush();
+        if (!ok || !hints_written_.exchange(true))
+            fprintf(stderr, "SSSS_EFFECTS_SAVED ok=%d shaders=%zu combinations=%zu\\n", int(ok),
+                    warm_hints_.shaders().size(), warm_hints_.pipelines().size());
+    }
+    std::atomic<bool> hints_written_{false};
     void load_brought_hints() {
         if (NSString *path = [NSBundle.mainBundle pathForResource:@"effects" ofType:@"txt"])
             warm_hints_.add_from(path.UTF8String);
@@ -51,6 +60,7 @@ def backend(k):
                 warm_hints_.pipelines().size());
     }
 """+a)
+    s=rep(s,"                warm_hints_.flush();\n","                write_hints();\n")
     a="            case MTLPixelFormatRGBA16Unorm:\n            case MTLPixelFormatR16Float:\n"
     s=rep(s,a,"""            case MTLPixelFormatRGBA8Unorm:
             case MTLPixelFormatR16Unorm:
@@ -184,8 +194,9 @@ template <class T> static void build_effects_first(T *t) {
     if "#include <thread>" not in s:s="#include <thread>\n"+s
     p.write_text(s)
     p=k/"host/sdl/main.cpp";s=p.read_text()
+    if "#include <filesystem>" not in s:s="#include <filesystem>\n"+s
     a='    os_setenv("RECOMP_SSSS_MODE",modes[mode]);\n'
-    s=rep(s,a,a+'    os_setenv("RECOMP_EFFECTS_DIR",host_layout().profile_dir.c_str());\n    os_setenv("RECOMP_EFFECTS_LATE","1");\n')
+    s=rep(s,a,a+(H/"effects-folder.inc").read_text())
     p.write_text(s)
 def screen(k):
     p=k/"host/sdl/platform_ui_ios.mm";s=p.read_text()
