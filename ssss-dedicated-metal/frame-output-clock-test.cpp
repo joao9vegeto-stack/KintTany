@@ -34,5 +34,16 @@ int main() {
     }
     OutputClock c; auto none = [](uint64_t) {}; c.add(1, 1.0, 1.01, .008, none); c.add(2, 1.3, 1.31, .008, none);
     auto p = c.pick(1.2, none); check(p.older == 1 && p.newer == 1 && p.phase == 0, "nothing invented across a stall", 0);
+    { // Not making: every picture of the game at the first refresh after it is ready.
+        OutputClock d; uint64_t last = 0; int seen = 0, late = 0; double next = 0; uint64_t id = 0;
+        for (int n = 0; n < 1200; ++n) { const double now = n / 120.; while (next <= now) { d.add(++id, next, now + .008, 1 / 120., none); next += 1 / 47.; }
+            auto q = d.latest(none); check(q.phase == 0 && q.older == q.newer, "only the game's pictures", 47); seen += q.older != last; late += q.older != id; last = q.older; }
+        check(seen == (int)id && !late && d.size() == 1, "no picture lost or held back", 47);
+        d.pick(next + 1, none); }
+    { // A heavy first moment must not switch the option off for good; a heavy game must.
+        MakingBudget b; double now = 0; int on = 0; for (int i = 0; i < 12; ++i) b.cost(30); for (int i = 0; i < 1200; ++i, now += 1 / 120.) { b.cost(i < 60 ? 9 : 2.5); on += b.allowed(now, 6); }
+        check(on > 700, "generation comes back", 0);
+        MakingBudget c; on = 0; for (int i = 0; i < 2400; ++i, now += 1 / 120.) { const bool go = c.allowed(now, 11); if (go) c.cost(5); on += go; }
+        check(on < 400, "generation leaves the game its GPU", 0); }
     printf("SSSS_FRAME_CLOCK_TEST failures=%d\n", failed); return failed != 0;
 }

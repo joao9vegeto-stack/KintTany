@@ -26,7 +26,11 @@ def main():
            "-c",str(metal/"frame_output.mm"),"-o",str(body/"ios.o")],cwd=I.K)
     I.run(["xcrun","--sdk","macosx","clang++","-std=c++20","-fobjc-arc","-O2","-I"+str(metal),str(here/"frame-output-metal-test.mm"),str(metal/"frame_output.mm"),
            "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-o",str(body/"metal")],cwd=I.K)
-    I.run([str(body/"metal")],cwd=I.K)
+    I.run([str(body/"metal"),str(here.parent/"launcher/cosmos.metal")],cwd=I.K)
+    # What only the phone's SDK compiles: CoreText in the counters and the launcher.
+    for source in ("host/performance_overlay.cpp","host/launcher/launcher_ui.cpp","host/gpu/metal/metal_device.mm"):
+        I.run(["xcrun","--sdk","iphoneos","clang++","-target","arm64-apple-ios26.0","-isysroot",sdk,"-std=c++20","-fobjc-arc","-fsyntax-only",
+               "-I"+str(I.K),"-I"+str(I.K/"runtime"),"-I"+str(I.K/"third_party"),"-I"+str(I.K/"host"),str(I.K/source)],cwd=I.K)
     print("[1/3] Generate actual game configuration",flush=True)
     I.setup()
     build=I.R/"smoke-build"

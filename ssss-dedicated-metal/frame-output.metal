@@ -189,9 +189,17 @@ static float4 fo_layer(texture2d<float, access::sample> prev,
     const float2 taps[4] = {float2(-2.f, -1.f), float2(2.f, 1.f), float2(1.f, -2.f), float2(-1.f, 2.f)};
     float3 sum = float3(0.f, 0.f, 0.f);
     float weight = 0.f, error = 0.f;
-    for (int i = 0; i < 4; ++i) {
+    float4 near[4];
+    for (int i = 0; i < 4; ++i)
+        near[i] = layer.read(uint2(clamp(int2(base) + int2(i & 1, i >> 1), int2(0, 0), limit)));
+    // Where all four move alike, which is most of a picture, one of them is enough.
+    float apart = 0.f;
+    for (int i = 1; i < 4; ++i)
+        apart = max(apart, max(abs(near[i].x - near[0].x), abs(near[i].y - near[0].y)));
+    const bool alike = apart < 0.13f && min(min(near[0].w, near[1].w), min(near[2].w, near[3].w)) > 0.5f;
+    for (int i = 0; i < (alike ? 1 : 4); ++i) {
         const int2 corner = int2(i & 1, i >> 1);
-        const float4 m = layer.read(uint2(clamp(int2(base) + corner, int2(0, 0), limit)));
+        const float4 m = near[i];
         if (m.w < 0.5f) continue;
         const float2 v = m.xy * (4.f * px); // luma-0 pixels to texture coordinates
         float w = (corner.x ? f.x : 1.f - f.x) * (corner.y ? f.y : 1.f - f.y) + 0.02f;
@@ -242,7 +250,8 @@ static float3 fo_between(texture2d<float, access::sample> prev,
         if (detail > 0.03f) return b0;
     }
     const float4 near = fo_layer(prev, next, front, uv, t);
-    const float4 far = fo_layer(prev, next, behind, uv, t);
+    // The layer behind only matters where the one in front does not hold.
+    const float4 far = near.w < 0.012f ? near : fo_layer(prev, next, behind, uv, t);
     // Still and plain: unless something passed here between the two pictures.
     if (moving < 0.012f && near.w > 0.012f) return b0;
     // In front if both images agree on it, else what lies behind.
@@ -257,13 +266,16 @@ static float3 fo_linearize(float3 c) {
     return float3(c.x <= 0.04045f ? low.x : high.x, c.y <= 0.04045f ? low.y : high.y,
                   c.z <= 0.04045f ? low.z : high.z);
 }
-// The game's picture is SDR. Up to 60% of white nothing changes; above it the
-// light grows smoothly to `peak`, all three channels together so hues hold.
+// The game's picture is SDR. Middle tones stay where they are; from there up the light
+// grows smoothly to `peak`, all three channels together so hues hold. Strong colours
+// also open half way into the display's wider gamut (Display P3), greys do not move.
 static float3 fo_expand(float3 c, float peak) {
     const float3 l = fo_linearize(c);
+    const float3 exact = float3(dot(l, float3(0.8225f, 0.1775f, 0.f)), dot(l, float3(0.0332f, 0.9668f, 0.f)),
+                                dot(l, float3(0.0171f, 0.0724f, 0.9105f)));
     const float top = max(l.x, max(l.y, l.z));
-    const float k = clamp((top - 0.32f) / 0.68f, 0.f, 1.f);
-    return l * (1.f + (peak - 1.f) * k * k);
+    const float k = clamp((top - 0.216f) / 0.784f, 0.f, 1.f);
+    return mix(exact, l, 0.5f) * (1.f + (peak - 1.f) * k * (0.35f + 0.65f * k));
 }
 
 struct OutputVertex { float4 position [[position]]; float2 uv; };

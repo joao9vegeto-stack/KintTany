@@ -1,5 +1,5 @@
 // Statistical profiler: where each guest thread really spends its time.
-// Every 5 ms it briefly stops a thread, reads its PC and frame chain, and lets
+// Every 20 ms it briefly stops a thread, reads its PC and frame chain, and lets
 // it go. No allocation, lock or log happens while a thread is stopped.
 #if defined(__APPLE__)&&defined(__aarch64__)&&defined(SSSS_PORT_SCHED_POLL)
 #include <dlfcn.h>
@@ -59,7 +59,7 @@ static void run(){
     // A long wait of the main thread: what every other thread ran meanwhile.
     unsigned stalled=0;std::map<std::pair<unsigned,uint32_t>,unsigned> during;
     const auto stall_end=[&]{
-        if(stalled>=20){
+        if(stalled>=5){
             std::vector<std::pair<unsigned,std::pair<unsigned,uint32_t>>> f;
             for(auto&x:during)f.emplace_back(x.second,x.first);
             std::sort(f.rbegin(),f.rend());
@@ -72,7 +72,7 @@ static void run(){
     Dl_info own{};dladdr(reinterpret_cast<void*>(&run),&own);
     auto last=std::chrono::steady_clock::now();
     for(;;){
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
         std::vector<Thread> now;{std::lock_guard<std::mutex> l(mu);now=threads();}
         for(const auto&t:now){
             Sample s;if(!grab(t,s))continue;

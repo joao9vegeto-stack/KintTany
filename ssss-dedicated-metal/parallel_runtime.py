@@ -16,6 +16,9 @@ def rep(s,a,b):
 # Shims that touch only their arguments, guest memory and this thread's own CRT
 # cell. They never block, call the guest or own a handle.
 PLAIN=("memcpy memmove memset memcmp memchr memcpy_s memmove_s strlen strcmp strncmp strchr strcpy strncpy "
+       # A new animation binds its bones by name: ~27,000 of these from a worker, 33 us each with
+       # the baton, were the 0.3-1 s freezes of a battle.
+       "_stricmp _strcmpi _strnicmp strrchr strstr strcat strncat tolower toupper "
        "rand srand floor ceil fabs fmod sqrt pow exp log log10 sin cos tan asin acos atan atan2 "
        "floorf ceilf fabsf fmodf sqrtf powf expf logf log10f sinf cosf tanf asinf acosf atanf atan2f "
        "_CIsqrt _CIpow _CIexp _CIlog _CIlog10 _CIsin _CIcos _CItan _CIasin _CIacos _CIatan _CIatan2").split()
@@ -218,6 +221,13 @@ void sched_thread_body_leave(uint32_t nest) {
         wr32(sys, (1u << ssss_guest_processors()) - 1u);
     set_eax(c, 1);
 """)
+    # The frame limiter (00444850) spins on Sleep(0) and the counter for a third of the
+    # main thread's time: heat, and then a slower phone. It sleeps through most of it
+    # now; its own loop still decides when the frame is over.
+    b="void k_Sleep(X86 *c) {\n"
+    s=rep(s,b,"static bool ssss_frame_wait(X86 *c);\n"+b+"    if (ssss_frame_wait(c)) {\n        set_eax(c, 0);\n        return;\n    }\n")
+    b="void sched_sleep_ms(uint32_t ms) {\n"
+    s=rep(s,b,(H/"frame-wait.inc").read_text()+b)
     # Interlocked* is a full barrier on x86: plain accesses after it may not
     # move before its store either, which an ARM atomic alone permits.
     for n,x in (("Increment","xadd32(arg(c, 0), 1u) + 1u"),("Decrement","xadd32(arg(c, 0), 0xffffffffu) - 1u"),("Exchange","xchg32(arg(c, 0), arg(c, 1))")):

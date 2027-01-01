@@ -204,12 +204,7 @@ int main(int argc, char **argv) {
     switch (outcome.result) {'''),
         ('    if (id != kDeleteData)\n        confirm_delete_ = false;',r'''    fprintf(stderr,"[launcher] action=%d label=%s\n",id,it->label.c_str());
     if (id != kDeleteData)
-        confirm_delete_ = false;'''),
-        ('case kCosmosDiagnostics: screen_=Screen::Diagnostics;focus_=0;rebuild();break;',r'''case kCosmosDiagnostics:
-        fprintf(stderr,"[diagnostic] root=%s state=%s missing=%zu\n",status_.root.c_str(),state_name(status_.state),status_.missing.size());
-        for(const auto &name:status_.missing)fprintf(stderr,"[diagnostic] missing=%s\n",name.c_str());
-        show("Log salvo na raiz Documents: log.txt. Sessão anterior: log.prev.txt.");
-        break;''')])
+        confirm_delete_ = false;''')])
     print("SSSS_DIAGNOSTICS_APPLIED",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=pathlib.Path,required=True);main(p.parse_args().kit)

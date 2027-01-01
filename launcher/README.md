@@ -1,21 +1,11 @@
 # Launcher Cosmos
 
-UI original do projeto, com identidade celestial e metálica: céu procedural, anéis zodiacais, emblema alado, tipografia CoreText e componentes em dourado/azul. O tema mantém as ações reais do host (importação, verificação, gerenciamento de saves, jogar, sair) e desativa a inicialização automática. Layout adaptativo para orientação horizontal e vertical.
+Arte procedural original, sem nenhum arquivo do jogo.
 
-## Aplicação
+- `cosmos.metal`: o céu (nebulosa, estrelas, constelação de Pégaso, meteoros, toque), um único passo de GPU. `cosmos-test.cpp` roda o mesmo arquivo na CPU.
+- `theme.inc`: as páginas (principal, configurações, última partida, arquivos, avisos) sobre o modelo do host.
+- `paint.h`: formas suavizadas e texto CoreText; os contadores do jogo também usam.
+- `prepare.py`: aplica o modelo e as páginas ao host fixado; `sky.py` (chamado no fim de `ssss-dedicated-metal/prepare.py`) liga o céu ao laço do launcher.
 
-```sh
-python3 launcher/prepare.py --kit /caminho/do/checkout/web-recomp-kit
-```
-
-A adaptação é limitada ao commit de host fixado. Ela não dispara GitHub Actions. Executar antes de configurar CMake e compilar a próxima build. O patch adiciona CoreText/CoreGraphics no iOS e fallback portátil de texto no Linux.
-
-Preferências de exibição persistidas no perfil em `ssss-display-request.txt`: índices de resolução (480, 720, 1080, 1440, 2160), FPS (30, 60, 120), HDR e HUD FPS. São solicitações locais, **não configurações já ligadas ao renderizador**. Devem ser conectadas e testadas antes de anunciar efeito real.
-
-## Validação pendente
-
-- Compilar a integração em Linux/iOS; executar testes de launcher e conferir layout em iPhone/iPad.
-- Confirmar que o launcher abre mesmo sem o jogo, sem inicialização automática.
-- Testar importação, navegação com toque/controle, persistência de preferências e saves.
-- Integrar seleção de resolução/FPS/HDR com capacidades reais do renderer.
-- Confirmar dados CPK e logs da execução. Arte procedural original; ícone original do executável depende da etapa de extração e empacotamento.
+`ssss-display-request.txt` no perfil: resolução (0-4: 480, 720, 1080, 1440, 2160), FPS (0-2: 30, 60, 120), HDR, contador técnico, formato (3), contador simples. O host lê no JOGAR.
+`ssss-last-session.txt`: resumo da última partida, escrito pelo apresentador (`ssss-dedicated-metal/play-stats.h`).

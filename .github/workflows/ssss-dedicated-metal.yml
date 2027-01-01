@@ -374,6 +374,12 @@ jobs:
           python -u ssss-dedicated-metal/aot-batch-test.py
           python -u ssss-dedicated-metal/dispatch-overlay-test.py
           python -u ssss-dedicated-metal/local-state-test.py clang
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/play-stats-test.cpp -o "$RUNNER_TEMP/ssss-play-stats-test"
+          "$RUNNER_TEMP/ssss-play-stats-test"
+          mkdir -p "$RUNNER_TEMP/ssss-cosmos"
+          grep -v '^#include <metal_stdlib>\|^using namespace metal' launcher/cosmos.metal > "$RUNNER_TEMP/ssss-cosmos/cosmos-body.inc"
+          clang++ -std=c++20 -O2 -w -I"$RUNNER_TEMP/ssss-cosmos" launcher/cosmos-test.cpp -o "$RUNNER_TEMP/ssss-cosmos/test"
+          "$RUNNER_TEMP/ssss-cosmos/test"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror ssss-dedicated-metal/battle-test.cpp -o "$RUNNER_TEMP/ssss-battle-test"
           "$RUNNER_TEMP/ssss-battle-test"
           for cc in g++ clang++; do

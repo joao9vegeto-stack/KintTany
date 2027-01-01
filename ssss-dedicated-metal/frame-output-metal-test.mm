@@ -26,7 +26,7 @@ static double psnr(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b)
     double s = 0; for (size_t i = 0; i < a.size(); ++i) { const double d = (a[i] - b[i]) / 255.; s += d * d; }
     return -10 * std::log10(s / (a.size() * .75) + 1e-12);
 }
-int main() {
+int main(int argc, char **argv) {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         if (!device) { fprintf(stderr, "SSSS_FRAME_OUTPUT_METAL no device\n"); return 1; }
@@ -67,6 +67,30 @@ int main() {
         make(tc, tc, 0, 3, wide); std::vector<__fp16> h(size_t(W) * H * 4); [wide getBytes:h.data() bytesPerRow:W * 8 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
         float top = 0; for (size_t i = 0; i < h.size(); ++i) if (i % 4 != 3) top = std::max(top, (float)h[i]);
         printf("HDR brightest value %.2f\n", top); check(top > 2 && top < 3.01f, "HDR goes above white and not beyond the peak");
+        if (argc > 1) { // the launcher's sky, at a phone's size
+            NSError *error = nil; id<MTLLibrary> lib = nil;
+            NSString *source = [NSString stringWithContentsOfFile:[NSString stringWithUTF8String:argv[1]] encoding:NSUTF8StringEncoding error:&error];
+            if (source) lib = [device newLibraryWithSource:source options:nil error:&error];
+            MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+            d.vertexFunction = [lib newFunctionWithName:@"cosmos_vertex"]; d.fragmentFunction = [lib newFunctionWithName:@"cosmos_fragment"];
+            d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+            id<MTLRenderPipelineState> sky = lib ? [device newRenderPipelineStateWithDescriptor:d error:&error] : nil;
+            if (!sky) fprintf(stderr, "cosmos.metal: %s\n", error.localizedDescription.UTF8String);
+            check(sky != nil, "the launcher sky compiles");
+            if (sky) {
+                const std::vector<uint8_t> empty(a.size(), 0); id<MTLTexture> page = texture(MTLPixelFormatBGRA8Unorm, &empty);
+                const float look[16] = {float(W), float(H), 12.5f, 0, .5f, .5f, 99, 0, 1, 0, 1, 0, .5f, .4f, .2f, 0};
+                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = out; pass.colorAttachments[0].loadAction = MTLLoadActionDontCare; pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLCommandBuffer> cb = [queue commandBuffer]; id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+                [e setRenderPipelineState:sky]; [e setFragmentBytes:look length:sizeof look atIndex:0]; [e setFragmentTexture:page atIndex:0];
+                [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4]; [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
+                std::vector<uint8_t> r(a.size()); [out getBytes:r.data() bytesPerRow:W * 4 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+                double sum = 0; int brightest = 0; for (size_t i = 0; i < r.size(); i += 4) { sum += r[i]; brightest = std::max(brightest, int(r[i])); }
+                printf("launcher sky %.2f ms, mean blue %.1f, brightest %d\n", (cb.GPUEndTime - cb.GPUStartTime) * 1e3, sum / (r.size() / 4), brightest);
+                check(!cb.error && brightest > 120 && sum / (r.size() / 4) > 8, "the launcher sky draws");
+            }
+        }
         printf("SSSS_FRAME_OUTPUT_METAL_TEST failures=%d\n", failed); return failed != 0;
     }
 }

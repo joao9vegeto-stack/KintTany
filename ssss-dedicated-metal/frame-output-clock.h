@@ -5,6 +5,36 @@
 #include <cstdint>
 #include <deque>
 
+// Whether the GPU has room to make pictures. A slow moment pauses it; it is tried
+// again after a while, so neither the first picture nor one heavy scene decides for good.
+class MakingBudget {
+  public:
+    // `ms`: what one refresh of ours cost the GPU while making pictures.
+    void cost(double ms) {
+        if (ms <= 0 || ms > 100 || ++seen_ <= 12) return; // pipelines still warming up
+        // Another queue's work can fall inside the measured time: trust the low side.
+        ms_ = ms_ <= 0 ? ms : ms_ + (ms - ms_) * (ms < ms_ ? 0.15 : 0.03);
+    }
+    // `game_ms`: the game's own drawing for one of its pictures.
+    bool allowed(double now, double game_ms) {
+        const double most = std::clamp((15.5 - game_ms) / 2, 2.2, 6.0);
+        if (now < paused_) return false;
+        if (ms_ > most) {
+            paused_ = now + wait_;
+            wait_ = std::min(20.0, wait_ * 1.6);
+            ms_ = 0; seen_ = 0;
+            return false;
+        }
+        if (seen_ > 600) wait_ = 2; // five good seconds
+        return true;
+    }
+    double ms() const { return ms_; }
+
+  private:
+    double ms_ = 0, paused_ = -1, wait_ = 2;
+    unsigned seen_ = 0;
+};
+
 // The game's pictures carry the time the game finished them. The display plays
 // them `delay` later, so that the next picture is already there when the
 // moments between two of them are needed. The game itself is never sped up.
@@ -46,6 +76,15 @@ class OutputClock {
         p.newer = frames_[1].id;
         if (phase > 0.92) { p.older = p.newer; return p; }
         p.phase = float(phase);
+        return p;
+    }
+    // The newest picture, at once: what is shown while nothing is being made.
+    template <class F> Pick latest(F &&gone) {
+        Pick p;
+        if (frames_.empty()) return p;
+        while (frames_.size() > 1) { gone(frames_.front().id); frames_.pop_front(); }
+        now_ = std::max(now_, frames_[0].stamp);
+        p.older = p.newer = frames_[0].id;
         return p;
     }
     double delay() const { return delay_; }

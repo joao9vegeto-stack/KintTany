@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     Pair still = match(a, a); check(psnr(between(a, a, still, .5f), a) > 60, "a still picture is unchanged");
     const float3 grey = fo_expand(float3{.5f, .5f, .5f}, 3), white = fo_expand(float3{1, 1, 1}, 3), red = fo_expand(float3{1, .2f, .1f}, 3);
     check(std::fabs(grey.x - .2140f) < .001f, "HDR leaves mid tones"); check(std::fabs(white.x - 3) < .001f, "HDR white reaches the peak");
-    check(std::fabs(red.x / red.y - 1 / .03310f) < .05f, "HDR keeps the hue");
+    check(red.x > 2.5f && red.x > 15 * red.y && red.y > 0, "HDR keeps red red"); check(std::fabs(white.x - white.z) < .001f, "HDR keeps white white");
     float last = 0; for (int i = 0; i <= 255; ++i) { const float v = i / 255.f; const float n = fo_expand(float3{v, v, v}, 4).x; check(n >= last, "HDR is monotonic"); last = n; }
     printf("SSSS_FRAME_OUTPUT_TEST failures=%d\n", failed); return failed != 0;
 }

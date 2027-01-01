@@ -6,6 +6,7 @@
 #include "../memory.h"
 #include "../win32.h"
 #include "../../platform/os.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -196,6 +197,42 @@ int main(){
     host_set_idle_waiter(nullptr);
     std::printf("SSSS_WORKER_CREW round_ms=%.3f peak=%d\n",round,crew_peak.load());
     CHECK(crew_peak.load()>=2);CHECK(round<10.0);
+    // Comparing names, as the game's animation loader does, needs no baton.
+    {
+        const uint32_t cmp=shim("msvcr100.dll","_stricmp"),a=cell+200,b=cell+216;
+        std::strcpy((char*)gm_ptr(a),"Bip01 L Hand");std::strcpy((char*)gm_ptr(b),"BIP01 l hANd");
+        auto ask_plain=[&](uint32_t f,uint32_t x,uint32_t y){
+            const uint32_t esp=c->r[R_ESP];wr32(esp-4,y);wr32(esp-8,x);wr32(esp-12,0x1234);c->r[R_ESP]=esp-12;
+            CHECK(ssss_import_plain(c,f)==1);c->r[R_ESP]=esp;return c->r[R_EAX];
+        };
+        CHECK(ask_plain(cmp,a,b)==0);wr8(b+11,'x');CHECK(ask_plain(cmp,a,b)!=0);
+        CHECK(ask_plain(shim("msvcr100.dll","strrchr"),a,' ')==a+7);
+    }
+    // The game's frame limiter: long sleeps instead of a spin, and never past the frame.
+    {
+        const uint32_t sleep=shim("kernel32.dll","Sleep"),qpc=shim("kernel32.dll","QueryPerformanceCounter");
+        const uint32_t limiter=cell+224-0x280;const float period=1.f/60;std::memcpy(gm_ptr(cell+224),&period,4);
+        unsigned turns=0;double worst=0,sum=0;int over=0;
+        for(int f=0;f<60;++f){
+            guest_call(c,qpc,(const uint32_t[]){cell+232},1);
+            const uint64_t from=uint64_t(rd32(cell+236))<<32|rd32(cell+232);
+            uint64_t now=from;
+            while(double(now-from)*1e-7<period){
+                ++turns;
+                const uint32_t esp=c->r[R_ESP],esi=c->r[R_ESI],edi=c->r[R_EDI],ebx=c->r[R_EBX];
+                c->r[R_ESI]=limiter;c->r[R_EDI]=uint32_t(from);c->r[R_EBX]=uint32_t(from>>32);
+                wr32(esp-4,0);wr32(esp-8,0x44494c);c->r[R_ESP]=esp-8;
+                CHECK(imports_dispatch(c,sleep)&&c->eip==0x44494c&&c->r[R_ESP]==esp);
+                c->r[R_ESI]=esi;c->r[R_EDI]=edi;c->r[R_EBX]=ebx;c->r[R_ESP]=esp;
+                guest_call(c,qpc,(const uint32_t[]){cell+232},1);
+                now=uint64_t(rd32(cell+236))<<32|rd32(cell+232);
+            }
+            const double late=double(now-from)*1e-7-period;
+            sum+=late;worst=std::max(worst,late);over+=late>0.001;
+        }
+        std::printf("SSSS_FRAME_WAIT turns_per_frame=%.1f late_ms=%.3f worst_ms=%.2f over=%d\n",turns/60.,sum/60*1e3,worst*1e3,over);
+        CHECK(turns>60);CHECK(over <= 25);
+    }
     // With the baton too, a section owned elsewhere is refused.
     wr32(section+12,0x7777);
     CHECK(kernel("TryEnterCriticalSection",{section})==0);

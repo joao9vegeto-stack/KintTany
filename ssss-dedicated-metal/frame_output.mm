@@ -26,6 +26,8 @@ static std::atomic<double> g_shown_fps{0};
 static std::atomic<int> g_generating{0};
 extern "C" double host_output_fps(void) { return g_shown_fps.load(); }
 extern "C" int host_output_generating(void) { return g_generating.load(); }
+extern "C" int host_heat(void) { return (int)NSProcessInfo.processInfo.thermalState; }
+extern "C" double host_game_gpu_ms(void); // d3d9_metal.mm
 
 namespace gpu {
 namespace {
@@ -240,7 +242,9 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
     double window = 0, polled = 0;
     unsigned steps = 0, shown = 0, made = 0, skipped = 0;
     std::atomic<unsigned> real{0}, total{0}; // the game's pictures: this second, ever
-    std::atomic<double> gpu_ms{0}; // smoothed cost of one generated picture
+    std::mutex budget_mutex;
+    MakingBudget budget;
+    double brightness_since = 0, hdr_told = 0;
 
     void unuse(id<MTLTexture> t) { // mutex held
         for (auto &s : slots)
@@ -351,9 +355,24 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
                   s->headroom = (float)UIScreen.mainScreen.currentEDRHeadroom;
             });
         }
-        // Up to three times white, and never a visible jump.
-        const float want = std::min(3.0f, std::max(1.0f, headroom.load()));
-        peak += (want - peak) * 0.05f;
+        // The display only makes room once something brighter than white is on it, so
+        // start there instead of waiting for the room: the other way round nothing
+        // ever happens. Without an answer after a few seconds (Low Power Mode, or the
+        // screen already at full brightness) highlights would only clip: hold back.
+        const float room = headroom.load();
+        if (!brightness_since)
+            brightness_since = now;
+        if (room > 1.1f)
+            brightness_since = now;
+        const double silent = now - brightness_since;
+        if (silent > 14)
+            brightness_since = now - 1; // ask again
+        const float want = room > 1.1f ? std::clamp(room, 1.5f, 4.0f) : silent < 5 ? 2.5f : 1.0f;
+        peak += (want - peak) * 0.04f;
+        if (now - hdr_told > 10) {
+            hdr_told = now;
+            fprintf(stderr, "SSSS_HDR peak=%.2f headroom=%.2f\n", peak, room);
+        }
         return peak;
     }
     void step(CAMetalDisplayLinkUpdate *update) API_AVAILABLE(ios(17.0)) {
@@ -375,7 +394,7 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
                         "SSSS_FRAMEGEN game=%u shown=%u made=%u refreshes=%u late=%u delay_ms=%.1f "
                         "gpu_ms=%.2f peak=%.2f hot=%d\n",
                         game, shown, made, steps, skipped, clock_delay() * 1e3,
-                        gpu_ms.load(), hdr ? peak : 0.f, (int)hot);
+                        making_ms(), hdr ? peak : 0.f, (int)hot);
             window = now;
             steps = shown = made = skipped = 0;
             hot = NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious;
@@ -388,12 +407,14 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
         id<MTLTexture> older, newer;
         {
             std::lock_guard lock(mutex);
-            p = clock.pick(at, [&](uint64_t old) { unuse(old); });
-            // A hot phone, or a GPU that needs too long: the game's own pictures only.
-            if (p.phase > 0 && (hot || gpu_ms > 6.5)) {
-                p.newer = p.older;
-                p.phase = 0;
+            // A hot phone, or a GPU without room: the game's own pictures, at once.
+            bool make = !hot;
+            if (make) {
+                std::lock_guard held(budget_mutex);
+                make = budget.allowed(now, host_game_gpu_ms());
             }
+            const auto gone = [&](uint64_t old) { unuse(old); };
+            p = make ? clock.pick(at, gone) : clock.latest(gone);
             if (!p.older || (p.older == last.older && p.newer == last.newer && p.phase == last.phase))
                 return;
             older = find(p.older);
@@ -427,8 +448,10 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
                   fprintf(stderr, "SSSS_FRAMEGEN_GPU_ERROR %s\n",
                           done.error.localizedDescription.UTF8String);
           }
-          if (making && ms > 0 && ms < 100)
-              self->gpu_ms = self->gpu_ms + (ms - self->gpu_ms) * 0.02;
+          if (making) {
+              std::lock_guard held(self->budget_mutex);
+              self->budget.cost(ms);
+          }
           --self->working;
           std::lock_guard lock(self->mutex);
           self->unuse(older);
@@ -439,6 +462,10 @@ struct FrameOutput::State : std::enable_shared_from_this<FrameOutput::State> {
         made += making;
     }
     unsigned reports = 0;
+    double making_ms() {
+        std::lock_guard held(budget_mutex);
+        return budget.ms();
+    }
     double clock_delay() {
         std::lock_guard lock(mutex);
         return clock.delay();
@@ -531,7 +558,7 @@ std::shared_ptr<FrameOutput> FrameOutput::create(id<MTLDevice> device, id<MTLCom
         return nullptr; // already reported; the plain path still works
     if (hdr) {
         layer.pixelFormat = MTLPixelFormatRGBA16Float;
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearDisplayP3);
         layer.colorspace = space;
         CGColorSpaceRelease(space);
         layer.wantsExtendedDynamicRangeContent = YES;
