@@ -177,6 +177,26 @@ void sched_thread_body_leave(uint32_t nest) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
 #endif
 """)
+    # A windowed host's event wait cannot hear the scheduler. The main thread
+    # slept there for the whole 50 ms slice while a free worker answered at
+    # once, on every frame, and the worker then waited for the baton as well.
+    # Beside free runners it only polls events, then waits on its condition
+    # variable. The epoch catches a wake-up sent during that poll.
+    b="void sched_notify_all_locked() {\n"
+    s=rep(s,b,"uint64_t g_sched_wakes = 0; // under g_sched_m: wake-ups sent so far\n"+b+"    ++g_sched_wakes;\n")
+    b="void sched_notify_baton_locked() {\n";s=rep(s,b,b+"    ++g_sched_wakes;\n")
+    b="void sched_notify_object_locked() {\n";s=rep(s,b,b+"    ++g_sched_wakes;\n")
+    s=rep(s,"        const bool awaiting_baton = g_baton != me && !threads()[me]->idle_released;\n",
+"""        const bool beside_free = threads()[me]->idle_released;
+        const bool awaiting_baton = g_baton != me;
+        const uint64_t wakes = g_sched_wakes;
+        if (beside_free)
+            max_slice = HOST_IDLE_BATON_SLICE; // how soon events are polled again
+""")
+    s=rep(s,"        if (!awaiting_baton || g_baton == me)\n            return;\n",
+"""        if (!awaiting_baton || g_baton == me || (beside_free && wakes != g_sched_wakes))
+            return;
+""")
     p.write_text("#ifdef __APPLE__\n#include <pthread.h>\n#include <pthread/qos.h>\n#endif\n"+s)
 
 def presenter(k):
@@ -237,7 +257,8 @@ set_tests_properties(ssss_parallel_tests PROPERTIES LABELS nogame TIMEOUT 60)
     # On by default on the phone; Documents/ssss-serial.txt restores build 50's mode.
     p=k/"host/sdl/main.cpp";s=p.read_text()
     a='    setenv("RECOMP_AUDIO_FRAMES","512",0);'
-    s=rep(s,a,"""    const bool serial=std::ifstream(host_layout().profile_dir+"/ssss-serial.txt").good();
+    s=rep(s,a,"""    const bool serial=std::ifstream(host_layout().profile_dir+"/ssss-serial.txt").good()||
+        std::ifstream(host_layout().profile_dir+"/ssss-serial.txt.txt").good();
     if(!serial){
         setenv("RECOMP_SCHED","parallel",0);
         setenv("RECOMP_D3D9_FRAMES_AHEAD","1",0);

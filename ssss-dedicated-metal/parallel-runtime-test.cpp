@@ -46,6 +46,24 @@ static void beside(X86*c){
     while(!release.load())os_sleep_us(50);
     finish(c,7);
 }
+// The iOS event loop: it sleeps for the slice it is given and cannot hear the scheduler.
+static std::atomic<double> deaf_sleep{0};
+static int deaf_waiter(double seconds){
+    deaf_sleep.store(deaf_sleep.load()+seconds);
+    if(seconds>0)os_sleep_us(unsigned(seconds*1e6));
+    return 0;
+}
+static uint32_t ask,answer,wait_one;
+static constexpr int ANSWERS=40;
+// A job worker: computes free for a moment, then reports through an event.
+static void answering(X86*c){
+    for(int i=0;i<ANSWERS;++i){
+        call(c,wait_one,{ask,4000});
+        os_sleep_us(1000);
+        call(c,set,{answer});
+    }
+    finish(c,9);
+}
 static void busy(X86*c){
     const uint32_t id=rd32(c->r[R_ESP]+4),buf=c->r[R_ESP]-4096;
     c->r[R_ESP]-=8192;
@@ -85,12 +103,12 @@ int main(){
     set=shim("kernel32.dll","SetEvent");copy=shim("msvcr100.dll","memcpy");rnd=shim("msvcr100.dll","rand");
     seed=shim("msvcr100.dll","srand");root=shim("msvcr100.dll","sqrt");lg=shim("msvcr100.dll","log10");
     err=shim("msvcr100.dll","_errno");
-    static const uint32_t entries[]={BASE+0x1000,BASE+0x2000};
-    static void(*const fns[])(X86*)={beside,busy};
-    static RecompHookFn hooks[2]{};static uint8_t hooked[2]{};
+    static const uint32_t entries[]={BASE+0x1000,BASE+0x2000,BASE+0x3000};
+    static void(*const fns[])(X86*)={beside,busy,answering};
+    static RecompHookFn hooks[3]{};static uint8_t hooked[3]{};
     static RecompModule module{};
     module.name="test.dll";module.base=BASE;module.end=BASE+0x10000;
-    module.func_addrs=entries;module.func_count=2;module.base_ptrs=fns;
+    module.func_addrs=entries;module.func_count=3;module.base_ptrs=fns;
     module.hook_ptrs=hooks;module.hooked=hooked;
     recomp_module_register(&module);
     auto begin=[&](uint32_t rva,uint32_t arg){
@@ -125,6 +143,18 @@ int main(){
     for(uint32_t i=0;i<THREADS;++i)
         CHECK(kernel("GetExitCodeThread",{rd32(many+4*i),cell+128})&&rd32(cell+128)==100+i);
     CHECK(inside.load()==0&&peak.load()>=2);
+    // The answer must wake the main thread when it comes, not when the slice ends.
+    wait_one=shim("kernel32.dll","WaitForSingleObject");
+    ask=kernel("CreateEventA",{0,0,0,0});answer=kernel("CreateEventA",{0,0,0,0});
+    const uint32_t job=begin(0x3000,0);CHECK(job);
+    host_set_idle_waiter(deaf_waiter);
+    const uint64_t from=os_monotonic_ns();
+    for(int i=0;i<ANSWERS;++i){kernel("SetEvent",{ask});CHECK(kernel("WaitForSingleObject",{answer,4000})==0);}
+    const double each=double(os_monotonic_ns()-from)*1e-6/ANSWERS;
+    host_set_idle_waiter(nullptr);
+    std::printf("SSSS_WORKER_ANSWER_MS %.2f deaf_ms=%.1f\n",each,deaf_sleep.load()*1e3);
+    CHECK(each<10.0);
+    CHECK(kernel("WaitForSingleObject",{job,4000})==0);
     sched_set_guest_thread(false);
     std::printf("SSSS_PARALLEL_RUNTIME %d %d peak=%d\n",checks,failures.load(),peak.load());
     return failures?1:0;

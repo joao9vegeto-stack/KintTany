@@ -16,6 +16,8 @@ extern "C" unsigned ssss_visual_scene(void);
 #include "../runtime/loader.h"
 #include "../runtime/win32.h"
 #include "../dx/host_api.h"
+#include <thread>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -83,9 +85,12 @@ void tick(){
     if(boot_elapsed()>300.0&&!boot_close_requested())
         boot_request_close("dedicated Metal observation deadline");
 }
-int idle_wait(double){
+int idle_wait(double seconds){
+    // The phone's event loop sleeps through its slice. Returning at once here
+    // hid a 50 ms stall per frame that only the device showed.
     uint64_t before=rendered_audio;
     pump_audio();
+    if(seconds>0)std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
     return rendered_audio!=before?1:0;
 }
 void report(FILE*out,bool abnormal){

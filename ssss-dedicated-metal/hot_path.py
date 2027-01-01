@@ -95,6 +95,16 @@ def native(root):
     shutil.copyfile(H/"hot-relift.py",h/"hot_relift.py")
     shutil.copyfile(H/"local_state.py",h/"local_state.py")
     shutil.copyfile(H/"hot-functions.txt",h/"hot-functions.txt")
+    # A failed stage names its cause in the public run summary.
+    p=h/"native_pipeline.py";t=p.read_text()
+    c="if __name__ == '__main__':\n"
+    t=rep(t,c,"""def report_failure(kind,value,trace):
+    import traceback
+    text="".join(traceback.format_exception(kind,value,trace))[-3000:]
+    print("::error title=SSSS native pipeline::"+text.replace("%","%25").replace("\\n","%0A"),flush=True)
+    sys.__excepthook__(kind,value,trace)
+"""+c+"    sys.excepthook=report_failure\n")
+    compile(t,str(p),"exec");p.write_text(t)
     p=h/"smoke.py";t=p.read_text()
     c="    repair_x87_control(recovery)\n"
     t=rep(t,c,c+"    from hot_relift import apply as relift_hot\n    relift_hot(recovery)\n")
@@ -123,6 +133,18 @@ def native(root):
     # The stand-alone syntax check lacks the arena size that CMake defines.
     c='"-std=c++20","-fsyntax-only",'
     t=rep(t,c,c+'"-DGUEST_SIZE=0x20000000u",')
+    # Xcode's diagnostics only reached the job log; name them in the summary too.
+    c='"--target","recomp_app","--parallel","3","--","CODE_SIGNING_ALLOWED=NO"],cwd=K)'
+    i=t.index(c);j=t.rindex("    run([",0,i)
+    if t.count(c)!=1:raise RuntimeError("iOS link seam changed")
+    call=t[j+len("    run("):i]+c[:-len(",cwd=K)")]
+    t=t[:j]+"""    log=O/"first-frame-ios-link.log"
+    with log.open("w") as f:code=subprocess.run("""+call+""",cwd=K,stdout=f,stderr=subprocess.STDOUT).returncode
+    text=log.read_text(errors="replace");print(text[-20000:],flush=True)
+    if code:
+        bad=[x for x in text.splitlines() if re.search(r"error:|Undefined symbol|ld:|duplicate symbol",x)]
+        raise RuntimeError("iOS link failed: "+" | ".join(dict.fromkeys(bad))[:2400])
+"""+t[i+len(c)+1:]
     compile(t,str(p),"exec");p.write_text(t)
     p=h/"aot_bridge.c";p.write_text(bridge(p.read_text()))
     p=h/"host_bridge.cpp";p.write_text(host(p.read_text()))

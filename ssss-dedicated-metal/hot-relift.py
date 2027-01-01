@@ -12,7 +12,7 @@ LIST="hot-functions.txt"
 FLAGS=["-O3","-ffp-contract=off"]
 # Entries the dispatcher or the gates observe by address keep their own body.
 RESERVED={0x0089ab90,0x0089fa20,0x004ad840,0x004fc960,0x009cdc90,0x009e9ac0,0x00c2bfdc,
-          0x00c2bef0,0x00c77ab0,0x006f8670,0x00c4b3e0,0x00e79a00,0x00e79a30}
+          0x00c2bef0,0x00c77ab0,0x006f8670,0x00c4b3e0,0x00e79a00,0x00e79a30,0x00e6c5d4}
 def parse(text):
     out=[]
     for line in text.splitlines():
