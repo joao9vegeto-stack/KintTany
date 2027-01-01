@@ -1,0 +1,52 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index aaf9971..e4de38f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -205,11 +205,16 @@ if(SPU_SOURCES)
+         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
+         COMPILE_DEFINITIONS "SPU_USE_DISPATCH_MT;SPU_LS_NO_PROBES")
+     if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++        # -march=x86-64-v3 means nothing to an arm64 compiler.
++        set(SPU_MARCH_FLAG "")
++        if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|x86")
++            set(SPU_MARCH_FLAG "-march=${PORT_SPU_MARCH};")
++        endif()
+         set_source_files_properties(${SPU_SOURCES} PROPERTIES
+-            COMPILE_OPTIONS "-O2;-march=${PORT_SPU_MARCH};-ffp-contract=off")
++            COMPILE_OPTIONS "-O2;${SPU_MARCH_FLAG}-ffp-contract=off")
+         set_source_files_properties("${PS3RECOMP_DIR}/runtime/spu/spu_interp.c"
+             TARGET_DIRECTORY ps3recomp_runtime PROPERTIES
+-            COMPILE_OPTIONS "-march=${PORT_SPU_MARCH};-ffp-contract=off"
++            COMPILE_OPTIONS "${SPU_MARCH_FLAG}-ffp-contract=off"
+             COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
+     endif()
+ endif()
+@@ -237,6 +242,28 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
+     ps3recomp_runtime
+ )
+ 
++# iOS: the UIKit host owns main() and starts this port's on a thread of its own.
++if(IOS)
++    set(GOWA_IOS_HOST "" CACHE PATH "Directory of the UIKit host (ios/m10)")
++    set(GOWA_ELF_SHA256 "" CACHE STRING "sha256 of the ELF recompiled/ was lifted from")
++    set(GOWA_BUILD_ID "local" CACHE STRING "Identifier printed in the log")
++    if(NOT GOWA_IOS_HOST OR NOT GOWA_ELF_SHA256)
++        message(FATAL_ERROR "iOS needs -DGOWA_IOS_HOST= and -DGOWA_ELF_SHA256=")
++    endif()
++    target_sources(${PROJECT_NAME} PRIVATE
++        "${GOWA_IOS_HOST}/main_ios.mm" "${GOWA_IOS_HOST}/../ARGameFolderStore.m")
++    set_source_files_properties("${GOWA_IOS_HOST}/main_ios.mm"
++        "${GOWA_IOS_HOST}/../ARGameFolderStore.m" PROPERTIES
++        COMPILE_OPTIONS "-fobjc-arc"
++        INCLUDE_DIRECTORIES "${GOWA_IOS_HOST}/..;${PS3RECOMP_DIR}/libs/input;${PS3RECOMP_DIR}/libs/video"
++        COMPILE_DEFINITIONS "GOWA_ELF_SHA256=\"${GOWA_ELF_SHA256}\";GOWA_BUILD_ID=\"${GOWA_BUILD_ID}\"")
++    set_source_files_properties(main.cpp PROPERTIES
++        COMPILE_DEFINITIONS "main=gowa_guest_main")
++    target_link_libraries(${PROJECT_NAME} PRIVATE
++        "-framework UIKit" "-framework AVFoundation" "-framework GameController"
++        "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
++endif()
++
+ # The runtime is C++, and on Apple also Objective-C. Letting CMake infer the
+ # link language from the generated C would leave the C++ standard library out.
+ set_target_properties(${PROJECT_NAME} PROPERTIES LINKER_LANGUAGE CXX)

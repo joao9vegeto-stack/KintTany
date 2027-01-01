@@ -1,0 +1,690 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3c3c321..fef036a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -141,6 +141,7 @@ else()
+     # cellPad and cellAudio select their SDL2 backends unconditionally off
+     # Windows (see PAD_BACKEND_SDL2 / AUDIO_BACKEND_SDL2), so SDL2 is required
+     # here -- docs/BUILDING.md already lists it as the Linux/macOS dependency.
++    if(NOT IOS)   # iOS has its own pad and audio backends
+     find_package(SDL2 QUIET)
+     if(SDL2_FOUND)
+         if(TARGET SDL2::SDL2)
+@@ -159,6 +160,7 @@ else()
+             "If SDL2 is installed in a non-standard prefix, pass "
+             "-DCMAKE_PREFIX_PATH=<prefix>.")
+     endif()
++    endif()
+ 
+     find_package(Threads REQUIRED)
+     target_link_libraries(ps3recomp_runtime PRIVATE Threads::Threads)
+@@ -169,8 +171,13 @@ if(APPLE)
+         "-framework Metal"
+         "-framework QuartzCore"
+         "-framework Foundation"
+-        "-framework AppKit"
+     )
++    if(IOS)
++        target_link_libraries(ps3recomp_runtime PUBLIC
++            "-framework UIKit" "-framework AudioToolbox")
++    else()
++        target_link_libraries(ps3recomp_runtime PUBLIC "-framework AppKit")
++    endif()
+     set_source_files_properties(
+         "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_metal_backend.m"
+         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+@@ -222,7 +229,36 @@ endif()
+ #           the standalone binary as an imported target and fails to load
+ #           without it)
+ set(PS3RECOMP_MSL_TRANSLATION OFF)
+-if(UNIX)
++# PS3RECOMP_SHADER_DEPS: a directory holding glslang/ and SPIRV-Cross/ source
++# checkouts, built for the target. iOS needs it -- Homebrew's libraries are
++# macOS ones, and without a translator the Metal backend cannot run a single
++# guest shader, which on this title is every draw. So there it is fatal.
++set(PS3RECOMP_SHADER_DEPS "" CACHE PATH "glslang + SPIRV-Cross sources to build in")
++if(PS3RECOMP_SHADER_DEPS)
++    foreach(opt GLSLANG_TESTS GLSLANG_ENABLE_INSTALL ENABLE_GLSLANG_BINARIES
++                ENABLE_OPT ENABLE_PCH BUILD_EXTERNAL SPIRV_CROSS_CLI
++                SPIRV_CROSS_ENABLE_TESTS SPIRV_CROSS_SHARED)
++        set(${opt} OFF CACHE BOOL "" FORCE)
++    endforeach()
++    set(ENABLE_HLSL ON CACHE BOOL "" FORCE)
++    add_subdirectory("${PS3RECOMP_SHADER_DEPS}/glslang"
++                     "${CMAKE_CURRENT_BINARY_DIR}/shader-glslang" EXCLUDE_FROM_ALL)
++    add_subdirectory("${PS3RECOMP_SHADER_DEPS}/SPIRV-Cross"
++                     "${CMAKE_CURRENT_BINARY_DIR}/shader-spirv-cross" EXCLUDE_FROM_ALL)
++    add_library(ps3recomp_msl_translation INTERFACE)
++    target_compile_definitions(ps3recomp_msl_translation INTERFACE
++        PS3RECOMP_HAVE_MSL_TRANSLATION=1)
++    target_include_directories(ps3recomp_msl_translation INTERFACE
++        "${PS3RECOMP_SHADER_DEPS}" "${PS3RECOMP_SHADER_DEPS}/SPIRV-Cross")
++    target_link_libraries(ps3recomp_msl_translation INTERFACE
++        glslang::glslang glslang::SPIRV
++        glslang::glslang-default-resource-limits spirv-cross-c)
++    target_link_libraries(ps3recomp_runtime PRIVATE ps3recomp_msl_translation)
++    set(PS3RECOMP_MSL_TRANSLATION ON)
++    message(STATUS "  Shaders:      guest programs translated to MSL (sources in ${PS3RECOMP_SHADER_DEPS})")
++elseif(IOS)
++    message(FATAL_ERROR "iOS build without PS3RECOMP_SHADER_DEPS: no guest shader could ever run")
++elseif(UNIX)
+     find_package(glslang CONFIG QUIET)
+ 
+     # spirv-cross's C API. Debian ships it as a shared library and Homebrew as
+@@ -331,10 +367,12 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+     # hottest SPU op in lifted audio code. Probed rather than assumed: recent
+     # Apple clang rejects the flag outright for arm64 ("unsupported option
+     # '-msse4.1'"), which stops the whole runtime from building there.
+-    include(CheckCCompilerFlag)
+-    check_c_compiler_flag(-msse4.1 PS3RECOMP_HAS_MSSE41)
+-    if(PS3RECOMP_HAS_MSSE41)
+-        target_compile_options(ps3recomp_runtime PRIVATE -msse4.1)
++    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|x86")
++        include(CheckCCompilerFlag)
++        check_c_compiler_flag(-msse4.1 PS3RECOMP_HAS_MSSE41)
++        if(PS3RECOMP_HAS_MSSE41)
++            target_compile_options(ps3recomp_runtime PRIVATE -msse4.1)
++        endif()
+     endif()
+ elseif(MSVC)
+     # Real cl.exe -- clang-cl reports its id as Clang and is handled above.
+diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
+index 7f4305f..f669439 100644
+--- a/libs/audio/cellAudio.c
++++ b/libs/audio/cellAudio.c
+@@ -34,12 +34,20 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+  * Backend selection
+  * -----------------------------------------------------------------------*/
+ 
++#if defined(__APPLE__)
++  #include <TargetConditionals.h>
++#endif
++
+ #if defined(PS3RECOMP_AUDIO_USE_SDL2)
+   #define AUDIO_BACKEND_SDL2    1
+   #define AUDIO_BACKEND_WASAPI  0
+ #elif defined(_WIN32)
+   #define AUDIO_BACKEND_SDL2    0
+   #define AUDIO_BACKEND_WASAPI  1
++#elif defined(__APPLE__) && TARGET_OS_IPHONE
++  /* iOS: no SDL2. Silent backend until an AVAudioEngine one exists. */
++  #define AUDIO_BACKEND_SDL2    0
++  #define AUDIO_BACKEND_WASAPI  0
+ #else
+   #define AUDIO_BACKEND_SDL2    1
+   #define AUDIO_BACKEND_WASAPI  0
+@@ -227,6 +235,92 @@ static u32 audio_backend_queued_samples(void)
+ 
+ #endif /* AUDIO_BACKEND_SDL2 */
+ 
++#if !AUDIO_BACKEND_SDL2 && !AUDIO_BACKEND_WASAPI
++/* AudioQueue backend (iOS).
++ *
++ * audio_backend_room() answers -1, "no device clock", so the mixer paces
++ * itself against the monotonic clock. That is deliberate: the mixer is what
++ * sends the guest's audio events, and a title whose audio thread never gets
++ * one does not finish booting. Audio hardware that fails to start, or that an
++ * interruption stops, must therefore never be able to stall it. */
++#include <AudioToolbox/AudioToolbox.h>
++#include <stdatomic.h>
++
++#define AQ_RING_FRAMES  8192u                 /* power of two, ~170 ms      */
++#define AQ_BUF_FRAMES   512u
++#define AQ_BUFFERS      3
++static float          s_aq_ring[AQ_RING_FRAMES * 2u];
++static _Atomic u32    s_aq_wr, s_aq_rd;       /* free-running frame counts  */
++static AudioQueueRef  s_aq;
++
++static void aq_fill(void* user, AudioQueueRef q, AudioQueueBufferRef b)
++{
++    (void)user;
++    float* out = (float*)b->mAudioData;
++    const u32 rd = atomic_load_explicit(&s_aq_rd, memory_order_relaxed);
++    const u32 wr = atomic_load_explicit(&s_aq_wr, memory_order_acquire);
++    u32 n = wr - rd;
++    if (n > AQ_BUF_FRAMES) n = AQ_BUF_FRAMES;
++    for (u32 i = 0; i < n; i++) {
++        const u32 k = ((rd + i) & (AQ_RING_FRAMES - 1u)) * 2u;
++        out[i * 2u] = s_aq_ring[k];
++        out[i * 2u + 1u] = s_aq_ring[k + 1u];
++    }
++    memset(out + n * 2u, 0, (AQ_BUF_FRAMES - n) * 2u * sizeof(float));
++    atomic_store_explicit(&s_aq_rd, rd + n, memory_order_release);
++    b->mAudioDataByteSize = AQ_BUF_FRAMES * 2u * sizeof(float);
++    AudioQueueEnqueueBuffer(q, b, 0, NULL);
++}
++
++static int audio_backend_init(void)
++{
++    AudioStreamBasicDescription f;
++    memset(&f, 0, sizeof f);
++    f.mSampleRate       = CELL_AUDIO_SAMPLE_RATE;
++    f.mFormatID         = kAudioFormatLinearPCM;
++    f.mFormatFlags      = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
++    f.mChannelsPerFrame = 2;
++    f.mBitsPerChannel   = 32;
++    f.mFramesPerPacket  = 1;
++    f.mBytesPerFrame    = f.mBytesPerPacket = 2 * sizeof(float);
++    OSStatus st = AudioQueueNewOutput(&f, aq_fill, NULL, NULL, NULL, 0, &s_aq);
++    for (int i = 0; st == 0 && i < AQ_BUFFERS; i++) {
++        AudioQueueBufferRef b = NULL;
++        st = AudioQueueAllocateBuffer(s_aq, AQ_BUF_FRAMES * 2u * sizeof(float), &b);
++        if (st == 0) aq_fill(NULL, s_aq, b);
++    }
++    if (st == 0) st = AudioQueueStart(s_aq, NULL);
++    printf("[cellAudio] AudioQueue output: %s (status %d)\n",
++           st == 0 ? "started" : "unavailable, continuing silent", (int)st);
++    return 0;
++}
++
++static void audio_backend_shutdown(void)
++{
++    if (s_aq) { AudioQueueDispose(s_aq, true); s_aq = NULL; }
++}
++
++static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
++{
++    const u32 wr = atomic_load_explicit(&s_aq_wr, memory_order_relaxed);
++    const u32 rd = atomic_load_explicit(&s_aq_rd, memory_order_acquire);
++    if (!s_aq || wr - rd + num_samples > AQ_RING_FRAMES) return;   /* drop */
++    for (u32 i = 0; i < num_samples; i++) {
++        const u32 k = ((wr + i) & (AQ_RING_FRAMES - 1u)) * 2u;
++        s_aq_ring[k] = stereo_samples[i * 2u];
++        s_aq_ring[k + 1u] = stereo_samples[i * 2u + 1u];
++    }
++    atomic_store_explicit(&s_aq_wr, wr + num_samples, memory_order_release);
++}
++
++static int audio_backend_room(void) { return -1; }
++static void audio_backend_wait(void) { usleep(1000); }
++static u32 audio_backend_queued_samples(void)
++{
++    return atomic_load(&s_aq_wr) - atomic_load(&s_aq_rd);
++}
++#endif /* AudioQueue backend */
++
+ #if AUDIO_BACKEND_WASAPI
+ 
+ static IAudioClient*        s_wasapi_client = NULL;
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index bb33d2f..32eff12 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -24,12 +24,21 @@
+  * Backend selection
+  * -----------------------------------------------------------------------*/
+ 
++#if defined(__APPLE__)
++  #include <TargetConditionals.h>
++#endif
++
+ #if defined(PS3RECOMP_PAD_USE_SDL2)
+   #define PAD_BACKEND_SDL2  1
+   #define PAD_BACKEND_XINPUT 0
+ #elif defined(_WIN32)
+   #define PAD_BACKEND_SDL2  0
+   #define PAD_BACKEND_XINPUT 1
++#elif defined(__APPLE__) && TARGET_OS_IPHONE
++  /* iOS: no SDL2. Pads report disconnected until a GameController adapter
++   * is wired through cellPad_set_host_adapter(). */
++  #define PAD_BACKEND_SDL2  0
++  #define PAD_BACKEND_XINPUT 0
+ #else
+   #define PAD_BACKEND_SDL2  1
+   #define PAD_BACKEND_XINPUT 0
+@@ -399,6 +408,20 @@ static void pad_shutdown_backend(void)
+ 
+ #endif /* PAD_BACKEND_SDL2 */
+ 
++#if !PAD_BACKEND_SDL2 && !PAD_BACKEND_XINPUT
++/* Null pad backend (iOS bring-up): no host controller enumerated. Ports stay
++ * disconnected until a GameController adapter is installed through
++ * cellPad_set_host_adapter(). */
++static void pad_init_backend(void)
++{
++    printf("[cellPad] null pad backend (iOS)\n");
++}
++
++static void pad_shutdown_backend(void)
++{
++}
++#endif /* null pad backend */
++
+ /* ---------------------------------------------------------------------------
+  * Poll dispatcher
+  * -----------------------------------------------------------------------*/
+diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
+index 28a7adc..d9cdd7b 100644
+--- a/libs/system/cellGame.c
++++ b/libs/system/cellGame.c
+@@ -333,6 +333,14 @@ void cellGame_init_from_paramsfo(const char* sfo_path)
+         printf("[cellGame] PARAM.SFO not read ('%s'); keeping title id '%s'\n",
+                sfo_path, s_title_id);
+     }
++    /* CATEGORY decides the type cellGameBootCheck reports: "DG" is a disc game,
++     * "HG" an HDD game, i.e. a PSN download booted from /dev_hdd0/game/<id>.
++     * Same rule as the rigaz29/ps3recomp fork (MIT), which runs NPUA80918. */
++    if (sfo_read_string(sfo_path, "CATEGORY", tmp, sizeof(tmp)) == 0 && tmp[0]) {
++        if (strcmp(tmp, "HG") == 0)      s_game_type = CELL_GAME_GAMETYPE_HDD;
++        else if (strcmp(tmp, "DG") == 0) s_game_type = CELL_GAME_GAMETYPE_DISC;
++        printf("[cellGame] CATEGORY '%s' -> game type %u\n", tmp, s_game_type);
++    }
+     sfo_load_params(sfo_path);
+     detect_patch_boot();
+ }
+diff --git a/libs/video/rsx_bc_decode.h b/libs/video/rsx_bc_decode.h
+new file mode 100644
+index 0000000..1682f6c
+--- /dev/null
++++ b/libs/video/rsx_bc_decode.h
+@@ -0,0 +1,95 @@
++/*
++ * ps3recomp - CPU decoder for BC1/BC2/BC3 (DXT1/DXT23/DXT45)
++ *
++ * The RSX ships nearly every texture as DXT. macOS GPUs sample those blocks
++ * directly; most iPhones do not (MTLDevice.supportsBCTextureCompression is NO
++ * before the A17 family), and creating a BC texture there fails. This expands
++ * a mip level to tightly packed R8G8B8A8 so the same texture can be uploaded
++ * uncompressed. Plain C, no GPU, tested on the host.
++ */
++#ifndef PS3RECOMP_RSX_BC_DECODE_H
++#define PS3RECOMP_RSX_BC_DECODE_H
++
++#include <stdint.h>
++#include <string.h>
++
++static inline void rsx_bc_565(uint32_t c, int out[3])
++{
++    const int r = (int)((c >> 11) & 31u), g = (int)((c >> 5) & 63u), b = (int)(c & 31u);
++    out[0] = (r << 3) | (r >> 2);
++    out[1] = (g << 2) | (g >> 4);
++    out[2] = (b << 3) | (b >> 2);
++}
++
++/* The colour half of a block into 16 RGBA texels. `punch` enables BC1's
++ * three-colour mode; BC2/BC3 always interpolate four. */
++static inline void rsx_bc_colour(const uint8_t* s, int punch, uint8_t px[16][4])
++{
++    const uint32_t c0 = (uint32_t)s[0] | ((uint32_t)s[1] << 8);
++    const uint32_t c1 = (uint32_t)s[2] | ((uint32_t)s[3] << 8);
++    int p[4][4];
++    rsx_bc_565(c0, p[0]); p[0][3] = 255;
++    rsx_bc_565(c1, p[1]); p[1][3] = 255;
++    for (int k = 0; k < 3; k++) {
++        if (!punch || c0 > c1) {
++            p[2][k] = (2 * p[0][k] + p[1][k] + 1) / 3;
++            p[3][k] = (p[0][k] + 2 * p[1][k] + 1) / 3;
++        } else {
++            p[2][k] = (p[0][k] + p[1][k] + 1) / 2;
++            p[3][k] = 0;
++        }
++    }
++    p[2][3] = 255;
++    p[3][3] = (punch && c0 <= c1) ? 0 : 255;
++    for (int i = 0; i < 16; i++) {
++        const int sel = (s[4 + (i >> 2)] >> ((i & 3) * 2)) & 3;
++        for (int k = 0; k < 4; k++) px[i][k] = (uint8_t)p[sel][k];
++    }
++}
++
++static inline void rsx_bc3_alpha(const uint8_t* s, uint8_t px[16][4])
++{
++    int a[8];
++    a[0] = s[0]; a[1] = s[1];
++    if (a[0] > a[1]) {
++        for (int i = 1; i < 7; i++) a[i + 1] = ((7 - i) * a[0] + i * a[1] + 3) / 7;
++    } else {
++        for (int i = 1; i < 5; i++) a[i + 1] = ((5 - i) * a[0] + i * a[1] + 2) / 5;
++        a[6] = 0; a[7] = 255;
++    }
++    uint64_t bits = 0;
++    for (int i = 0; i < 6; i++) bits |= (uint64_t)s[2 + i] << (8 * i);
++    for (int i = 0; i < 16; i++) px[i][3] = (uint8_t)a[(bits >> (3 * i)) & 7u];
++}
++
++/* Decode a w x h level. bc is 1, 2 or 3; src_pitch is bytes per block row and
++ * dst must hold w*h*4 bytes. Partial edge blocks are clipped. */
++static inline void rsx_bc_decode_rgba8(int bc, const uint8_t* src, uint32_t src_pitch,
++                                       uint32_t w, uint32_t h, uint8_t* dst)
++{
++    const uint32_t block = (bc == 1) ? 8u : 16u;
++    for (uint32_t by = 0; by * 4u < h; by++) {
++        const uint8_t* row = src + (size_t)by * src_pitch;
++        for (uint32_t bx = 0; bx * 4u < w; bx++) {
++            const uint8_t* s = row + (size_t)bx * block;
++            uint8_t px[16][4];
++            if (bc == 1) {
++                rsx_bc_colour(s, 1, px);
++            } else {
++                rsx_bc_colour(s + 8, 0, px);
++                if (bc == 2) {
++                    for (int i = 0; i < 16; i++)
++                        px[i][3] = (uint8_t)(((s[i >> 1] >> ((i & 1) * 4)) & 15) * 17);
++                } else {
++                    rsx_bc3_alpha(s, px);
++                }
++            }
++            for (uint32_t y = 0; y < 4u && by * 4u + y < h; y++) {
++                const uint32_t n = (w - bx * 4u < 4u) ? w - bx * 4u : 4u;
++                memcpy(dst + ((size_t)(by * 4u + y) * w + bx * 4u) * 4u, px[y * 4u], n * 4u);
++            }
++        }
++    }
++}
++
++#endif
+diff --git a/libs/video/rsx_metal_backend.h b/libs/video/rsx_metal_backend.h
+index aee795c..c918cb5 100644
+--- a/libs/video/rsx_metal_backend.h
++++ b/libs/video/rsx_metal_backend.h
+@@ -23,6 +23,12 @@ extern "C" {
+ 
+ /* Create the device, surface and command queue, and register the backend with
+  * the RSX command processor. Returns 0 on success, -1 on failure. */
++/* iOS: call from UIKit main thread before backend_init.
++ * Supply CAMetalLayer* via opaque pointer. Returns 0 only on iOS.
++ * No ownership transfer, keep the view alive while rendering. */
++int  rsx_metal_backend_set_ios_layer(void *metal_layer);
++/* iOS: scale the presentation drawable, 0.5 through 1.0. */
++int  rsx_metal_backend_set_ios_output_scale(float scale);
+ int  rsx_metal_backend_init(u32 width, u32 height, const char* title);
+ 
+ /* Unregister, then tear down the surface and device. Safe if init failed. */
+diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
+index d04b34e..00b0f78 100644
+--- a/libs/video/rsx_metal_backend.m
++++ b/libs/video/rsx_metal_backend.m
+@@ -60,6 +60,7 @@
+ #include "rsx_fp_decompiler.h"
+ #include "rsx_shader_msl.h"
+ #include "rsx_texture_layout.h"
++#include "rsx_bc_decode.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -69,14 +70,20 @@
+ static id<MTLDevice>       s_dev;
+ static id<MTLCommandQueue> s_queue;
+ static CAMetalLayer*       s_layer;      /* windowed only   */
++static CAMetalLayer*       s_ios_layer;  /* UIKit-provided, before init */
+ static id<MTLTexture>      s_offscreen;  /* headless only   */
+ static id<MTLTexture>      s_depth;      /* depth + stencil, both surfaces  */
++#if !TARGET_OS_IPHONE
+ static NSWindow*           s_window;
++#endif
+ static int                 s_headless;
+ static int                 s_closed;
+ static int                 s_ready;
+ static u32                 s_width  = 1280;
+ static u32                 s_height = 720;
++#if TARGET_OS_IPHONE
++static CGFloat              s_ios_output_scale = 1.0;
++#endif
+ 
+ /* ---- vertex layout ----------------------------------------------------------
+  * Every draw carries all 16 RSX vertex attributes as float4, fetched on the
+@@ -360,7 +367,12 @@ static void mtl_set_render_target(void* ud, const rsx_state* state)
+     u32 w = state->surface_clip_w, h = state->surface_clip_h;
+     if (!w || !h || (w == s_width && h == s_height)) return;
+     s_width = w; s_height = h;
++#if TARGET_OS_IPHONE
++    if (s_layer) s_layer.drawableSize = CGSizeMake((CGFloat)w * s_ios_output_scale,
++                                                   (CGFloat)h * s_ios_output_scale);
++#else
+     if (s_layer) s_layer.drawableSize = CGSizeMake((CGFloat)w, (CGFloat)h);
++#endif
+     if (s_depth && create_depth() != 0)
+         fprintf(stderr, "[RSX metal] depth/stencil resize to %ux%u failed; "
+                         "the old buffer stays bound\n", w, h);
+@@ -433,10 +445,17 @@ static u64 fnv1a64(const void* data, u32 n, u64 h)
+ 
+ static int create_depth(void)
+ {
++#if TARGET_OS_IPHONE
++    const NSUInteger depth_width = (NSUInteger)((CGFloat)s_width * s_ios_output_scale);
++    const NSUInteger depth_height = (NSUInteger)((CGFloat)s_height * s_ios_output_scale);
++#else
++    const NSUInteger depth_width = s_width;
++    const NSUInteger depth_height = s_height;
++#endif
+     MTLTextureDescriptor* td =
+         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTL_DEPTH_FORMAT
+-                                                           width:s_width
+-                                                          height:s_height
++                                                           width:(depth_width ? depth_width : 1)
++                                                          height:(depth_height ? depth_height : 1)
+                                                        mipmapped:NO];
+     td.usage       = MTLTextureUsageRenderTarget;
+     td.storageMode = MTLStorageModePrivate;
+@@ -2060,6 +2079,10 @@ static u32 s_eng_obj_count;
+ static u32 s_eng_obj_free[ENG_MAX_OBJECTS];
+ static u32 s_eng_obj_free_count;
+ static u8 s_eng_obj_retired[ENG_MAX_OBJECTS];
++/* 1, 2 or 3 for a texture the guest supplies as BC1/2/3 and this device holds
++ * as RGBA8 because it cannot sample BC; 0 for everything else. */
++static u8 s_eng_obj_bc[ENG_MAX_OBJECTS];
++static int s_eng_bc_native = 1;
+ 
+ typedef struct {
+     id<MTLRenderPipelineState> pso;
+@@ -2165,6 +2188,7 @@ static u32 eng_obj_add(id<MTLTexture> t)
+         slot = s_eng_obj_count++;
+     }
+     s_eng_obj[slot] = t;
++    s_eng_obj_bc[slot] = 0;
+     return slot + 1;
+ }
+ 
+@@ -2262,6 +2286,18 @@ static int eng_init(void* user, u32 width, u32 height)
+ {
+     (void)user; (void)width; (void)height;
+     if (!s_dev) return -1;
++    /* Apple GPUs before the A17 family have no BC sampling, and asking for a
++     * BC texture there aborts or returns nil: every DXT texture would be
++     * missing. Decode on upload instead. PS3RECOMP_METAL_BC_DECODE=1 forces
++     * the decode so the path can be exercised on a Mac. */
++#if TARGET_OS_IPHONE
++    s_eng_bc_native = 0;
++    if (@available(iOS 16.4, *)) s_eng_bc_native = [s_dev supportsBCTextureCompression] ? 1 : 0;
++#endif
++    { const char* f = getenv("PS3RECOMP_METAL_BC_DECODE");
++      if (f && *f && *f != '0') s_eng_bc_native = 0; }
++    fprintf(stderr, "[rsx engine/metal] DXT textures: %s\n",
++            s_eng_bc_native ? "native BC" : "decoded to RGBA8 on upload");
+     NSError* err = nil;
+     s_eng_helper_lib = [s_dev newLibraryWithSource:kEngHelperMSL options:nil error:&err];
+     if (!s_eng_helper_lib) {
+@@ -2314,6 +2350,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+ {
+     (void)user;
+     if (!s_dev || !w || !h) return 0;
++    const u8 bc = s_eng_bc_native ? 0
++                : fmt == RSX_BE_FMT_BC1 ? 1
++                : fmt == RSX_BE_FMT_BC2 ? 2
++                : fmt == RSX_BE_FMT_BC3 ? 3 : 0;
++    if (bc) fmt = RSX_BE_FMT_R8G8B8A8;
+     MTLTextureDescriptor* td = [MTLTextureDescriptor new];
+     td.textureType      = (faces == 6) ? MTLTextureTypeCube : MTLTextureType2D;
+     td.pixelFormat      = eng_pixel_format(fmt);
+@@ -2328,7 +2369,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+     td.swizzle = MTLTextureSwizzleChannelsMake(
+         swizzle_sel(sel[1]), swizzle_sel(sel[2]),
+         swizzle_sel(sel[3]), swizzle_sel(sel[0]));
+-    return eng_obj_add([s_dev newTextureWithDescriptor:td]);
++    const u32 handle = eng_obj_add([s_dev newTextureWithDescriptor:td]);
++    if (handle) s_eng_obj_bc[handle - 1] = bc;
++    return handle;
+ }
+ 
+ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
+@@ -2338,12 +2381,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
+     (void)user; (void)rows;
+     id<MTLTexture> t = eng_obj(handle);
+     if (!t || !src || !row_bytes) return;
++    u8* rgba = NULL;
++    if (s_eng_obj_bc[handle - 1]) {
++        rgba = (u8*)malloc((size_t)w * h * 4u);
++        if (!rgba) return;
++        rsx_bc_decode_rgba8(s_eng_obj_bc[handle - 1], (const u8*)src, row_bytes, w, h, rgba);
++        src = rgba;
++        row_bytes = w * 4u;
++    }
+     [t replaceRegion:MTLRegionMake2D(0, 0, w, h)
+          mipmapLevel:mip
+                slice:face
+            withBytes:src
+          bytesPerRow:row_bytes
+        bytesPerImage:0];
++    free(rgba);
+ }
+ 
+ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3032,18 +3084,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+     @autoreleasepool {
+         id<CAMetalDrawable> drawable = nil;
+         id<MTLTexture> dst = nil;
+-        const int windowed_present = (present_dst && !s_headless);
++        int windowed_present = (present_dst && !s_headless);
+         if (windowed_present) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
+         if (present_dst) {
+             if (s_headless) {
+                 dst = s_offscreen;
+             } else {
+                 drawable = [s_layer nextDrawable];
+-                if (!drawable) {           /* compositor is busy; skip */
++                if (!drawable) {
++                    /* No drawable: the frame is not shown, but its draws still
++                     * happened. Returning here would leave the records queued
++                     * and render targets missing them, until the record cap
++                     * dropped the rest. */
+                     dispatch_semaphore_signal(s_inflight);
+-                    return;
++                    windowed_present = 0;
++                } else {
++                    dst = [drawable texture];
+                 }
+-                dst = [drawable texture];
+             }
+         }
+ 
+@@ -3168,6 +3225,37 @@ static const rsx_draw_backend s_engine_backend = {
+ 
+ /* ---- public API ---------------------------------------------------------- */
+ 
++/* iPhone drawable presentation: the caller MUST invoke on UIKit's main
++ * thread BEFORE rsx_metal_backend_init, and keep the UIView alive. */
++int rsx_metal_backend_set_ios_layer(void *opaque_layer)
++{
++#if TARGET_OS_IPHONE
++    if (s_ready || !opaque_layer) return -1;
++    s_ios_layer = (__bridge CAMetalLayer*)opaque_layer;
++    return s_ios_layer ? 0 : -1;
++#else
++    (void)opaque_layer;
++    return -1;
++#endif
++}
++
++/* ASCENSION_IOS_DRAWABLE_SCALE_V1. Scale only the Metal presentation
++ * drawable. Guest RSX render-target dimensions remain controlled by the game. */
++int rsx_metal_backend_set_ios_output_scale(float scale)
++{
++#if TARGET_OS_IPHONE
++    if (s_ready || !(scale >= 0.5f && scale <= 1.0f)) return -1;
++    s_ios_output_scale = (CGFloat)scale;
++    if (s_layer)
++        s_layer.drawableSize = CGSizeMake((CGFloat)s_width * s_ios_output_scale,
++                                          (CGFloat)s_height * s_ios_output_scale);
++    return 0;
++#else
++    (void)scale;
++    return -1;
++#endif
++}
++
+ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+ {
+     @autoreleasepool {
+@@ -3190,8 +3278,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+ 
+         int rc;
+ #if TARGET_OS_IPHONE
+-        s_headless = 1;
+-        rc = create_offscreen();
++        if (s_ios_layer) {
++            /* No offscreen fallback: present to the actual UIKit layer. */
++            s_layer = s_ios_layer;
++            s_layer.device = s_dev;
++            s_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
++            s_layer.framebufferOnly = YES;
++            s_layer.drawableSize = CGSizeMake((CGFloat)s_width * s_ios_output_scale,
++                                              (CGFloat)s_height * s_ios_output_scale);
++            s_headless = 0;
++            rc = 0;
++        } else {
++            s_headless = 1;
++            rc = create_offscreen();
++        }
+ #else
+         rc = s_headless ? create_offscreen() : create_window(title);
+ #endif
+diff --git a/libs/video/rsx_shader_msl.cpp b/libs/video/rsx_shader_msl.cpp
+index d2715f2..e67a1b6 100644
+--- a/libs/video/rsx_shader_msl.cpp
++++ b/libs/video/rsx_shader_msl.cpp
+@@ -130,7 +130,11 @@ bool spirv_to_msl(const std::vector<unsigned int>& spirv, char* out, u32 out_siz
+     /* MSL 2.1: arrays of textures need 2.0, and every Apple Silicon Mac
+      * speaks 2.3 or later, so nothing in range is excluded. */
+     spvc_compiler_options_set_uint(opt, SPVC_COMPILER_OPTION_MSL_VERSION, 20100u);
++    #if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
++    spvc_compiler_options_set_uint(opt, SPVC_COMPILER_OPTION_MSL_PLATFORM, SPVC_MSL_PLATFORM_IOS);
++#else
+     spvc_compiler_options_set_uint(opt, SPVC_COMPILER_OPTION_MSL_PLATFORM, SPVC_MSL_PLATFORM_MACOS);
++#endif
+     spvc_compiler_options_set_bool(opt, SPVC_COMPILER_OPTION_MSL_ENABLE_DECORATION_BINDING, SPVC_TRUE);
+     if (spvc_compiler_install_compiler_options(comp, opt) != SPVC_SUCCESS) {
+         put_log(log, log_size, "MSL options install", spvc_context_get_last_error_string(ctx));
+diff --git a/runtime/platform/win32_compat.c b/runtime/platform/win32_compat.c
+index 11a7480..28fef0c 100644
+--- a/runtime/platform/win32_compat.c
++++ b/runtime/platform/win32_compat.c
+@@ -49,7 +49,13 @@
+  * while all that is wanted here is the ucontext_t a signal handler is given. */
+ #  include <sys/ucontext.h>
+ #  include <mach/mach.h>
+-#  include <mach/mach_vm.h>
++#  include <TargetConditionals.h>
++#  if TARGET_OS_IPHONE
++#    include <mach/mach.h>
++#    include <mach/vm_map.h>     /* vm_region_64: mach_vm.h is macOS-only */
++#  else
++#    include <mach/mach_vm.h>
++#  endif
+ #  include <mach/thread_act.h>
+ #  include <pthread/qos.h>
+ #else
+@@ -1547,13 +1553,24 @@ static int os_region(uintptr_t addr, uintptr_t* base, size_t* size, int* prot,
+     /* mach_vm_region searches UPWARDS from the address it is given and reports
+      * where it landed, so one call answers both questions: a base above the
+      * address means nothing is mapped at it, and that base is the gap's end. */
++#if TARGET_OS_IPHONE
++    vm_address_t a = (vm_address_t)addr;
++    vm_size_t    sz = 0;
++#else
+     mach_vm_address_t a = (mach_vm_address_t)addr;
+     mach_vm_size_t    sz = 0;
++#endif
+     vm_region_basic_info_data_64_t info;
+     mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+     mach_port_t name = MACH_PORT_NULL;
++#if TARGET_OS_IPHONE
++    kern_return_t kr = vm_region_64(mach_task_self(), (vm_address_t*)&a,
++                                    (vm_size_t*)&sz, VM_REGION_BASIC_INFO_64,
++                                    (vm_region_info_t)&info, &cnt, &name);
++#else
+     kern_return_t kr = mach_vm_region(mach_task_self(), &a, &sz, VM_REGION_BASIC_INFO_64,
+                                       (vm_region_info_t)&info, &cnt, &name);
++#endif
+     if (name != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), name);
+     if (kr != KERN_SUCCESS) return 0;             /* nothing at or above it */
+     if ((uintptr_t)a > addr) { *next = (uintptr_t)a; return 0; }

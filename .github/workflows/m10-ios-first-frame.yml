@@ -1,0 +1,158 @@
+# M10: port completo (gowa-pc + ps3recomp) num app iOS de verdade.
+#
+# O lift e a compilacao acontecem no MESMO job, a partir do ELF do repositorio
+# privado: nenhum codigo traduzido do jogo vira artefato. Status de saida reais,
+# sem `|| true` em volta de compilador ou linker.
+name: M10 iOS first frame
+on:
+  push:
+    branches: [ "claude/busy-lovelace-r4ma63" ]
+    paths:
+      - ".github/workflows/m10-ios-first-frame.yml"
+      - ".github/patches/m10/**"
+      - "ios/m10/**"
+      - "ios/ARGameFolderStore.*"
+      - "tools/m10_*"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: m10-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PS3RECOMP_REF: f6ab60baf37662bd712592b7ef9f66891972a5fc
+  GOWA_PC_REF: 45840d709a4e48a1d12d0803e323ba5c8568ab2a
+  GLSLANG_REF: 8a85691a0740d390761a1008b4696f57facd02c4
+  SPIRV_CROSS_REF: 300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1
+  GOWA_ELF_SHA256: 4bf75c897b82d1beb25514cbadaff3d03e1b0c7bf849fa5d289be4f9183462b5
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ ios, macos-smoke ]
+    name: ${{ matrix.target }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Fontes fixadas + patches
+        run: |
+          mkdir -p report deps bin
+          get() { git init -q "$3"; git -C "$3" remote add origin "https://github.com/$1"
+                  git -C "$3" fetch -q --depth 1 origin "$2"; git -C "$3" checkout -q FETCH_HEAD; }
+          get RichardFontoura/ps3recomp "$PS3RECOMP_REF" ps3recomp
+          get RichardFontoura/gowa-pc "$GOWA_PC_REF" gowa-pc
+          get KhronosGroup/glslang "$GLSLANG_REF" deps/glslang
+          get KhronosGroup/SPIRV-Cross "$SPIRV_CROSS_REF" deps/SPIRV-Cross
+          git -C ps3recomp apply "$PWD/.github/patches/m10/ps3recomp.patch"
+          git -C gowa-pc apply "$PWD/.github/patches/m10/gowa-pc.patch"
+          pip install -q -r ps3recomp/requirements.txt
+          command -v ninja || brew install ninja
+          printf '#!/bin/sh\nexec sysctl -n hw.ncpu\n' > bin/nproc; chmod +x bin/nproc
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - name: ELF do repositorio privado
+        env: { TOKEN: "${{ secrets.GOWA_ELF_TOKEN }}" }
+        run: |
+          mkdir -p gowa-pc/game
+          curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/joao9vegeto-stack/gowa-elf-private/contents/GOWA.ELF" \
+            -o gowa-pc/game/GOWA.update.ELF
+          echo "$GOWA_ELF_SHA256  gowa-pc/game/GOWA.update.ELF" | shasum -a 256 -c -
+          ln -sf GOWA.update.ELF gowa-pc/game/EBOOT.ELF
+      - name: Lift PPU + SPU + jobmods
+        working-directory: gowa-pc
+        env: { PS3RECOMP: "../ps3recomp" }
+        run: |
+          export PS3RECOMP="$(cd "$PS3RECOMP" && pwd)"
+          scripts/lift.sh > ../report/lift-ppu.log 2>&1 || { tail -40 ../report/lift-ppu.log; exit 1; }
+          scripts/analyze.sh > ../report/analyze.log 2>&1 || { tail -40 ../report/analyze.log; exit 1; }
+          python3 scripts/extract_jobmods_elf.py game/EBOOT.ELF --out analysis/jobmods > ../report/jobmods.log 2>&1
+          scripts/lift_spu.sh > ../report/lift-spu.log 2>&1 || { tail -40 ../report/lift-spu.log; exit 1; }
+          python3 "$PS3RECOMP/tools/lift_jobmods.py" --jobmods analysis/jobmods --out spu \
+            --register spu/jobmods_register.c > ../report/lift-jobmods.log 2>&1
+          test -s recompiled/ppu_recomp.h; test -s spu/jobmods_register.c; test -s spu/spu_workloads.c
+          test "$(python3 -c "import json;print(len(json.load(open('spu/jobmods_manifest.json'))))")" -eq 31
+
+      # ---------------------------------------------------------------- iPhone
+      - name: Configurar (iOS)
+        if: matrix.target == 'ios'
+        run: |
+          cmake -S gowa-pc -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_MACOSX_BUNDLE=OFF -DPS3RECOMP_DIR="$PWD/ps3recomp" \
+            -DPS3RECOMP_SHADER_DEPS="$PWD/deps" -DGOWA_IOS_HOST="$PWD/ios/m10" \
+            -DGOWA_ELF_SHA256="$GOWA_ELF_SHA256" -DGOWA_BUILD_ID="${GITHUB_SHA:0:9}-$GITHUB_RUN_NUMBER" \
+            2>&1 | tee report/cmake.log
+          grep -q 'guest programs translated to MSL' report/cmake.log
+      - name: Compilar e linkar (iOS)
+        if: matrix.target == 'ios'
+        run: |
+          cmake --build build --target GowAscensionRecomp > report/build.log 2>&1 || {
+            grep -nE 'error:|ld: |Undefined symbols|referenced from|"_' report/build.log | head -80
+            tail -30 report/build.log; exit 1; }
+          tail -3 report/build.log
+      - name: Montar e conferir o IPA
+        if: matrix.target == 'ios'
+        run: |
+          APP=Payload/AscensionRecompProbe.app; mkdir -p "$APP"
+          cp build/GowAscensionRecomp "$APP/AscensionRecompProbe"; cp ios/m10/Info.plist "$APP/Info.plist"
+          cp gowa-pc/LICENSE "$APP/LICENSE-gowa-pc.txt"; cp gowa-pc/THIRD_PARTY_NOTICES.md "$APP/"
+          plutil -lint "$APP/Info.plist"
+          B="$APP/AscensionRecompProbe"
+          lipo -archs "$B" | grep -qx arm64
+          xcrun vtool -show-build "$B" | tee report/platform.txt; grep -q 'platform IOS' report/platform.txt
+          otool -L "$B" | tee report/dylibs.txt
+          ! grep -E 'AppKit|/opt/homebrew|/usr/local' report/dylibs.txt
+          nm "$B" > syms.txt
+          for s in _rsx_metal_backend_set_ios_layer _rsx_hlsl_to_msl _spu_interp _gowa_guest_main; do
+            printf '%s %s\n' "$s" "$(grep -c "$s\|${s/_gowa/gowa}" syms.txt || true)"; done | tee report/symbols.txt
+          strings -a "$B" | grep -q SPU_INTERP_UNLIFTED
+          ! strings -a "$B" | grep -q ASCENSION_SPU_NATIVE_ONLY
+          strip -S -x "$B"
+          zip -qry AscensionRecomp-M10.ipa Payload; ls -la AscensionRecomp-M10.ipa | tee report/ipa.txt
+      - name: Empacotar para download
+        if: matrix.target == 'ios'
+        id: pack
+        env:
+          IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          # O IPA contem o codigo do jogo traduzido. Artefato de repositorio
+          # publico qualquer conta do GitHub baixa, entao so sai cifrado.
+          mkdir -p out
+          if [ "$PRIVATE" = true ]; then mv AscensionRecomp-M10.ipa out/; echo ready=1 >> "$GITHUB_OUTPUT"
+          elif [ -n "$IPA_PASSWORD" ]; then
+            7zz a -tzip -mem=AES256 "-p$IPA_PASSWORD" out/AscensionRecomp-M10.zip AscensionRecomp-M10.ipa >/dev/null \
+              || 7z a -tzip -mem=AES256 "-p$IPA_PASSWORD" out/AscensionRecomp-M10.zip AscensionRecomp-M10.ipa >/dev/null
+            echo ready=1 >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::IPA compilado, mas nao publicado: o repositorio e' publico. Crie o secret IPA_PASSWORD (o IPA sai num ZIP AES-256) ou torne o repositorio privado e rode de novo."
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'ios' && steps.pack.outputs.ready == '1'
+        with: { name: AscensionRecomp-M10, path: out/, retention-days: 7, compression-level: 0 }
+
+      # ------------- Mesmo codigo arm64 e mesmo backend Metal, rodando no runner
+      - name: Compilar (macOS arm64)
+        if: matrix.target == 'macos-smoke'
+        run: |
+          brew list sdl2 >/dev/null 2>&1 || brew install sdl2
+          cmake -S gowa-pc -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DPS3RECOMP_DIR="$PWD/ps3recomp" -DPS3RECOMP_SHADER_DEPS="$PWD/deps" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix sdl2)" 2>&1 | tee report/cmake.log
+          cmake --build build --target GowAscensionRecomp > report/build.log 2>&1 || {
+            grep -nE 'error:|ld: |Undefined symbols|referenced from|"_' report/build.log | head -80
+            tail -30 report/build.log; exit 1; }
+      - name: Boot sem os dados do jogo
+        if: matrix.target == 'macos-smoke'
+        run: python3 tools/m10_boot_smoke.py --exe build/GowAscensionRecomp --elf gowa-pc/game/GOWA.update.ELF --report report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "m10-report-${{ matrix.target }}", path: report/ }
