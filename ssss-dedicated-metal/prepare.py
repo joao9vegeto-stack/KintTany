@@ -377,6 +377,8 @@ def kit(k):
     performance_apply(k)
     from battle_runtime import kit as battle_kit
     battle_kit(k)
+    from hot_path import kit as hot_kit
+    hot_kit(k)
     # Exercise the repaired production COM vtable in the existing Linux ABI suite.
     audit=H.parent/"ssss-host/audit.cpp"
     audit.write_text(rep(audit.read_text(),"            CHECK(!heap_owns(data));","            CHECK(!heap_owns(data));\n            // Actual CTAB COM array reflection, not a simulated shader bind.\n            wr32(src,0xffff0300u);wr32(ct+8,0xffff0300u);\n            wr16(ct+32,3);wr16(ct+34,0);\n            wr16(ct+48,4);wr16(ct+50,12);wr16(ct+52,1);wr16(ct+54,1);wr16(ct+56,16);\n            memcpy(gm_ptr(ct+80),\"ps_3_0\",7);\n            memcpy(gm_ptr(ct+88),\"asamp2D_Texture\",16);\n            for(unsigned count:{1u,2u,4u}){\n                wr16(ct+36,uint16_t(count));\n                CHECK(invoke(c,\"d3dx9_43.dll\",\"D3DXGetShaderConstantTableEx\",{src,0,out},3)==0);\n                view=rd32(out);CHECK(view&&com_this(view,IF_SSSS_CTAB));\n                if(!view||!com_this(view,IF_SSSS_CTAB))continue;\n                uint32_t root=call(8,{0,0});CHECK(root);\n                CHECK(call(5,{desc})==0&&rd32(desc+8)==1);\n                CHECK(call(6,{root,desc,0})==0&&rd32(desc+12)==count&&rd32(desc+32)==16);\n                for(unsigned j=0;j<16;++j){\n                    uint32_t child=call(10,{root,j});CHECK(child&&child!=root);\n                    CHECK(call(10,{root,j})==child);\n                    std::string name=\"asamp2D_Texture[\"+std::to_string(j)+\"]\";\n                    memcpy(gm_ptr(buf),name.c_str(),name.size()+1);\n                    CHECK(call(9,{0,buf})==child);\n                    CHECK(call(6,{child,desc,0})==0&&rd32(desc+8)==j&&rd32(desc+12)==(j<count?1u:0u)&&rd32(desc+32)==1);\n                    CHECK(call(7,{child})==j);\n                }\n                CHECK(call(10,{root,16})==0);\n                CHECK(call(2,{})==0);\n            }\n            // Matrix array with two active elements and one inactive element.\n            wr32(src,0xfffe0300u);wr32(ct+8,0xfffe0300u);\n            wr16(ct+32,2);wr16(ct+34,3);wr16(ct+36,8);\n            wr16(ct+48,2);wr16(ct+50,3);wr16(ct+52,4);wr16(ct+54,4);wr16(ct+56,3);\n            memcpy(gm_ptr(ct+80),\"vs_3_0\",7);memcpy(gm_ptr(ct+88),\"bones\",6);\n            CHECK(invoke(c,\"d3dx9_43.dll\",\"D3DXGetShaderConstantTableEx\",{src,0,out},3)==0);\n            view=rd32(out);CHECK(view&&com_this(view,IF_SSSS_CTAB));\n            if(view&&com_this(view,IF_SSSS_CTAB)){\n                uint32_t root=call(8,{0,0});CHECK(root);\n                for(unsigned j=0;j<3;++j){\n                    uint32_t child=call(10,{root,j});CHECK(child&&child!=root);\n                    CHECK(call(6,{child,desc,0})==0&&rd32(desc+8)==3+4*j&&rd32(desc+12)==(j<2?4u:0u)&&rd32(desc+32)==1);\n                }\n                CHECK(call(10,{root,3})==0);\n                CHECK(call(2,{})==0);\n            }"))
@@ -580,6 +582,8 @@ def probe():
     dispatch_native(ROOT)
     from battle_runtime import native as battle_native
     battle_native(ROOT)
+    from hot_path import native as hot_native
+    hot_native(ROOT)
     print("SSSS_DEDICATED_METAL_PROBE_READY",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--kit",type=Path);p.add_argument("--probe",action="store_true");a=p.parse_args()
