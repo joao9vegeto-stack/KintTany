@@ -178,6 +178,14 @@ int main(int argc, char **argv) {
     Pair cut = match(a, z); Image k = between(a, z, cut, .4f), k2 = between(a, z, cut, .6f);
     printf("residual/still: pan %.3f/%.3f, cut %.3f/%.3f\n", m.scene.residual, m.scene.still, cut.scene.residual, cut.scene.still);
     check(psnr(k, a) > 60 && psnr(k2, z) > 60, "a scene cut is never mixed");
+    // Smooth pictures, as large as the phone's: blocks of one scene are easily found in the other.
+    Image soft[3]; for (int i = 0; i < 3; ++i) { soft[i] = Image(1311, 603); for (int y = 0; y < 603; ++y) for (int x = 0; x < 1311; ++x) {
+        const int other = i == 2 ? 9 : 0; const float p = i == 1 ? 30 : 0;
+        soft[i].px[size_t(y) * 1311 + x] = float4{noise((x + p) / 41.f, y / 35.f, 1 + other) * .6f, noise((x + p) / 17.f, y / 21.f, 2 + other) * .6f, .2f, 1}; } }
+    Pair pan = match(soft[0], soft[1]), jump = match(soft[0], soft[2]);
+    printf("disorder: pan %.2f, smooth pan %.2f, cut %.2f, smooth cut %.2f\n", m.scene.disorder, pan.scene.disorder, cut.scene.disorder, jump.scene.disorder);
+    check(m.scene.disorder < 2 && pan.scene.disorder < 2 && cut.scene.disorder > 2.5f && jump.scene.disorder > 2.5f, "movement and cuts are told apart");
+    check(psnr(between(soft[0], soft[2], jump, .4f), soft[0]) > 60, "a cut between smooth scenes is never mixed");
     Pair still = match(a, a); check(psnr(between(a, a, still, .5f), a) > 60, "a still picture is unchanged");
     const float3 grey = fo_expand(float3{.5f, .5f, .5f}, 3), white = fo_expand(float3{1, 1, 1}, 3), red = fo_expand(float3{1, .2f, .1f}, 3);
     check(std::fabs(grey.x - .2140f) < .001f, "HDR leaves mid tones"); check(std::fabs(white.x - 3) < .001f, "HDR white reaches the peak");

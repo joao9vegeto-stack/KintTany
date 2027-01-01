@@ -19,7 +19,7 @@ struct OutputParams {
     float peak;     // HDR: brightness of full white, in SDR whites; 0: SDR output
     float cut;      // residual above which the two images may be another scene
 };
-struct Scene { float residual; float motion; float still; };
+struct Scene { float residual; float motion; float still; float disorder; };
 
 static float fo_luma(float3 c) { return dot(c, float3(0.299f, 0.587f, 0.114f)); }
 
@@ -159,18 +159,22 @@ kernel void fo_carry(texture2d<float, access::read> forward [[texture(0)]],
 // One thread: is this still the same scene?
 kernel void fo_scene(texture2d<float, access::read> field [[texture(0)]],
                      device Scene &scene [[buffer(0)]], uint id [[thread_position_in_grid]]) {
-    float cost = 0.f, moved = 0.f, still = 0.f;
+    float cost = 0.f, moved = 0.f, still = 0.f, torn = 0.f, n = 0.f;
     const uint w = field.get_width(), h = field.get_height();
-    for (uint y = 0; y < h; ++y)
-        for (uint x = 0; x < w; ++x) {
+    for (uint y = 0; y + 1 < h; y += 2)
+        for (uint x = 0; x + 1 < w; x += 2) {
             const float4 f = field.read(uint2(x, y));
             cost += f.z;
             moved += length(f.xy);
             still += f.w;
+            torn += min(length(f.xy - field.read(uint2(x + 1, y)).xy), 8.f) +
+                    min(length(f.xy - field.read(uint2(x, y + 1)).xy), 8.f);
+            n += 1.f;
         }
-    scene.residual = cost / float(w * h);
-    scene.motion = moved / float(w * h);
-    scene.still = still / float(w * h);
+    scene.residual = cost / n;
+    scene.motion = moved / n;
+    scene.still = still / n;
+    scene.disorder = torn / (2.f * n);
 }
 
 // The picture at uv built from one layer; w = how badly the two images disagree.
@@ -278,8 +282,10 @@ fragment float4 fo_fragment(OutputVertex in [[stage_in]],
                             constant OutputParams &p [[buffer(0)]],
                             constant Scene &scene [[buffer(1)]]) {
     float3 c;
-    // Another scene: the difference is large and no movement explains it.
-    const bool same = scene.residual < p.cut || scene.residual < 0.5f * scene.still;
+    // Another scene: something always looks alike somewhere, but neighbours then
+    // point every way. Measured on a recorded match: 28 cuts at 2.3 and more,
+    // 158 ordinary pairs, fast blows included, at 2.0 and less.
+    const bool same = scene.residual < p.cut || scene.disorder < 2.12f;
     if (p.generate && same)
         c = fo_between(prev, next, front, behind, in.uv, p.phase);
     else if (p.generate && p.phase < 0.5f)
