@@ -389,7 +389,7 @@ def kit(k):
 def probe():
     p=ROOT/"ssss-first-frame/probe.py";s=p.read_text()
     s=rep(s,'    script=R/"first-frame.script";script.write_text("# No input: observe the original boot sequence.\\n")\n','')
-    s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",RECOMP_SSSS_MODE="1",RECOMP_D3D9_SCALE="1",RECOMP_SCHED="parallel",RECOMP_D3D9_FRAMES_AHEAD="1",RECOMP_FREE_RUN_STATS="1",')
+    s=rep(s,'RECOMP_EXE=str(I.EXE),RECOMP_SSSS_FIRST_FRAME="1",','RECOMP_EXE=str(I.EXE),RECOMP_GPU_BACKEND="metal",RECOMP_SSSS_FIRST_FRAME="1",RECOMP_SSSS_MODE="1",RECOMP_D3D9_SCALE="1",RECOMP_SCHED="parallel",RECOMP_D3D9_FRAMES_AHEAD="1",RECOMP_GUEST_CPUS="3",RECOMP_FREE_RUN_STATS="1",')
     s=rep(s,'[str(binary),"--script",str(script)]','[str(binary),str(I.EXE)]')
     s=rep(s,'hold_started=None;alive_after_frame_hold=False','hold_started=None;alive_after_frame_hold=False;hold_frame=0;late_frame=False;last_frame=0;loading_reached=False;loading_return_time=None;loading_return_frame=0')
     s=rep(s,'seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))','seen.add(sig);frames.append(dict(frame=n,width=w,height=h,lit=lit,pixels=pixels,hash=sig))')

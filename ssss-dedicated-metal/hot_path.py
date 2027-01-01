@@ -20,6 +20,13 @@ def bridge(s):
     """aot_bridge.c: cache function pointers, tail-call the plain entries."""
     s=rep(s,"    uint32_t slots[SSSS_DISPATCH_SLOTS];\n",
           "    uint32_t slots[SSSS_DISPATCH_SLOTS];\n    Entry direct[SSSS_DISPATCH_SLOTS];\n")
+    # Finding the thread's block cost a call into the system on every guest
+    # call. Each guest CPU is created in ssss_aot_enter, on its own thread,
+    # and lives there: it carries the address along.
+    s=rep(s,"static _Thread_local struct {\n    uint32_t seq;","typedef struct {\n    uint32_t seq;")
+    s=rep(s,"} ssss_tls;\n","} SsssThread;\nstatic _Thread_local SsssThread ssss_tls;\ntypedef struct {CPU cpu;SsssThread*thread;} SsssGuestCpu;\n")
+    s=rep(s,"{CPU c={0};unpack(&c,w);dispatch(&c,a);pack(w,&c);}",
+          "{SsssGuestCpu g={0};CPU*c=&g.cpu;g.thread=&ssss_tls;unpack(c,w);dispatch(c,a);pack(w,c);}")
     s=rep(s,"void dispatch(CPU*c,uint32_t a){",r'''#ifdef SSSS_PORT_SCHED_POLL
 // Entries with their own handling in the full path never enter the cache.
 static int ssss_plain_entry(uint32_t a){
@@ -41,7 +48,7 @@ size_t ssss_aot_functions(const void***fn,const uint32_t**guest){
 }
 static __attribute__((noinline)) void ssss_dispatch_full(CPU*c,uint32_t a);
 void dispatch(CPU*c,uint32_t a){
-    __typeof__(ssss_tls)*t=&ssss_tls;
+    SsssThread*const t=((SsssGuestCpu*)c)->thread;
     Entry*e=&t->direct[((a*UINT32_C(0x9e3779b1))>>18)&(SSSS_DISPATCH_SLOTS-1u)];
     if(__builtin_expect(e->a==a&&a!=0,1)){
         t->ring[t->seq&31u]=(SsssFaultRecord){a,c->esp,c->ecx,c->fs_base};

@@ -11,8 +11,9 @@ def select(text):
     cost=[l for l in lines if l.startswith("SSSS_THREAD_COST")]
     face=[l for l in lines if l.startswith("SSSS_HUD_FACE")]
     bind=[l for l in lines if l.startswith("SSSS_HUD_BIND")]
+    via=[l for l in lines if l.startswith(("SSSS_PROFILE_VIA ","SSSS_STALL ","SSSS_WORKER_BODY "))]
     hot=[l for l in lines if l.startswith("SSSS_HOTLIST")]
-    return [("hot list",hot[-1:]),("profile",prof[-14:]),("frames",frames[-24:]),("threads",cost[-20:]),
+    return [("hot list",hot[-1:]),("profile",prof[-14:]),("callers and stalls",via[-16:]),("frames",frames[-24:]),("threads",cost[-20:]),
             ("portrait sources",face[-12:]),("portrait routes",bind[-12:])]
 def notices(text,limit=3600):
     out=[]
@@ -24,7 +25,7 @@ def notices(text,limit=3600):
     return out
 def self_test():
     s="SSSS_PROFILE tid=1 busy=50.0% | fn 00401000:9.0\nnoise\nSSSS_HUD_FACE id=1\n"
-    n=notices(s);assert len(n)==6 and "50.0%25" in n[1] and "noise" not in "".join(n) and n[4].count("FACE")==1
+    n=notices(s);assert len(n)==7 and "50.0%25" in n[1] and "noise" not in "".join(n) and n[5].count("FACE")==1
     assert not any("\n" in x for x in n)
     print("SSSS_PERF_REPORT_OK")
 def main():

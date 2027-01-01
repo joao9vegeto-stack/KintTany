@@ -49,7 +49,7 @@ static void background(Canvas&c,bool wide){
         cache.resize(size_t(w)*size_t(h)*4);
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
             float u=float(x)/w,v=float(y)/h;
-            float dx=u-(wide?.77f:.57f),dy=v-(wide?.46f:.24f);
+            float dx=u-(wide?.77f:.57f),dy=v-(wide?.46f:.33f);
             float g=std::max(0.f,1.f-2.3f*dx*dx-4.1f*dy*dy);
             float ribbon=std::max(0.f,1.f-9.f*std::abs(v-.28f-.18f*u));
             float edge=std::max(0.f,1.f-1.1f*((u-.5f)*(u-.5f)+(v-.5f)*(v-.5f)));
@@ -66,8 +66,8 @@ static void background(Canvas&c,bool wide){
         c.fill({x,y,t,t},{181,209,255,uint8_t(a)});
         if(i%31==0){c.fill({x-2,y,5,1},{211,225,255,80});c.fill({x,y-2,1,5},{211,225,255,80});}
     }
-    const int cx=wide?w*77/100:w/2,cy=wide?h*48/100:h*23/100;
-    const int r=std::min(wide?w*21/100:w*36/100,wide?h*40/100:h*18/100);
+    const int cx=wide?w*77/100:w/2,cy=wide?h*48/100:h*33/100; // portrait: between the texts and the buttons
+    const int r=std::min(wide?w*21/100:w*36/100,wide?h*40/100:h*14/100);
     if(r>10)emblem(c,cx,cy,r);
     // Observatory grid and fine gold horizon.
     for(int k=0;k<4;k++){
@@ -172,7 +172,7 @@ void Launcher::draw(Canvas &c,int s){
     std::string label,detail;
     Color accent=cosmos::amber;
     if(screen_==Screen::Settings){
-        label="PREFERÊNCIAS DE EXIBIÇÃO";detail="Salvas localmente • integração gráfica pendente";
+        label="PREFERÊNCIAS DE EXIBIÇÃO";detail="Valem a partir da próxima vez que você tocar em JOGAR.";
     }else if(screen_==Screen::Diagnostics){
         label="DIAGNÓSTICO";detail=status_.root.empty()?"Pasta do jogo ainda não localizada":display(status_.root);
     }else if(screen_==Screen::Importing){
@@ -188,7 +188,7 @@ void Launcher::draw(Canvas &c,int s){
         label="GERENCIAR DADOS";detail="Seus saves são mantidos ao importar novamente.";
     }else{
         switch(status_.state){
-          case State::Ready:label="EXECUTÁVEL VALIDADO";detail="Inicialização experimental • não é garantia de gameplay";accent=cosmos::aqua;break;
+          case State::Ready:label="PRONTO PARA JOGAR";detail="Arquivos do jogo verificados";accent=cosmos::aqua;break;
           case State::WrongVersion:label="VERSÃO INCOMPATÍVEL";detail="O SHA-256 do executável não corresponde à build.";break;
           case State::Incomplete:label="ARQUIVOS INCOMPLETOS";detail="Faltam ou estão inválidos:";for(const auto &name:status_.missing)detail+=" "+name;break;
           case State::NotFound:label="ARQUIVOS NÃO ENCONTRADOS";detail="Importe sua instalação original do jogo.";break;
@@ -222,7 +222,7 @@ void Launcher::draw(Canvas &c,int s){
           case kCosmosResolution:txt=std::string("RESOLUÇÃO  ")+cosmos::resolution(cosmos_resolution_);break;
           case kCosmosFPS:txt=std::string("FPS  ")+cosmos::fps(cosmos_fps_);break;
           case kCosmosHDR:txt=cosmos_hdr_?"HDR  SOLICITADO":"HDR  DESATIVADO";break;
-          case kCosmosHUD:txt=cosmos_hud_?"HUD FPS  SOLICITADO":"HUD FPS  DESATIVADO";break;
+          case kCosmosHUD:txt=cosmos_hud_?"CONTADOR DE FPS  LIGADO":"CONTADOR DE FPS  DESLIGADO";break;
           default:break;
         }
         int px=std::max(8,std::min(body,int(b.rect.h*.44)));

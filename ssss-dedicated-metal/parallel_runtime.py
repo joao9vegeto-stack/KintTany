@@ -197,6 +197,32 @@ void sched_thread_body_leave(uint32_t nest) {
 """        if (!awaiting_baton || g_baton == me || (beside_free && wakes != g_sched_wakes))
             return;
 """)
+    # The game starts one job worker per processor in its affinity mask, and its
+    # main thread sleeps until they are done. It was told of a single one.
+    b="void k_GetProcessAffinityMask(X86 *c) {\n"
+    s=rep(s,b,"""static uint32_t ssss_guest_processors() {
+    static const uint32_t n = [] {
+        const char *e = recomp_env("GUEST_CPUS");
+        const int v = e ? atoi(e) : 1;
+        return uint32_t(!sched_parallel() || v < 1 ? 1 : v > 8 ? 8 : v);
+    }();
+    return n;
+}
+"""+b)
+    s=rep(s,"""        wr32(proc, 1);
+    if (sys)
+        wr32(sys, 1);
+    set_eax(c, 1); // one logical processor: the guest is single threaded here
+""","""        wr32(proc, (1u << ssss_guest_processors()) - 1u);
+    if (sys)
+        wr32(sys, (1u << ssss_guest_processors()) - 1u);
+    set_eax(c, 1);
+""")
+    # Interlocked* is a full barrier on x86: plain accesses after it may not
+    # move before its store either, which an ARM atomic alone permits.
+    for n,x in (("Increment","xadd32(arg(c, 0), 1u) + 1u"),("Decrement","xadd32(arg(c, 0), 0xffffffffu) - 1u"),("Exchange","xchg32(arg(c, 0), arg(c, 1))")):
+        s=rep(s,f"void k_Interlocked{n}(X86 *c) {{\n    set_eax(c, recomp_lock_{x});\n",
+              f"void k_Interlocked{n}(X86 *c) {{\n    set_eax(c, recomp_lock_{x});\n    std::atomic_thread_fence(std::memory_order_seq_cst);\n")
     p.write_text("#ifdef __APPLE__\n#include <pthread.h>\n#include <pthread/qos.h>\n#endif\n"+s)
 
 def presenter(k):
@@ -262,6 +288,7 @@ set_tests_properties(ssss_parallel_tests PROPERTIES LABELS nogame TIMEOUT 60)
     if(!serial){
         setenv("RECOMP_SCHED","parallel",0);
         setenv("RECOMP_D3D9_FRAMES_AHEAD","1",0);
+        setenv("RECOMP_GUEST_CPUS","3",0);
     }
     fprintf(stderr,"SSSS_RUNTIME_MODE workers=%s present=%s\\n",serial?"serial":"parallel",serial?"in-step":"pipelined");
 """+a)

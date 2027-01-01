@@ -54,8 +54,22 @@ static void run(){
     std::sort(m.v.begin(),m.v.end());
     // Everything in the AOT span is game code; the host links after or before it.
     const uintptr_t lo=m.v.empty()?0:m.v.front().first,hi=m.v.empty()?0:m.v.back().first+0x4000;
-    struct Stat{unsigned n=0,wait=0,self=0,mem=0,disp=0,host=0;std::map<uint32_t,unsigned> guest;std::map<std::string,unsigned> sym;};
+    struct Stat{unsigned n=0,wait=0,self=0,mem=0,disp=0,host=0;std::map<uint32_t,unsigned> guest;std::map<std::string,unsigned> sym,via;};
     std::map<unsigned,Stat> stats;std::map<uint32_t,unsigned> total;unsigned rounds=0;
+    // A long wait of the main thread: what every other thread ran meanwhile.
+    unsigned stalled=0;std::map<std::pair<unsigned,uint32_t>,unsigned> during;
+    const auto stall_end=[&]{
+        if(stalled>=20){
+            std::vector<std::pair<unsigned,std::pair<unsigned,uint32_t>>> f;
+            for(auto&x:during)f.emplace_back(x.second,x.first);
+            std::sort(f.rbegin(),f.rend());
+            char line[600];int at=snprintf(line,sizeof line,"SSSS_STALL samples=%u |",stalled);
+            for(size_t i=0;i<f.size()&&i<20&&at<540;++i)at+=snprintf(line+at,sizeof line-size_t(at)," %u/%08x:%u",f[i].second.first,f[i].second.second,f[i].first);
+            fprintf(stderr,"%s\n",line);
+        }
+        stalled=0;during.clear();
+    };
+    Dl_info own{};dladdr(reinterpret_cast<void*>(&run),&own);
     auto last=std::chrono::steady_clock::now();
     for(;;){
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -64,7 +78,8 @@ static void run(){
             Sample s;if(!grab(t,s))continue;
             Stat&q=stats[t.tid];++q.n;
             Dl_info d{};const bool named=dladdr(reinterpret_cast<void*>(s.pc),&d)&&d.dli_sname;
-            if(named&&(strstr(d.dli_sname,"psynch")||strstr(d.dli_sname,"semwait")||strstr(d.dli_sname,"ulock_wait")||strstr(d.dli_sname,"mach_msg"))){++q.wait;continue;}
+            if(named&&(strstr(d.dli_sname,"psynch")||strstr(d.dli_sname,"semwait")||strstr(d.dli_sname,"ulock_wait")||strstr(d.dli_sname,"mach_msg"))){++q.wait;if(t.tid==1)++stalled;continue;}
+            if(t.tid==1)stall_end();
             uint32_t g=0;
             const bool self=s.pc>=lo&&s.pc<hi&&(g=guest_of(m,s.pc))!=0;
             for(int i=0;!g&&i<s.n;++i)if(s.ra[i]>=lo&&s.ra[i]<hi)g=guest_of(m,s.ra[i]);
@@ -77,7 +92,19 @@ static void run(){
                 if(named)snprintf(name,sizeof name,"%.70s",d.dli_sname);
                 else snprintf(name,sizeof name,"app+%lx",(unsigned long)(d.dli_fbase?(s.pc-uintptr_t(d.dli_fbase))&~0xffull:0));
                 ++q.sym[name];}
-            if(g){++q.guest[g];++total[g];}
+            // Who asked for a copy or another system routine.
+            if(!self&&d.dli_fbase&&d.dli_fbase!=own.dli_fbase){
+                char via[200]="?";
+                for(int i=0;i<s.n;++i){
+                    Dl_info r{};
+                    if(!dladdr(reinterpret_cast<void*>(s.ra[i]),&r)||r.dli_fbase!=own.dli_fbase)continue;
+                    if(r.dli_sname)snprintf(via,sizeof via,"%.28s<%.60s/%08x",named?d.dli_sname:"?",r.dli_sname,g);
+                    else snprintf(via,sizeof via,"%.28s<app+%lx/%08x",named?d.dli_sname:"?",(unsigned long)((s.ra[i]-uintptr_t(r.dli_fbase))&~0xffull),g);
+                    break;
+                }
+                ++q.via[via];
+            }
+            if(g){++q.guest[g];++total[g];if(stalled&&t.tid!=1)++during[{t.tid,g}];}
         }
         const auto t=std::chrono::steady_clock::now();
         if(t-last<std::chrono::seconds(10))continue;
@@ -95,6 +122,12 @@ static void run(){
             std::vector<std::pair<unsigned,std::string>> h;for(auto&x:q.sym)h.emplace_back(x.second,x.first);
             std::sort(h.rbegin(),h.rend());
             for(size_t i=0;i<h.size()&&i<6&&at<1290;++i)at+=snprintf(line+at,sizeof line-size_t(at)," %s:%.1f",h[i].second.c_str(),100.*h[i].first/busy);
+            fprintf(stderr,"%s\n",line);
+            if(kv.first!=1&&busy*5<q.n)continue;
+            at=snprintf(line,sizeof line,"SSSS_PROFILE_VIA tid=%u |",kv.first);
+            h.clear();for(auto&x:q.via)h.emplace_back(x.second,x.first);
+            std::sort(h.rbegin(),h.rend());
+            for(size_t i=0;i<h.size()&&i<12&&at<1250;++i)at+=snprintf(line+at,sizeof line-size_t(at)," %s:%.1f",h[i].second.c_str(),100.*h[i].first/busy);
             fprintf(stderr,"%s\n",line);
         }
         stats.clear();

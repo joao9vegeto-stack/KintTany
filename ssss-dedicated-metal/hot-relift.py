@@ -35,6 +35,19 @@ static inline __attribute__((always_inline)) void *ssss_guest_fast(uint32_t a,si
     if(__builtin_expect(a>=0x10000u&&(uint64_t)a+n<=0x20000000ull,1))return g_mem+a;
     ssss_guest_fault_hot(a,n);
 }''',1)
+# The game's job queue hands work from thread to thread with plain loads and
+# stores, which x86 keeps in order and ARM does not.
+ORDERED=range(0x004a6f00,0x004aa100)
+def ordered(text):
+    n=0
+    for w in ("8","16","32"):
+        for head in (f"static inline uint{w}_t rd{w}(uint32_t a) {{",f"static inline void wr{w}(uint32_t a,uint{w}_t v) {{"):
+            if text.count(head)!=1:raise RuntimeError("Guest accessor changed: "+head)
+            i=text.index(head);j=text.index("\n",i);line=text[i:j];n+=1
+            line=line.replace(" return v; }"," __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }") if "rd" in head else line.replace("{ ","{ __atomic_thread_fence(__ATOMIC_RELEASE); ",1)
+            if "fence" not in line:raise RuntimeError("Guest accessor form changed")
+            text=text[:i]+line+text[j:]
+    return text
 def symbols(lib):
     s=subprocess.check_output(["xcrun","nm","-gU",str(lib)],text=True)
     return {int(x,16) for x in re.findall(r"\b_SSSS_HOT_([0-9A-F]{8})\s*$",s,re.M)}
@@ -58,6 +71,11 @@ def apply(recovery):
     (folder/"cpu.h").write_text(header((I.R/"cpu.h").read_text()))
     (folder/"local").mkdir(exist_ok=True)
     (folder/"local/cpu.h").write_text(S.header((folder/"cpu.h").read_text()))
+    (folder/"ordered").mkdir(exist_ok=True)
+    (folder/"ordered/cpu.h").write_text(ordered((folder/"cpu.h").read_text()))
+    # Every known function of the queue, whether measured hot or not.
+    queue_code=sorted(a for a in recovery.known if a in ORDERED)
+    wanted=list(dict.fromkeys(queue_code+wanted))
     local={}
     original=recovery.lf.translate;recovery.lf.translate=control_translate(recovery,original)
     pending=[];rejected={};seen=set()
@@ -106,6 +124,14 @@ def apply(recovery):
         # The ordinary hot body below still serves an entry refused here.
         for b,why in bad:print(f"SSSS_LOCAL_STATE_REFUSED {b:08x} {why}",flush=True)
     print("SSSS_LOCAL_STATE entries="+",".join(f"{a:08x}" for a in sorted(accepted)),flush=True)
+    pending=[x for x in pending if x[0] not in accepted]
+    strict=[x for x in pending if x[0] in ORDERED]
+    if strict:
+        there=flags[:at]+[str(folder/"ordered")]+flags[at+1:]
+        good,bad=build(strict,"ordered",prefix,there,folder/"ordered")
+        for obj,addrs in good:objects.append(obj);accepted|=addrs
+        if bad:raise RuntimeError("Job queue entry not ordered: "+str(bad)[:400])
+    print(f"SSSS_ORDERED_QUEUE entries={len(strict)} of {len(queue_code)}",flush=True)
     pending=[x for x in pending if x[0] not in accepted]
     groups=[pending[j:j+12] for j in range(0,len(pending),12)]
     with cf.ThreadPoolExecutor(max_workers=3) as pool:

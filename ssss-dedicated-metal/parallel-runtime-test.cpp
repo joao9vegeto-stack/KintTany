@@ -64,6 +64,31 @@ static void answering(X86*c){
     }
     finish(c,9);
 }
+// The game's crew: all start together, share one queue, and the main thread
+// sleeps until every one has reported.
+static constexpr int CREW=3,ROUNDS_OF_WORK=200,PIECES=24;
+static uint32_t go,done,give,tries,left,taken;
+static std::atomic<int> owners{0},crew_now{0},crew_peak{0};
+static void crew(X86*c){
+    for(int r=0;r<ROUNDS_OF_WORK;++r){
+        call(c,wait_one,{go,4000});
+        const int now=crew_now.fetch_add(1)+1;
+        int old=crew_peak.load();while(now>old&&!crew_peak.compare_exchange_weak(old,now));
+        for(;;){
+            if(!call(c,tries,{section}))continue;  // another one owns the queue
+            WORKER(owners.fetch_add(1)==0);
+            const uint32_t n=rd32(left);
+            if(n){wr32(left,n-1);wr32(taken,rd32(taken)+1);}
+            owners.fetch_sub(1);
+            call(c,leave,{section});
+            if(!n)break;
+            os_sleep_us(30);
+        }
+        crew_now.fetch_sub(1);
+        call(c,give,{done,1,0});
+    }
+    finish(c,11);
+}
 static void busy(X86*c){
     const uint32_t id=rd32(c->r[R_ESP]+4),buf=c->r[R_ESP]-4096;
     c->r[R_ESP]-=8192;
@@ -96,19 +121,19 @@ static void busy(X86*c){
     finish(c,id);
 }
 int main(){
-    setenv("RECOMP_SCHED","parallel",1);
+    setenv("RECOMP_SCHED","parallel",1);setenv("RECOMP_GUEST_CPUS","3",1);
     mem_init();imports_init();win32_init(".");
     X86*c=loader_context();loader_init_context(c);sched_set_guest_thread(true);
     enter=shim("kernel32.dll","EnterCriticalSection");leave=shim("kernel32.dll","LeaveCriticalSection");
     set=shim("kernel32.dll","SetEvent");copy=shim("msvcr100.dll","memcpy");rnd=shim("msvcr100.dll","rand");
     seed=shim("msvcr100.dll","srand");root=shim("msvcr100.dll","sqrt");lg=shim("msvcr100.dll","log10");
     err=shim("msvcr100.dll","_errno");
-    static const uint32_t entries[]={BASE+0x1000,BASE+0x2000,BASE+0x3000};
-    static void(*const fns[])(X86*)={beside,busy,answering};
-    static RecompHookFn hooks[3]{};static uint8_t hooked[3]{};
+    static const uint32_t entries[]={BASE+0x1000,BASE+0x2000,BASE+0x3000,BASE+0x4000};
+    static void(*const fns[])(X86*)={beside,busy,answering,crew};
+    static RecompHookFn hooks[4]{};static uint8_t hooked[4]{};
     static RecompModule module{};
     module.name="test.dll";module.base=BASE;module.end=BASE+0x10000;
-    module.func_addrs=entries;module.func_count=3;module.base_ptrs=fns;
+    module.func_addrs=entries;module.func_count=4;module.base_ptrs=fns;
     module.hook_ptrs=hooks;module.hooked=hooked;
     recomp_module_register(&module);
     auto begin=[&](uint32_t rva,uint32_t arg){
@@ -151,10 +176,32 @@ int main(){
     const uint64_t from=os_monotonic_ns();
     for(int i=0;i<ANSWERS;++i){kernel("SetEvent",{ask});CHECK(kernel("WaitForSingleObject",{answer,4000})==0);}
     const double each=double(os_monotonic_ns()-from)*1e-6/ANSWERS;
-    host_set_idle_waiter(nullptr);
     std::printf("SSSS_WORKER_ANSWER_MS %.2f deaf_ms=%.1f\n",each,deaf_sleep.load()*1e3);
     CHECK(each<10.0);
     CHECK(kernel("WaitForSingleObject",{job,4000})==0);
+    CHECK(kernel("GetProcessAffinityMask",{0xffffffffu,cell+128,cell+132})&&rd32(cell+128)==7&&rd32(cell+132)==7);
+    give=shim("kernel32.dll","ReleaseSemaphore");tries=shim("kernel32.dll","TryEnterCriticalSection");
+    go=kernel("CreateSemaphoreA",{0,0,CREW,0});done=kernel("CreateSemaphoreA",{0,0,CREW,0});
+    left=cell+192;taken=cell+196;wr32(taken,0);
+    uint32_t members[CREW];for(auto&m:members){m=begin(0x4000,0);CHECK(m);}
+    const uint64_t start=os_monotonic_ns();
+    for(int r=0;r<ROUNDS_OF_WORK;++r){
+        wr32(left,PIECES);
+        kernel("ReleaseSemaphore",{go,CREW,0});
+        for(int i=0;i<CREW;++i)if(kernel("WaitForSingleObject",{done,4000})!=0)++failures;
+        if(rd32(left)!=0||rd32(taken)!=uint32_t((r+1)*PIECES))++failures;
+    }
+    const double round=double(os_monotonic_ns()-start)*1e-6/ROUNDS_OF_WORK;
+    for(uint32_t m:members)CHECK(kernel("WaitForSingleObject",{m,4000})==0);
+    host_set_idle_waiter(nullptr);
+    std::printf("SSSS_WORKER_CREW round_ms=%.3f peak=%d\n",round,crew_peak.load());
+    CHECK(crew_peak.load()>=2);CHECK(round<10.0);
+    // With the baton too, a section owned elsewhere is refused.
+    wr32(section+12,0x7777);
+    CHECK(kernel("TryEnterCriticalSection",{section})==0);
+    wr32(section+12,0);
+    CHECK(kernel("TryEnterCriticalSection",{section})==1);
+    kernel("LeaveCriticalSection",{section});
     sched_set_guest_thread(false);
     std::printf("SSSS_PARALLEL_RUNTIME %d %d peak=%d\n",checks,failures.load(),peak.load());
     return failures?1:0;

@@ -23,7 +23,7 @@ def apply(kit):
     u=replace(u,"#include <cstring>","#include <cstring>\n#include <cmath>\n#include <fstream>\n#include <utility>\n#if defined(__APPLE__)\n#include <TargetConditionals.h>\n#if TARGET_OS_IOS\n#include <CoreGraphics/CoreGraphics.h>\n#include <CoreText/CoreText.h>\n#endif\n#endif")
     u=replace(u,"    info_ = platform_.info();","    info_ = platform_.info();\n    cosmos_load();")
     u=replace(u,"    case Screen::Manage:\n        add(kExportSaves",'''    case Screen::Settings:
-        add(kCosmosResolution,"Resolution");add(kCosmosFPS,"FPS");add(kCosmosHDR,"HDR");add(kCosmosHUD,"FPS HUD");add(kBack,"Back");break;
+        add(kCosmosResolution,"Resolution");add(kCosmosHUD,"FPS HUD");add(kBack,"Back");break;
     case Screen::Diagnostics:
         add(kCosmosRefresh,"Refresh");add(kBack,"Back");break;
     case Screen::Manage:
@@ -42,7 +42,7 @@ def apply(kit):
     begin=u.index("void Launcher::layout(")
     end=u.index("} // namespace launcher",begin)
     prefs=r'''
-// Requested display options are persisted, not advertised as active until host wiring is tested.
+// The host reads this file at Play. Only options it applies have a button.
 void Launcher::cosmos_load(){
     if(info_.profile_dir.empty())return;
     std::ifstream f(info_.profile_dir+"/ssss-display-request.txt");
