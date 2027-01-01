@@ -19,11 +19,11 @@ def apply(kit):
     c=replace(c,"    const uint8_t *pixels() const {","    bool bgra() const { return bgra_; }\n    uint8_t *mutable_pixels() { return px_.data(); }\n    const uint8_t *pixels() const {")
     h=replace(h,"enum class Screen { Main, Manage, Importing, Message };","enum class Screen { Main, Manage, Importing, Message, Settings, Diagnostics };")
     h=replace(h,"    kQuit,\n    kUseCandidate = 100,","    kQuit,\n    kCosmosSettings = 40, kCosmosRefresh, kCosmosDiagnostics, kCosmosResolution, kCosmosFPS, kCosmosHDR, kCosmosHUD,\n    kUseCandidate = 100,")
-    h=replace(h,"    double countdown_ = 0;","    double countdown_ = 0;\n    int cosmos_resolution_=2, cosmos_fps_=0;\n    bool cosmos_hdr_=false, cosmos_hud_=true;\n    void cosmos_load();\n    void cosmos_save();")
+    h=replace(h,"    double countdown_ = 0;","    double countdown_ = 0;\n    int cosmos_resolution_=2, cosmos_fps_=1;\n    bool cosmos_hdr_=false, cosmos_hud_=true;\n    void cosmos_load();\n    void cosmos_save();")
     u=replace(u,"#include <cstring>","#include <cstring>\n#include <cmath>\n#include <fstream>\n#include <utility>\n#if defined(__APPLE__)\n#include <TargetConditionals.h>\n#if TARGET_OS_IOS\n#include <CoreGraphics/CoreGraphics.h>\n#include <CoreText/CoreText.h>\n#endif\n#endif")
     u=replace(u,"    info_ = platform_.info();","    info_ = platform_.info();\n    cosmos_load();")
     u=replace(u,"    case Screen::Manage:\n        add(kExportSaves",'''    case Screen::Settings:
-        add(kCosmosResolution,"Resolution");add(kCosmosHUD,"FPS HUD");add(kBack,"Back");break;
+        add(kCosmosResolution,"Resolution");add(kCosmosFPS,"FPS");add(kCosmosHDR,"HDR");add(kCosmosHUD,"FPS HUD");add(kBack,"Back");break;
     case Screen::Diagnostics:
         add(kCosmosRefresh,"Refresh");add(kBack,"Back");break;
     case Screen::Manage:
@@ -42,17 +42,19 @@ def apply(kit):
     begin=u.index("void Launcher::layout(")
     end=u.index("} // namespace launcher",begin)
     prefs=r'''
-// The host reads this file at Play. Only options it applies have a button.
+// The host reads this file at Play (host/sdl/main.cpp). The fifth number, 2, marks a
+// file written since FPS and HDR work: before, 30 FPS was only the untouched default.
 void Launcher::cosmos_load(){
     if(info_.profile_dir.empty())return;
     std::ifstream f(info_.profile_dir+"/ssss-display-request.txt");
-    int a=2,b=0,hdr=0,hud=1;
-    if(f>>a>>b>>hdr>>hud){cosmos_resolution_=std::clamp(a,0,4);cosmos_fps_=std::clamp(b,0,2);cosmos_hdr_=hdr!=0;cosmos_hud_=hud!=0;}
+    int a=2,b=1,hdr=0,hud=1,format=0;
+    if(f>>a>>b>>hdr>>hud){cosmos_resolution_=std::clamp(a,0,4);cosmos_fps_=std::clamp(b,0,2);cosmos_hdr_=hdr!=0;cosmos_hud_=hud!=0;
+        if(!(f>>format)||format<2){cosmos_fps_=1;cosmos_hdr_=false;}}
 }
 void Launcher::cosmos_save(){
     if(info_.profile_dir.empty())return;
     const std::string file=info_.profile_dir+"/ssss-display-request.txt",tmp=file+".tmp";
-    {std::ofstream f(tmp,std::ios::trunc);f<<cosmos_resolution_<<" "<<cosmos_fps_<<" "<<int(cosmos_hdr_)<<" "<<int(cosmos_hud_)<<"\n";if(!f)return;}
+    {std::ofstream f(tmp,std::ios::trunc);f<<cosmos_resolution_<<" "<<cosmos_fps_<<" "<<int(cosmos_hdr_)<<" "<<int(cosmos_hud_)<<" 2\n";if(!f)return;}
     if(std::rename(tmp.c_str(),file.c_str())!=0)std::remove(tmp.c_str());
 }
 '''

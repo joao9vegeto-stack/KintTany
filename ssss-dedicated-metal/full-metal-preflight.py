@@ -4,13 +4,29 @@ Reuses the smoke-build directory, which the later probe configures again
 with the native archive and bridge. No attempt to link or execute here.
 """
 from pathlib import Path
-import sys
+import subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"ssss-host"))
 import integrate as I
 
 def main():
     I.run(["c++","-std=c++17","-O2",str(Path(__file__).resolve().parent/"navigation-replay-test.cpp"),"-o",str(I.R/"navigation-replay-test")],cwd=I.K)
     I.run([str(I.R/"navigation-replay-test")],cwd=I.K)
+    here=Path(__file__).resolve().parent;metal=I.K/"host/gpu/metal"
+    # Generated pictures and HDR: timing, the shader on the CPU, then on this Mac's GPU,
+    # and the phone-only display path through the real iOS SDK.
+    I.run(["c++","-std=c++17","-O2",str(here/"frame-output-clock-test.cpp"),"-o",str(I.R/"frame-clock-test")],cwd=I.K)
+    I.run([str(I.R/"frame-clock-test")],cwd=I.K)
+    body=I.R/"frame-output-test";body.mkdir(parents=True,exist_ok=True)
+    (body/"frame-output-body.inc").write_text("".join(l for l in (here/"frame-output.metal").read_text().splitlines(True)
+        if not l.startswith(("#include <metal_stdlib>","using namespace metal"))))
+    I.run(["xcrun","clang++","-std=c++20","-O2","-w","-I"+str(body),str(here/"frame-output-test.cpp"),"-o",str(body/"test")],cwd=I.K)
+    I.run([str(body/"test")],cwd=I.K)
+    sdk=subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-path"],text=True).strip()
+    I.run(["xcrun","--sdk","iphoneos","clang++","-target","arm64-apple-ios26.0","-isysroot",sdk,"-std=c++20","-fobjc-arc","-O2","-Wall",
+           "-c",str(metal/"frame_output.mm"),"-o",str(body/"ios.o")],cwd=I.K)
+    I.run(["xcrun","--sdk","macosx","clang++","-std=c++20","-fobjc-arc","-O2","-I"+str(metal),str(here/"frame-output-metal-test.mm"),str(metal/"frame_output.mm"),
+           "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-o",str(body/"metal")],cwd=I.K)
+    I.run([str(body/"metal")],cwd=I.K)
     print("[1/3] Generate actual game configuration",flush=True)
     I.setup()
     build=I.R/"smoke-build"

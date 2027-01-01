@@ -5,7 +5,7 @@ import shutil,sys,tempfile,textwrap
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
 BASE=HERE/"package-base.py"
-DEST="1LwetctrZ1qCpO3bTDFGd7LijyCml6Xha"
+DEST="1Yv-_f9xSFlnGzuiL8unBKCYTJF-tK1So"
 def rep(s,a,b):
     if s.count(a)!=1:raise RuntimeError("package contract seam changed: "+a[:130])
     return s.replace(a,b,1)

@@ -135,7 +135,7 @@ static void cut_panel(Canvas&c,Rect b,Color fill,Color edge,int t){
     line(c,b.x+b.w-q,b.y+b.h-1,b.x+b.w-1,b.y+b.h-1,t,edge);line(c,b.x+b.w-1,b.y+b.h-q,b.x+b.w-1,b.y+b.h-1,t,edge);
 }
 static const char *resolution(int v){static const char*names[]={"480p","720p","1080p","1440p","2160p"};return names[std::clamp(v,0,4)];}
-static const char *fps(int v){static const char*names[]={"30 FPS","60 FPS","120 FPS"};return names[std::clamp(v,0,2)];}
+static const char *fps(int v){static const char*names[]={"30","60","120 BETA"};return names[std::clamp(v,0,2)];}
 }
 void Launcher::layout(int w,int h,int s,int top){
     (void)s;(void)top;
@@ -169,10 +169,14 @@ void Launcher::draw(Canvas &c,int s){
     type.text(m,titleY+headline+2,left-2*m,int(headline*.52),"SOLDIERS’ SOUL",cosmos::gold,true);
     int y=titleY+headline+int(headline*.68)+body/2;
     c.fill({m,y,left-2*m,std::max(1,body/12)},{242,199,114,116});y+=body/2;
-    std::string label,detail;
+    std::string label,detail,more;
     Color accent=cosmos::amber;
     if(screen_==Screen::Settings){
-        label="PREFERÊNCIAS DE EXIBIÇÃO";detail="Valem a partir da próxima vez que você tocar em JOGAR.";
+        label="PREFERÊNCIAS DE EXIBIÇÃO";detail=cosmos_fps_==0?"30 FPS: metade das imagens, jogo na velocidade normal.":
+               cosmos_fps_==2?"120 FPS: imagens criadas entre as do jogo.":
+                              "Valem quando você tocar em JOGAR.";
+        more=cosmos_fps_==0?"A GPU trabalha menos e o aparelho esquenta menos.":
+             cosmos_fps_==2?"Experimental. Os comandos respondem um pouco depois.":"";
     }else if(screen_==Screen::Diagnostics){
         label="DIAGNÓSTICO";detail=status_.root.empty()?"Pasta do jogo ainda não localizada":display(status_.root);
     }else if(screen_==Screen::Importing){
@@ -196,6 +200,7 @@ void Launcher::draw(Canvas &c,int s){
     }
     type.text(m,y,left-2*m,body,label,accent,true);
     type.text(m,y+int(body*1.4),left-2*m,small,detail,cosmos::muted);
+    if(!more.empty())type.text(m,y+int(body*1.4)+int(small*1.5),left-2*m,small,more,cosmos::muted);
     layout(w,h,1,y+body*3);
     if(wide){
         int rx=left+m,rw=w-rx-m;
@@ -221,8 +226,8 @@ void Launcher::draw(Canvas &c,int s){
           case kCosmosDiagnostics:txt="DIAGNÓSTICO";break;
           case kCosmosResolution:txt=std::string("RESOLUÇÃO  ")+cosmos::resolution(cosmos_resolution_);break;
           case kCosmosFPS:txt=std::string("FPS  ")+cosmos::fps(cosmos_fps_);break;
-          case kCosmosHDR:txt=cosmos_hdr_?"HDR  SOLICITADO":"HDR  DESATIVADO";break;
-          case kCosmosHUD:txt=cosmos_hud_?"CONTADOR DE FPS  LIGADO":"CONTADOR DE FPS  DESLIGADO";break;
+          case kCosmosHDR:txt=cosmos_hdr_?"HDR  LIGADO":"HDR  DESLIGADO";break;
+          case kCosmosHUD:txt=cosmos_hud_?"CONTADOR  LIGADO":"CONTADOR  DESLIGADO";break;
           default:break;
         }
         int px=std::max(8,std::min(body,int(b.rect.h*.44)));

@@ -408,6 +408,9 @@ jobs:
           grep -E 'SSSS_SWAPCHAIN_FOCUSED [1-9][0-9]* 0' build-ssss-host/swapchain-tests.log
           RECOMP_CS=0 ctest --test-dir "$RUNNER_TEMP/ssss-host/mac-build" -R '^ssss_shader_bool_focused$' --timeout 30 --output-on-failure -V | tee build-ssss-host/sm3-abi.log
           grep -E 'SSSS_SHADER_BOOL_ABI [1-9][0-9]* 0' build-ssss-host/sm3-abi.log
+          tests="$(find "$RUNNER_TEMP/ssss-host/build" -name d3d9_device_tests -type f | head -1)"
+          RECOMP_CS=0 RECOMP_SSSS_HALF_RATE=1 timeout 45s "$tests" 2>&1 | tee build-ssss-host/half-rate.log
+          grep -E 'SSSS_HALF_RATE_TEST [1-9][0-9]* 0' build-ssss-host/half-rate.log
       - name: Record full D3D9 regressions separately with hard deadline
         timeout-minutes: 3
         run: |
