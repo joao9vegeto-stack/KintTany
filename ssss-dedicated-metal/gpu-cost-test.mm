@@ -192,8 +192,8 @@ int main() {
         CHECK(total > 0 && done <= total);
         printf("passes a frame: %.2f\n", passes);
         CHECK(passes > .5 && passes < 1.5);
+        delete gpu_; // joins the workers and writes the combinations; the device outlives it
     }
-    delete gpu_; // joins the workers and writes the combinations
     printf("gpu cost: %d checks, %d failures\n", checks, failures);
     fflush(nullptr);
     _exit(failures != 0);
