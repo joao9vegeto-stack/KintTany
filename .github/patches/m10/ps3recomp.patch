@@ -3824,10 +3824,10 @@ index 5d7bf46..a73113e 100644
      return g_fail ? 1 : 0;
 diff --git a/libs/video/tests/test_metal_engine_ops.m b/libs/video/tests/test_metal_engine_ops.m
 new file mode 100644
-index 0000000..1265692
+index 0000000..6f8cdc2
 --- /dev/null
 +++ b/libs/video/tests/test_metal_engine_ops.m
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,265 @@
 +/* The draw engine's target operations on a real Metal device: partial clears,
 + * clears of differently sized targets in one run, copies, guest writes, and a
 + * target read as another format, against rsx_texture_decode() over the bytes
@@ -3881,8 +3881,7 @@ index 0000000..1265692
 +static void ask_for_pipelines(u32* handle)
 +{
 +    static const char vs[] =
-+        "#include <unistd.h>
-+#include <metal_stdlib>\nusing namespace metal;\n"
++        "#include <metal_stdlib>\nusing namespace metal;\n"
 +        "struct In { float4 a [[attribute(0)]]; };\n"
 +        "vertex float4 main0(In in [[stage_in]]) { return in.a; }\n";
 +    rsx_be_render_state rs;
