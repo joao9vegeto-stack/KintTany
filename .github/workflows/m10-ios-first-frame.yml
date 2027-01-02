@@ -66,6 +66,11 @@ jobs:
             ps3recomp/libs/video/tests/test_metal_engine_ops.m ps3recomp/libs/video/rsx_texture_layout.c \
             -Wl,-dead_strip -framework Metal -framework Cocoa -framework QuartzCore -o build-rt/test_metal_engine_ops
           MTL_DEBUG_LAYER=1 ./build-rt/test_metal_engine_ops 2>&1 | tee report/metal-engine-ops.log
+          # De novo, com a GPU recebendo o trabalho a cada registro (o normal e' a cada 96).
+          RSX_METAL_EARLY=1 MTL_DEBUG_LAYER=1 ./build-rt/test_metal_engine_ops 2>&1 | tee report/metal-engine-ops-early.log
+          clang -O1 -w -I ps3recomp/include -I ps3recomp -I ps3recomp/libs/video ps3recomp/libs/video/tests/test_rsx_vertex_fetch.c \
+            ps3recomp/libs/video/rsx_vertex_compact.c ps3recomp/libs/video/rsx_dispatch.c -o build-rt/test_rsx_vertex_fetch
+          ./build-rt/test_rsx_vertex_fetch
           for m in --draw --depth --shader --tex --mip --rtt --quads --depthtex --mrt; do
             echo "== $m"; ./build-rt/ps3recomp_host $m > report/host$m.log 2>&1 || { tail -30 report/host$m.log; exit 1; }; tail -1 report/host$m.log
           done

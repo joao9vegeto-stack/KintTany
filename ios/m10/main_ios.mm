@@ -672,6 +672,7 @@ static void log_threads(void) {
     BOOL _pickingElf;
     CFTimeInterval _start;
     unsigned _ticks;
+    unsigned _shaderNote;
     BOOL _warned;
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
@@ -857,13 +858,20 @@ static void log_threads(void) {
     const bool compiling = !_ended && m.pipelines_pending > 0 && (fps == 0 || m.pipelines_warmed > m.pipelines_warm_hits);
     if (compiling)
         _hud.text = [NSString stringWithFormat:@"  Preparando shaders: faltam %u de %u  ", m.pipelines_pending, m.pipelines];
-    _hud.hidden = !(_showInfo || _ended || compiling);
+    /* Ao terminar, diz quantos ficaram prontos por alguns segundos. */
+    if (compiling && m.pipelines_warmed) _shaderNote = 6;
+    const bool done = !_ended && !compiling && _shaderNote > 0;
+    if (done) {
+        _shaderNote--;
+        _hud.text = [NSString stringWithFormat:@"  Shaders prontos: %u (guardados em Documents/shaders)  ", m.pipelines];
+    }
+    _hud.hidden = !(_showInfo || _ended || compiling || done);
     if (_ticks++ % 5) return;
     static rsx_metal_engine_stats was;
     fprintf(stderr, "[m10] t=%.0fs quadros=%u (%u/s) flips=%u draws=%u livre=%.0fMB | metal: %u passes, "
-            "%u esperas da GPU (%.0f ms), %u conversoes, %u texturas, %u erros | "
+            "%u esperas da GPU (%.0f ms), %u envios antecipados, %u conversoes, %u texturas, %u erros | "
             "shaders: %u (%u do cache), %u pipelines (%u preparados na abertura, %u deles usados), %u pendentes, %.0f ms esperando\n", t, shown, fps, asked, draws, mem,
-            m.passes - was.passes, m.waits - was.waits, (m.wait_us - was.wait_us) / 1000.0,
+            m.passes - was.passes, m.waits - was.waits, (m.wait_us - was.wait_us) / 1000.0, m.early - was.early,
             m.conversions - was.conversions, m.objects, m.gpu_errors,
             m.programs, m.programs_cached, m.pipelines, m.pipelines_warmed, m.pipelines_warm_hits, m.pipelines_pending,
             (m.compile_wait_us - was.compile_wait_us) / 1000.0);

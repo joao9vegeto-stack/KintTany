@@ -54,18 +54,21 @@ index aaf9971..23a5920 100644
  # link language from the generated C would leave the C++ standard library out.
  set_target_properties(${PROJECT_NAME} PROPERTIES LINKER_LANGUAGE CXX)
 diff --git a/main.cpp b/main.cpp
-index adfaeb7..c150227 100644
+index adfaeb7..c8f4dde 100644
 --- a/main.cpp
 +++ b/main.cpp
-@@ -260,6 +260,7 @@ static unsigned long long frame_clock_now_us(void)
+@@ -260,8 +260,10 @@ static unsigned long long frame_clock_now_us(void)
  ///   flipped yet so the window is not blank during boot.
  /// When the backend reports a quit request (window closed), the Vulkan build
  /// stops input and saves the shader cache, then the process exits with 0.
 +static volatile LONG g_display_ready = 0;
  static DWORD WINAPI frame_clock(LPVOID)
  {
++    SetThreadDescription(GetCurrentThread(), L"rsx-draw");
      const char* title = getenv("PS3_TITLE");
-@@ -271,6 +272,7 @@ static DWORD WINAPI frame_clock(LPVOID)
+     if (!title || !*title) title = "God of War: Ascension";
+ #ifdef PS3RECOMP_RSX_VULKAN
+@@ -271,6 +273,7 @@ static DWORD WINAPI frame_clock(LPVOID)
      int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
      fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
              rsx_ok ? "OK -- window open" : "FAILED");
@@ -73,7 +76,7 @@ index adfaeb7..c150227 100644
  #ifdef PS3RECOMP_RSX_VULKAN
      if (rsx_ok) {
          gowa_input_start();
-@@ -481,6 +483,12 @@ int main(int argc, char** argv)
+@@ -481,6 +484,12 @@ int main(int argc, char** argv)
      gowa_input_register();
  #endif
      CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);
