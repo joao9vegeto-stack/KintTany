@@ -1,0 +1,51 @@
+# KintTany: o que qualquer sessão precisa saber
+
+Port nativo de God of War: Ascension (PS3) para iPhone por recompilação estática.
+Estado, objetivos e histórico da não renderização: `docs/M10-ESTADO-E-OBJETIVOS.md`.
+
+- Alvo: iPhone 17 Pro, sem JIT, 30 fps estáveis. Sem atalhos específicos de cena.
+- Repositório **público**: nunca entram ELF, código traduzido, dados do jogo, shaders
+  extraídos dele, capturas de SPU, tokens nem IPA sem senha.
+- O código vivo são os patches em `.github/patches/m10/`, `ios/m10/` e `tools/m10_*`.
+  Os documentos M0 a M9 são históricos.
+
+## Lições que valem para todos os ports
+
+### 1. Shaders: descobrir e montar antes, guardar na pasta do app
+Compilar um shader no meio do quadro trava o jogo. Em qualquer port:
+
+1. Compilar fora da thread de desenho, em paralelo.
+2. Gravar em `Documents/shaders` (visível no app Arquivos, sobrevive à limpeza de
+   cache) o shader já traduzido **e uma lista dos pipelines pedidos**: par de shaders,
+   estado de desenho, layout de vértices e formato do alvo. Só o shader não basta,
+   porque o pipeline também custa caro.
+3. Na abertura, montar a lista inteira em segundo plano com prioridade baixa; o que o
+   jogo pedir agora passa na frente.
+4. Gravar cada pipeline novo na hora em que aparece, para valer mesmo se o app morrer.
+5. Pôr a versão do tradutor no nome do arquivo, para uma mudança invalidar o antigo.
+
+Isso elimina **travadas**. Não aumenta o fps de uma cena já montada.
+
+### 2. SPU: conferir o que ainda cai no interpretador
+Jobs copiam trechos de código para endereços escolhidos em execução, e uma tradução
+por endereço fixo não os alcança: eles rodam interpretados, sem erro nenhum, só muito
+devagar. Procurar as tabelas de trechos no ELF e traduzi-los como independentes de
+posição (`scripts/lift_spu_fragments.py --tables`). O que restar aparece em
+`SPU_PIC_CAPTURE` (no iPhone, `Documents/m10-spu-pendentes.txt`; contém código do
+jogo, é privado). `tools/m10_spu_fragments.txt` guarda só os offsets.
+
+### 3. ARM não herda os atalhos de x86
+Um `#ifdef __SSE__` com versão escalar no `#else` funciona e é lento em todo iPhone.
+Cada rotina vetorial precisa da versão NEON, testada contra a de referência.
+
+### 4. Variável `_Thread_local` é chamada de função no iOS
+No Linux é um acesso direto. Nada de TLS no caminho de cada desvio, chamada ou acesso
+à memória: o campo vai no contexto da CPU emulada.
+
+### 5. Filas de trabalho não podem dividir thread por conta fixa
+Um job longo atrasa todas as filas que moram na mesma thread. Medir por fila.
+
+### 6. Medir antes de concluir
+Separar CPU gasta de tempo **esperando**: um perfil de CPU não mostra a espera, e é
+ela que costuma limitar o quadro. Amostrar a pilha da thread principal responde rápido.
+E reproduzir no Linux primeiro: se o defeito aparece lá, não é do Metal nem do iPhone.

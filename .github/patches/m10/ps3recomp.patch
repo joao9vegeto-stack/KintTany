@@ -2041,10 +2041,22 @@ index d2715f2..d1d255a 100644
      if (spvc_compiler_install_compiler_options(comp, opt) != SPVC_SUCCESS) {
          put_log(log, log_size, "MSL options install", spvc_context_get_last_error_string(ctx));
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index d8add35..a04bbd9 100644
+index d8add35..1f399a2 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
-@@ -4539,7 +4539,12 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -804,6 +804,11 @@ static int vk_submit_current(VkSemaphore signal)
+     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                         .commandBufferCount = 1, .pCommandBuffers = &s_vk.cmd,
+                         .signalSemaphoreCount = signal ? 1u : 0u, .pSignalSemaphores = &signal };
++    /* PS3RECOMP_VK_NULL_GPU=1: submit nothing, to time the CPU side on a
++     * machine whose GPU is a software one. The picture is meaningless. */
++    { static int s_null = -1;
++      if (s_null < 0) s_null = getenv("PS3RECOMP_VK_NULL_GPU") != NULL;
++      if (s_null) si.commandBufferCount = 0; }
+     VK_CHECK(pvkResetFences(s_vk.device, 1, &s_vk.fence), "vkResetFences");
+     VK_CHECK(pvkQueueSubmit(s_vk.queue, 1, &si, s_vk.fence), "vkQueueSubmit");
+     if (s_vb.fences[0]) s_vb.inflight[s_vb.slot] = 1;
+@@ -4539,7 +4544,12 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
                               0, 1, &set, 0, NULL);
      VkDeviceSize off = v_off;
      pvkCmdBindVertexBuffers(s_vk.cmd, 0, 1, &s_vb.ring.buf, &off);
@@ -3198,7 +3210,7 @@ index 87231df..90fb843 100644
  
  /* ---------------------------------------------------------------------------
 diff --git a/tools/ppu_lifter.py b/tools/ppu_lifter.py
-index bb148c4..e447798 100644
+index bb148c4..02d310d 100644
 --- a/tools/ppu_lifter.py
 +++ b/tools/ppu_lifter.py
 @@ -106,7 +106,12 @@ typedef struct ppu_context {
@@ -3214,7 +3226,44 @@ index bb148c4..e447798 100644
  
  /* Memory access helpers (provided by runtime) */
  #ifdef __cplusplus
-@@ -337,9 +342,54 @@ extern "C" void ps3_indirect_call(ppu_context* ctx);
+@@ -257,22 +262,22 @@ static inline double ppu_frsp(double b)
+ static inline uint32_t ppu_vbswap32(uint32_t x) {
+     return (x >> 24) | ((x >> 8) & 0xFF00u) | ((x << 8) & 0xFF0000u) | (x << 24);
+ }
+-static inline void ppu_vldf4(const void* v, float o[4]) {
+-    const uint8_t* p = (const uint8_t*)v;
+-    for (int i = 0; i < 4; i++) { uint32_t b; memcpy(&b, p + i*4, 4); b = ppu_vbswap32(b); memcpy(&o[i], &b, 4); }
+-}
+-static inline void ppu_vstf4(void* v, const float in[4]) {
+-    uint8_t* p = (uint8_t*)v;
+-    for (int i = 0; i < 4; i++) { uint32_t b; memcpy(&b, &in[i], 4); b = ppu_vbswap32(b); memcpy(p + i*4, &b, 4); }
++#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
++typedef uint8_t ppu_v16u __attribute__((vector_size(16), may_alias, aligned(1)));
++static inline void ppu_vswap4(void* d, const void* s) {
++    const ppu_v16u v = *(const ppu_v16u*)s;
++    *(ppu_v16u*)d = __builtin_shufflevector(v, v, 3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12);
+ }
+-static inline void ppu_vldu4(const void* v, uint32_t o[4]) {
+-    const uint8_t* p = (const uint8_t*)v;
+-    for (int i = 0; i < 4; i++) { uint32_t b; memcpy(&b, p + i*4, 4); o[i] = ppu_vbswap32(b); }
+-}
+-static inline void ppu_vstu4(void* v, const uint32_t in[4]) {
+-    uint8_t* p = (uint8_t*)v;
+-    for (int i = 0; i < 4; i++) { uint32_t b = ppu_vbswap32(in[i]); memcpy(p + i*4, &b, 4); }
++#else
++static inline void ppu_vswap4(void* d, const void* s) {
++    const uint8_t* p = (const uint8_t*)s; uint8_t* q = (uint8_t*)d;
++    for (int i = 0; i < 4; i++) { uint32_t b; memcpy(&b, p + i*4, 4); b = ppu_vbswap32(b); memcpy(q + i*4, &b, 4); }
+ }
++#endif
++static inline void ppu_vldf4(const void* v, float o[4])    { ppu_vswap4(o, v); }
++static inline void ppu_vstf4(void* v, const float in[4])   { ppu_vswap4(v, in); }
++static inline void ppu_vldu4(const void* v, uint32_t o[4]) { ppu_vswap4(o, v); }
++static inline void ppu_vstu4(void* v, const uint32_t in[4]) { ppu_vswap4(v, in); }
+ 
+ /* The guest timebase (mftb/mftbu): one global monotonic clock scaled to the
+  * PS3's 79.8 MHz, provided by the runtime (runtime/syscalls/sys_timer.c). */
+@@ -337,9 +342,59 @@ extern "C" void ps3_indirect_call(ppu_context* ctx);
   * pointer table the recomp never fills). See --hle-stubs. */
  extern "C" void ps3_hle_call(unsigned int nid, ppu_context* ctx);
  
@@ -3230,6 +3279,11 @@ index bb148c4..e447798 100644
 + * enabled) sends every load to the checked vm_read*. */
 +extern "C" struct ppu_vm_fast { uint32_t span, poll_ea; } g_ppu_vm_fast;
 +#define PPU_VM_FAST(e) __builtin_expect((uint32_t)((e) - 0x10000u) < g_ppu_vm_fast.span, 1)
++/* Plain unaligned loads. memcpy would say the same, but a function with hundreds
++ * of them keeps clang's memcpy optimiser busy for minutes. */
++typedef uint16_t ppu_u16u __attribute__((may_alias, aligned(1)));
++typedef uint32_t ppu_u32u __attribute__((may_alias, aligned(1)));
++typedef uint64_t ppu_u64u __attribute__((may_alias, aligned(1)));
 +static inline uint8_t ppu_ld8(uint64_t a) {
 +    const uint32_t e = (uint32_t)a;
 +    return PPU_VM_FAST(e) ? vm_base[e] : vm_read8(a);
@@ -3237,17 +3291,17 @@ index bb148c4..e447798 100644
 +static inline uint16_t ppu_ld16(uint64_t a) {
 +    const uint32_t e = (uint32_t)a; uint16_t v;
 +    if (!PPU_VM_FAST(e)) return vm_read16(a);
-+    memcpy(&v, vm_base + e, 2); return __builtin_bswap16(v);
++    v = *(const ppu_u16u*)(vm_base + e); return __builtin_bswap16(v);
 +}
 +static inline uint32_t ppu_ld32(uint64_t a) {
 +    const uint32_t e = (uint32_t)a; uint32_t v;
 +    if (!PPU_VM_FAST(e) || __builtin_expect(e == g_ppu_vm_fast.poll_ea, 0)) return vm_read32(a);
-+    memcpy(&v, vm_base + e, 4); return __builtin_bswap32(v);
++    v = *(const ppu_u32u*)(vm_base + e); return __builtin_bswap32(v);
 +}
 +static inline uint64_t ppu_ld64(uint64_t a) {
 +    const uint32_t e = (uint32_t)a; uint64_t v;
 +    if (!PPU_VM_FAST(e)) return vm_read64(a);
-+    memcpy(&v, vm_base + e, 8); return __builtin_bswap64(v);
++    v = *(const ppu_u64u*)(vm_base + e); return __builtin_bswap64(v);
 +}
 +#define vm_read8(a)  ppu_ld8(a)
 +#define vm_read16(a) ppu_ld16(a)
@@ -3272,7 +3326,7 @@ index bb148c4..e447798 100644
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
   * Converts cross-fragment fallthrough chains into iterative loops. */
-@@ -678,6 +728,7 @@ class PPULifter:
+@@ -678,6 +733,7 @@ class PPULifter:
                          internal_targets.add(_c)
  
          emitted_labels: set[int] = set()
@@ -3280,7 +3334,7 @@ index bb148c4..e447798 100644
          for insn in range_insns:
              # Label
              if insn.addr in internal_targets:
-@@ -685,6 +736,12 @@ class PPULifter:
+@@ -685,6 +741,12 @@ class PPULifter:
                  emitted_labels.add(insn.addr)
  
              c_line = self._translate(insn, func)
@@ -3293,7 +3347,7 @@ index bb148c4..e447798 100644
              if c_line:
                  func.body_lines.append(f"    {c_line}")
  
-@@ -2318,15 +2375,7 @@ class PPULifter:
+@@ -2318,15 +2380,7 @@ class PPULifter:
              va = int(ops[1][1:])
              vb = int(ops[2][1:])
              vc = int(ops[3][1:])
