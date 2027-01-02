@@ -143,6 +143,7 @@ jobs:
         run: |
           APP=Payload/AscensionRecompProbe.app; mkdir -p "$APP"
           cp build/GowAscensionRecomp "$APP/AscensionRecompProbe"; cp ios/m10/Info.plist "$APP/Info.plist"
+          cp ffmpeg-iphoneos/COPYING.LGPLv2.1 "$APP/LICENSE-FFmpeg-LGPLv2.1.txt"
           cp gowa-pc/LICENSE "$APP/LICENSE-gowa-pc.txt"; cp gowa-pc/THIRD_PARTY_NOTICES.md "$APP/"
           plutil -lint "$APP/Info.plist"
           B="$APP/AscensionRecompProbe"
@@ -176,8 +177,9 @@ jobs:
         if: matrix.target == 'macos-smoke'
         run: |
           brew list sdl2 >/dev/null 2>&1 || brew install sdl2
+          tools/m10_build_ffmpeg.sh macosx ffmpeg-macosx
           cmake -S gowa-pc -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DPS3RECOMP_DIR="$PWD/ps3recomp" -DPS3RECOMP_SHADER_DEPS="$PWD/deps" \
+            -DPS3RECOMP_DIR="$PWD/ps3recomp" -DPS3RECOMP_FFMPEG_STATIC="$PWD/ffmpeg-macosx" -DPS3RECOMP_SHADER_DEPS="$PWD/deps" \
             -DCMAKE_PREFIX_PATH="$(brew --prefix sdl2)" 2>&1 | tee report/cmake.log
           cmake --build build --target GowAscensionRecomp > report/build.log 2>&1 || {
             grep -nE 'error:|ld: |Undefined symbols|referenced from|"_' report/build.log | head -80

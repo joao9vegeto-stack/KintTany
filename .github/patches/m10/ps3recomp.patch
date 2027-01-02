@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 3c3c321..fef036a 100644
+index 3c3c321..3cf5773 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -141,6 +141,7 @@ else()
@@ -33,7 +33,45 @@ index 3c3c321..fef036a 100644
      set_source_files_properties(
          "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_metal_backend.m"
          PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-@@ -222,7 +229,36 @@ endif()
+@@ -190,6 +197,18 @@ endif()
+ # only the FFmpeg headers, and a binary run where FFmpeg is absent -- or with
+ # PS3RECOMP_FFMPEG=0 -- keeps the callback-only decoders. FFmpeg stays a
+ # separate, user-supplied LGPL library. See libs/codec/ffmpeg_runtime.h.
++# iOS cannot dlopen a user-supplied library, so there FFmpeg is linked instead:
++# PS3RECOMP_FFMPEG_STATIC names a prefix with include/ and lib/libav*.a.
++set(PS3RECOMP_FFMPEG_STATIC "" CACHE PATH "Prefix of a static FFmpeg to link instead of loading it at run time")
++if(PS3RECOMP_FFMPEG_STATIC)
++    set(PS3RECOMP_FFMPEG_RUNTIME ON CACHE BOOL "" FORCE)
++    set(PS3RECOMP_FFMPEG_INCLUDE_DIR "${PS3RECOMP_FFMPEG_STATIC}/include" CACHE PATH "" FORCE)
++    foreach(_l avcodec avutil)
++        if(NOT EXISTS "${PS3RECOMP_FFMPEG_STATIC}/lib/lib${_l}.a")
++            message(FATAL_ERROR "lib${_l}.a not found in ${PS3RECOMP_FFMPEG_STATIC}/lib")
++        endif()
++    endforeach()
++endif()
+ option(PS3RECOMP_FFMPEG_RUNTIME "Decode media through FFmpeg loaded at run time (needs the FFmpeg headers)" OFF)
+ if(PS3RECOMP_FFMPEG_RUNTIME)
+     find_path(PS3RECOMP_FFMPEG_INCLUDE_DIR libavcodec/avcodec.h)
+@@ -200,8 +219,16 @@ if(PS3RECOMP_FFMPEG_RUNTIME)
+     endif()
+     target_include_directories(ps3recomp_runtime PRIVATE "${PS3RECOMP_FFMPEG_INCLUDE_DIR}")
+     target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_FFMPEG_RUNTIME)
+-    target_link_libraries(ps3recomp_runtime PUBLIC ${CMAKE_DL_LIBS})
+-    message(STATUS "  FFmpeg:       run-time loaded (headers in ${PS3RECOMP_FFMPEG_INCLUDE_DIR})")
++    if(PS3RECOMP_FFMPEG_STATIC)
++        target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_FFMPEG_STATIC)
++        target_link_libraries(ps3recomp_runtime PUBLIC
++            "${PS3RECOMP_FFMPEG_STATIC}/lib/libavcodec.a"
++            "${PS3RECOMP_FFMPEG_STATIC}/lib/libavutil.a")
++        message(STATUS "  FFmpeg:       linked from ${PS3RECOMP_FFMPEG_STATIC}")
++    else()
++        target_link_libraries(ps3recomp_runtime PUBLIC ${CMAKE_DL_LIBS})
++        message(STATUS "  FFmpeg:       run-time loaded (headers in ${PS3RECOMP_FFMPEG_INCLUDE_DIR})")
++    endif()
+ endif()
+ 
+ # ---------------------------------------------------------------------------
+@@ -222,7 +249,36 @@ endif()
  #           the standalone binary as an imported target and fails to load
  #           without it)
  set(PS3RECOMP_MSL_TRANSLATION OFF)
@@ -71,7 +109,7 @@ index 3c3c321..fef036a 100644
      find_package(glslang CONFIG QUIET)
  
      # spirv-cross's C API. Debian ships it as a shared library and Homebrew as
-@@ -331,10 +367,12 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+@@ -331,10 +387,12 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
      # hottest SPU op in lifted audio code. Probed rather than assumed: recent
      # Apple clang rejects the flag outright for arm64 ("unsupported option
      # '-msse4.1'"), which stops the whole runtime from building there.
@@ -206,6 +244,71 @@ index 7f4305f..f669439 100644
  #if AUDIO_BACKEND_WASAPI
  
  static IAudioClient*        s_wasapi_client = NULL;
+diff --git a/libs/codec/ffmpeg_runtime.c b/libs/codec/ffmpeg_runtime.c
+index 4a848e7..b5a3db5 100644
+--- a/libs/codec/ffmpeg_runtime.c
++++ b/libs/codec/ffmpeg_runtime.c
+@@ -10,7 +10,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#ifdef _WIN32
++#ifdef PS3RECOMP_FFMPEG_STATIC
++/* linked: nothing to open */
++#elif defined(_WIN32)
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+ typedef HMODULE ff_lib;
+@@ -43,11 +45,13 @@ static void   ff_close(ff_lib l) { dlclose(l); }
+ static PS3FFmpeg s_ff;
+ static int s_state;   /* 0 not tried, 1 loaded, -1 unavailable */
+ 
++#ifndef PS3RECOMP_FFMPEG_STATIC
+ static const char* env_or(const char* name, const char* dflt)
+ {
+     const char* v = getenv(name);
+     return (v && *v) ? v : dflt;
+ }
++#endif
+ 
+ static int ff_load(void)
+ {
+@@ -56,6 +60,7 @@ static int ff_load(void)
+         printf("[ffmpeg] disabled by PS3RECOMP_FFMPEG=0\n");
+         return -1;
+     }
++#ifndef PS3RECOMP_FFMPEG_STATIC
+     const char* util_path  = env_or("PS3RECOMP_FFMPEG_AVUTIL", FF_AVUTIL_NAME);
+     const char* codec_path = env_or("PS3RECOMP_FFMPEG_AVCODEC", FF_AVCODEC_NAME);
+     /* avutil first: avcodec depends on it, and on Windows the loader finds an
+@@ -69,10 +74,16 @@ static int ff_load(void)
+         return -1;
+     }
+ 
++#endif
++
+     int missing = 0;
++#ifdef PS3RECOMP_FFMPEG_STATIC
++#define FF_RESOLVE(lib, fn) (s_ff.fn = fn)
++#else
+ #define FF_RESOLVE(lib, fn) \
+     do { *(void**)&s_ff.fn = ff_sym(lib, #fn); \
+          if (!s_ff.fn) { printf("[ffmpeg] missing %s\n", #fn); missing = 1; } } while (0)
++#endif
+     FF_RESOLVE(codec, avcodec_version);
+     FF_RESOLVE(codec, avcodec_find_decoder);
+     FF_RESOLVE(codec, avcodec_alloc_context3);
+@@ -100,8 +111,10 @@ static int ff_load(void)
+     }
+     if (missing) {
+         memset(&s_ff, 0, sizeof(s_ff));
++#ifndef PS3RECOMP_FFMPEG_STATIC
+         ff_close(codec);
+         ff_close(util);
++#endif
+         return -1;
+     }
+     s_ff.av_log_set_level(AV_LOG_ERROR);
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
 index bb33d2f..32eff12 100644
 --- a/libs/input/cellPad.c
