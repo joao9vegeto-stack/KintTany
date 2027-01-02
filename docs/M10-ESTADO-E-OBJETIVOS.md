@@ -110,31 +110,29 @@ documento foi escrito. **Ainda não foram verificadas no iPhone.**
 
 ## 3. Estágio atual
 
-**Fase: primeira imagem alcançada, caminho até o menu em validação no iPhone.**
+**Fase: o jogo chega à primeira fase no iPhone. Faltam desempenho e confirmação visual.**
 
-Visto no iPhone (A19 Pro, iOS 26, LiveContainer):
+Visto no iPhone (A19 Pro, iOS 26, LiveContainer), nos builds 14 e 15: abertura,
+menu, pausa e o Kratos acorrentado, desenhado em tempo real, a cerca de 12
+quadros por segundo, com iluminação errada e vários defeitos gráficos.
 
-- os 48 arquivos de dados do jogo reconhecidos;
-- logotipo a 60 quadros por segundo;
-- tela de brilho, e o comando de confirmar aceito;
-- save automático gravado;
-- som do vídeo de abertura;
-- cerca de 10 quadros por segundo no trecho preto, com uns 127 desenhos por quadro.
+Corrigido depois desses builds e conferido no Linux, ainda sem teste no iPhone:
 
-Visto no Linux, com os mesmos dados: vídeo de abertura inteiro, menu principal
-em 3D, criação de perfil, save, Novo Jogo, segundo vídeo e a primeira fase com o
-Kratos desenhado em tempo real. O controle do jogador ainda não foi alcançado.
+- brilho estourado, falta de azul, textura 3D lida como 2D e menu de pausa preto;
+- opções de unidade de textura que o motor ignorava sem avisar;
+- código SPU reescrito depois da tradução: registradores em variáveis locais,
+  desvios diretos e rotinas NEON;
+- trabalho enviado à GPU em partes, em vez de só quando o jogo pede a imagem;
+- vértices lidos por atributo, e não mais um a um.
 
-Defeitos conhecidos:
-
-- cores erradas (rosa e verde) ao abrir o painel "Latest News", também no Linux;
-- desempenho muito abaixo do alvo. O log do M10 passa a mostrar onde o tempo vai.
+O jogo faz a suavização de bordas nos SPUs: no meio de cada quadro ele copia a
+imagem pronta para a memória principal. Essa espera pela GPU é parte do jogo.
 
 ### Próximos passos, em ordem
 
-1. Confirmar no iPhone o vídeo de abertura e a tela "Screen Scale".
-2. Chegar ao menu principal e à primeira fase no iPhone.
-3. Usar o novo log para achar o gargalo: SPU interpretado, CPU ou esperas da GPU.
+1. Confirmar no iPhone a iluminação e a pausa com um build posterior ao 17.
+2. Comparar no log o tempo de `spurs-kern-*`, `rsx-draw` e das esperas da GPU.
+3. Atacar o maior dos três.
 4. Chegar ao controle do jogador e jogar o primeiro trecho.
 5. Atacar o desempenho, avaliando a migração para o Ascension-R, que declara
    mais de 30 quadros por segundo no PC com este mesmo ELF. O app, o Metal e os
@@ -148,7 +146,7 @@ O alvo abaixo foi definido no início do projeto (`HANDOFF-M0.md`) e continua va
 |---|---|---|
 | Nativo no iPhone 17 Pro | ARM64, sem JIT, sem emulador completo | Alcançado, com uma exceção: o código SPU criado em tempo de execução é interpretado |
 | Fiel ao original | Cenas comparadas com o RPCS3, sem atalhos por cena | Comparação não iniciada |
-| **30 quadros por segundo reais e estáveis** | Medidos no aparelho, durante o jogo, em sessões longas | Longe: cerca de 10 no trecho preto medido |
+| **30 quadros por segundo reais e estáveis** | Medidos no aparelho, durante o jogo, em sessões longas | Longe: cerca de 12 na primeira fase (build 15) |
 | 60 quadros por segundo | Meta secundária, só depois dos 30 estáveis | Não iniciado |
 | Nada proprietário em público | Jogo, ELF e código traduzido fora do repositório | Parcial: falta tratar os arquivos antigos em `runtime/` |
 

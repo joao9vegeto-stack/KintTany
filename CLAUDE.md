@@ -70,3 +70,24 @@ esperava para sempre: travava cerca de 1 entrada de fase em 8. Copiar da última
 para a primeira, com os 16 bytes iniciais por último e barreiras (`spu_put_copy`).
 Para testar este tipo de corrida, **alargar a janela de propósito** (`SPU_PUT_TEAR`): o que
 levava dez entradas de fase para aparecer passa a travar em segundos.
+
+### 10. O código SPU traduzido precisa de um segundo passo
+O tradutor gera uma função por bloco e guarda os 128 registradores em memória.
+`tools/spu_optimize.py` (no patch do ps3recomp) põe os registradores em variáveis locais e
+troca a volta ao despachante por salto direto. Ganho medido com o jogo sozinho no Linux:
+**só cerca de 8% de CPU** nas threads de SPU (o custo do runtime caiu quase à metade, mas cada
+bloco ainda carrega e grava registradores demais na entrada e na saída; é o próximo ponto a
+atacar). No iPhone o ganho ainda não foi medido. Toda mudança nele passa por `spu_optimize_diff.py`, que executa o original e o
+otimizado com as mesmas entradas e compara registradores e memória.
+O clang do Xcode pode cair em recursão infinita com esse código: compilar com o clang 19 no
+Linux, com alvo arm64, reproduz a queda sem gastar um run.
+
+### 11. Ler a imagem da GPU pode ser parte do jogo
+Ascension faz MLAA nos SPUs: copia o quadro para a memória principal no meio do desenho.
+Evitar a cópia quebra o efeito. O que dá para fazer é mandar o trabalho à GPU cedo, para ela
+andar junto com a CPU, e ler sem esperar o que só serve ao quadro seguinte (exposição).
+
+### 12. Medir com o jogo sozinho na máquina
+O SDL captura o SIGTERM, então `kill` e `pkill` comuns **não encerram o jogo**: usar `-9` e
+conferir com `pgrep`. Dois jogos ao mesmo tempo já estragaram medições e esgotaram a memória.
+Ao comparar duas versões, alternar A, B, A, B.
