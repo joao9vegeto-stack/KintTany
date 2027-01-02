@@ -49,3 +49,15 @@ Um job longo atrasa todas as filas que moram na mesma thread. Medir por fila.
 Separar CPU gasta de tempo **esperando**: um perfil de CPU não mostra a espera, e é
 ela que costuma limitar o quadro. Amostrar a pilha da thread principal responde rápido.
 E reproduzir no Linux primeiro: se o defeito aparece lá, não é do Metal nem do iPhone.
+
+### 7. Estado gráfico desconhecido tem de aparecer no log
+Um `default:` silencioso vira defeito visual sem pista. Casos reais: fator de mistura
+por cor constante virava `ONE` (brilho estourado), textura 3D de correção de cor era
+lida como 2D (imagem sem azul), e um passe que lê o próprio alvo lia memória vazia
+(menu de pausa preto). Para achar o passe culpado: `RSX_ENGINE_PASS_DUMP` com
+`RSX_ENGINE_PASS_DUMP_WHEN=<arquivo>`, e comparar com um quadro bom.
+
+### 8. Mais paralelismo que o console é risco, não ganho garantido
+Uma thread por fila de SPU (18) fez o jogo pedir memória de vídeo inexistente e
+travar; com 6, como no PS3, não. Mudança de concorrência exige repetir a mesma
+corrida várias vezes antes de ir para o aparelho.

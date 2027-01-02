@@ -661,6 +661,370 @@ index 0000000..1682f6c
 +}
 +
 +#endif
+diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
+index d16c0f5..afac989 100644
+--- a/libs/video/rsx_draw_engine.c
++++ b/libs/video/rsx_draw_engine.c
+@@ -65,7 +65,9 @@ extern u32 ppu_vm_size;
+ #define M_BLEND_ENABLE        0x0310
+ #define M_BLEND_SFACTOR       0x0314
+ #define M_BLEND_DFACTOR       0x0318
++#define M_BLEND_COLOR         0x031C
+ #define M_BLEND_EQUATION      0x0320
++#define M_BLEND_COLOR2        0x037C
+ #define M_COLOR_MASK          0x0324
+ #define M_STENCIL_TEST_ENABLE 0x0328
+ #define M_STENCIL_MASK        0x032C
+@@ -1450,6 +1452,44 @@ static u32 eng_unnorm_units(u32 dim[RSX_DSP_NUM_TEXTURES][2])
+     return mask;
+ }
+ 
++/* A 3D texture this engine can bind: linear, so that its slices already lie
++ * one under the other in guest memory and the whole of it reads as a 2D image
++ * `height * depth` tall. The fragment program is rewritten to match
++ * (rsx_fp_apply_volumes). God of War: Ascension grades its final colour
++ * through a 32x32x32 table; read as 2D that is its first slice, which has no
++ * blue at all. */
++static int eng_is_volume(const rsx_dsp_texture* t)
++{
++    if (!t->enabled || t->dimension != 3u || t->cubemap || t->depth < 2u ||
++        !t->width || !t->height)
++        return 0;
++    if ((t->format & RSX_TEX_FMT_LINEAR) && t->pitch && t->height * t->depth <= ENG_MAX_TEX_DIM)
++        return 1;
++    static u32 n = 0;
++    if (n++ < 8)
++        fprintf(stderr, "[rsx engine] 3D texture 0x%08X format %02X %ux%ux%u pitch %u"
++                        " read as its first slice\n",
++                t->offset, t->format, t->width, t->height, t->depth, t->pitch);
++    return 0;
++}
++
++static u32 eng_volume_units(rsx_fp_volume vol[RSX_DSP_NUM_TEXTURES])
++{
++    u32 mask = 0;
++    memset(vol, 0, RSX_DSP_NUM_TEXTURES * sizeof vol[0]);
++    for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; u++) {
++        rsx_dsp_texture t;
++        rsx_dsp_get_texture(&g.rsx, u, &t);
++        if (!eng_is_volume(&t)) continue;
++        mask |= 1u << u;
++        vol[u].w = t.width; vol[u].h = t.height; vol[u].d = t.depth;
++        vol[u].unnorm = (t.format & RSX_TEX_FMT_UNNORM) != 0;
++        vol[u].repeat_t = ((t.wrap >> 8) & 0xFu) == 1u;
++        vol[u].repeat_r = ((t.wrap >> 16) & 0xFu) == 1u;
++    }
++    return mask;
++}
++
+ static u32 eng_cube_mask(void)
+ {
+     u32 mask = 0;
+@@ -1618,7 +1658,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+     const u32 cube_mask = eng_cube_mask();
+     const u32 vtex_mask = eng_vtex_mask();
+     u32 unnorm_dim[RSX_DSP_NUM_TEXTURES][2];
+-    const u32 unnorm_mask = eng_unnorm_units(unnorm_dim);
++    rsx_fp_volume volumes[RSX_DSP_NUM_TEXTURES];
++    const u32 volume_mask = eng_volume_units(volumes);
++    const u32 unnorm_mask = eng_unnorm_units(unnorm_dim) & ~volume_mask;
+ 
+     memset(&g.fp_constants, 0, sizeof g.fp_constants);
+     if (!fixed && rsx_fp_collect_constants(fp_uc, fp_size, &g.fp_constants) < 0) {
+@@ -1645,6 +1687,10 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+         key = eng_fnv1a(&vtex_mask, sizeof vtex_mask, key);
+         key = eng_fnv1a(&unnorm_mask, sizeof unnorm_mask, key);
+         if (unnorm_mask) key = eng_fnv1a(unnorm_dim, sizeof unnorm_dim, key);
++        if (volume_mask) {
++            key = eng_fnv1a(&volume_mask, sizeof volume_mask, key);
++            key = eng_fnv1a(volumes, sizeof volumes, key);
++        }
+     }
+     key = eng_fnv1a(&layout->mask, sizeof layout->mask, key);
+     key = eng_fnv1a(&layout->stride, sizeof layout->stride, key);
+@@ -1680,6 +1726,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+         fi = rsx_fp_decompile_buffered_ex(fp_uc, fp_size, fp_ctrl, cube_mask,
+                                           s_ps_hlsl, sizeof s_ps_hlsl, &nconst);
+         if (fi > 0 && nconst != g.fp_constants.count) fi = -1;
++        if (fi > 0 && rsx_fp_apply_volumes(s_ps_hlsl, sizeof s_ps_hlsl, volume_mask,
++                                           volumes) < 0)
++            fi = -1;
+         if (fi > 0 && rsx_fp_apply_unnorm_scale(s_ps_hlsl, sizeof s_ps_hlsl, unnorm_mask,
+                                                 (const u32 (*)[2])unnorm_dim, cube_mask) < 0)
+             fi = -1;
+@@ -1940,6 +1989,12 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+         if (!t.enabled || !((tex_used >> u) & 1u)) continue;
+         mask |= 1u << u;
+         eng_decode_sampler(t.filter, t.wrap, t.control0, &samplers[u]);
++        if (eng_is_volume(&t)) {
++            textures[u] = eng_texture_slot(t.location, t.offset, t.format, t.width,
++                                           t.height * t.depth, 1, t.pitch, 0,
++                                           t.remap & 0xFFFFu);
++            continue;
++        }
+ 
+         int sampled = -1, own = 0, surface_at = -1;
+         for (u32 i = 0; i < g.n_surfaces; i++) {
+@@ -1981,6 +2036,17 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+                 continue;
+             }
+         }
++        /* A draw that samples the target it writes, as a full-screen colour
++         * pass done in place does: RSX reads the pixels as they were. Give it
++         * a copy of them. Without one the unit fell through to guest memory,
++         * which nobody had written, and the pass painted the screen black. */
++        if (own && zsrc < 0 && g.be->surface_region && !t.cubemap &&
++            !eng_format_reinterprets_rgba8(base_fmt)) {
++            const u32 copy = g.be->surface_region(g.be->user, g.surfaces[surface_at].handle,
++                                                  t.width, t.height, t.remap & 0xFFFFu,
++                                                  t.format);
++            if (copy) { textures[u] = copy; continue; }
++        }
+         if (sampled >= 0 && zsrc < 0 &&
+             g.surfaces[sampled].fmt == RSX_BE_FMT_R8G8B8A8 &&
+             eng_format_reinterprets_rgba8(base_fmt)) {
+@@ -2054,6 +2120,9 @@ static u32 sink_bind_vertex_textures(
+  * the first draw RSX_ENGINE_PASS_DUMP_AFTER seconds after the engine's first
+  * one or, without that, from the frame after the first presented frame of at
+  * least RSX_ENGINE_PASS_DUMP_MINDRAWS guest draws (default 1).
++ * RSX_ENGINE_PASS_DUMP_WHEN=<path> waits for that file to exist instead, for a
++ * screen that is only reached by hand; it is removed when the capture ends,
++ * and creating it again captures again, over the same names.
+  *
+  * A pass is a run of draws and clears into one target set and zeta. When the
+  * set changes, each colour target of the pass that ended is read back to
+@@ -2074,6 +2143,7 @@ static u32 sink_bind_vertex_textures(
+ static struct {
+     int state;              /* 0 unread, 1 waiting, 2 capturing, 3 done/off */
+     const char* dir;
++    const char* when;
+     u32 min_draws;
+     u32 after_s;
+     u32 max_passes;
+@@ -2112,10 +2182,11 @@ static int pd_capturing(void)
+         s_pd.after_s = a ? (u32)strtoul(a, NULL, 0) : 0u;
+         const char* x = getenv("RSX_ENGINE_PASS_DUMP_MAX");
+         s_pd.max_passes = x ? (u32)strtoul(x, NULL, 0) : 64u;
++        s_pd.when = getenv("RSX_ENGINE_PASS_DUMP_WHEN");
+         s_pd.start = time(NULL);
+         s_pd.state = (s_pd.dir && *s_pd.dir) ? 1 : 3;
+     }
+-    if (s_pd.state == 1 && s_pd.after_s && s_pd.min_draws <= 1u &&
++    if (s_pd.state == 1 && !s_pd.when && s_pd.after_s && s_pd.min_draws <= 1u &&
+         difftime(time(NULL), s_pd.start) >= (double)s_pd.after_s && pd_open_index())
+         fprintf(s_pd.index, "from a draw of frame %u, %u s in\n", g.frames, s_pd.after_s);
+     return s_pd.state == 2;
+@@ -2135,6 +2206,22 @@ static float pd_half(u16 h)
+     return (h & 0x8000u) ? -v : v;
+ }
+ 
++/* SET_BLEND_COLOR is ARGB8 for a fixed-point target; for a float one it holds
++ * green:red as two halves, and SET_BLEND_COLOR2 alpha:blue. */
++static void eng_blend_color(int fp16, float rgba[4])
++{
++    const u32 a = rsx_dsp_reg(&g.rsx, M_BLEND_COLOR), b = rsx_dsp_reg(&g.rsx, M_BLEND_COLOR2);
++    if (fp16) {
++        rgba[0] = pd_half((u16)a); rgba[1] = pd_half((u16)(a >> 16));
++        rgba[2] = pd_half((u16)b); rgba[3] = pd_half((u16)(b >> 16));
++        return;
++    }
++    rgba[0] = (float)((a >> 16) & 0xFFu) / 255.0f;
++    rgba[1] = (float)((a >> 8) & 0xFFu) / 255.0f;
++    rgba[2] = (float)(a & 0xFFu) / 255.0f;
++    rgba[3] = (float)(a >> 24) / 255.0f;
++}
++
+ static u8 pd_unit(float v)
+ {
+     if (!(v > 0.0f)) return 0;
+@@ -2256,6 +2343,7 @@ static void pd_close_pass(void)
+         s_pd.state = 3;
+         fprintf(stderr, "[rsx engine] pass dump: %u passes written to %s\n",
+                 s_pd.pass, s_pd.dir);
++        if (s_pd.when && remove(s_pd.when) == 0) { s_pd.state = 1; s_pd.pass = 0; }
+     }
+ }
+ 
+@@ -2288,8 +2376,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+     }
+     if (s_pd.draws_log) {
+         fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
+-                " dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
+-                rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->depth_test, rs->depth_write,
++                " eq %X color %08X dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
++                rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->eq_rgb,
++                rsx_dsp_reg(&g.rsx, M_BLEND_COLOR), rs->depth_test, rs->depth_write,
+                 rs->alpha_test_enable);
+         for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
+             if (!(tex_mask & (1u << u))) continue;
+@@ -2385,7 +2474,7 @@ static void pd_note_vertices(const rsx_vertex_layout_plan* layout, u32 n_draw,
+     const float* xf = (const float*)(g.vp_cb + RSX_DSP_NUM_CONSTANTS * 16u);
+     fprintf(f, "    xf (%g %g %g) (%g %g %g)\n", xf[0], xf[1], xf[2], xf[4], xf[5], xf[6]);
+     const float* fc = (const float*)g.fp_cb;
+-    for (u32 r = 0; r < g.fp_constants.count && r < 4; r++)
++    for (u32 r = 0; r < g.fp_constants.count && r < 24; r++)
+         fprintf(f, "    fc%u (%g %g %g %g)\n", r, fc[r * 4], fc[r * 4 + 1], fc[r * 4 + 2],
+                 fc[r * 4 + 3]);
+     for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
+@@ -2406,6 +2495,11 @@ static void pd_note_vertices(const rsx_vertex_layout_plan* layout, u32 n_draw,
+ static void pd_present(u32 presented)
+ {
+     if (s_pd.state == 0) pd_capturing();
++    if (s_pd.state == 1 && s_pd.when) {
++        FILE* f = fopen(s_pd.when, "rb");
++        if (!f) return;
++        fclose(f);
++    }
+     if (s_pd.state == 1 && g.guest_draws >= s_pd.min_draws &&
+         (!s_pd.after_s || difftime(time(NULL), s_pd.start) >= (double)s_pd.after_s)) {
+         if (pd_open_index())
+@@ -2599,6 +2693,11 @@ static void sink_end(void* user, const rsx_dispatch* r)
+     /* Dynamic, and deliberately outside the pipeline key. */
+     g.be->set_stencil_ref(g.be->user,
+                           rsx_dsp_reg(&g.rsx, M_STENCIL_FUNC_REF) & 0xFFu);
++    if (g.be->set_blend_color) {
++        float bc[4];
++        eng_blend_color(rs.rt_fp16 != 0, bc);
++        g.be->set_blend_color(g.be->user, bc);
++    }
+ 
+     const u32 uploaded = indexed ? dc.n_verts : n_draw;
+     g.be->draw(g.be->user, topology, dc.verts, uploaded, layout.stride,
+diff --git a/libs/video/rsx_draw_engine.h b/libs/video/rsx_draw_engine.h
+index 74ab3c8..2d185dd 100644
+--- a/libs/video/rsx_draw_engine.h
++++ b/libs/video/rsx_draw_engine.h
+@@ -192,6 +192,9 @@ typedef struct rsx_draw_backend {
+     void (*set_viewport)(void* user, float x, float y, float w, float h);
+     void (*set_scissor)(void* user, u32 x, u32 y, u32 w, u32 h);
+     void (*set_stencil_ref)(void* user, u32 ref);
++    /* The constant the CONSTANT_COLOR/ALPHA blend factors (0x8001..0x8004)
++     * read, RGBA. Optional; encoder state, like the stencil reference. */
++    void (*set_blend_color)(void* user, const float rgba[4]);
+     /* One draw. `indices` is NULL for a non-indexed one. Everything the
+      * hardware has and the host does not -- quads, quad strips, fans,
+      * polygons -- has already been expanded into a triangle list by the time
+diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
+index 2dd415b..59aa10b 100644
+--- a/libs/video/rsx_fp_decompiler.c
++++ b/libs/video/rsx_fp_decompiler.c
+@@ -1308,3 +1308,88 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+     }
+     return patched;
+ }
++
++static const char kVolumeHelpers[] =
++"float rsx_vol_z(float z, float n, float rep) {\n"
++"    return (rep > 0.0 ? frac(z) : saturate(z)) * n - 0.5;\n"
++"}\n"
++"float2 rsx_vol_uv(float3 p, float k, float2 n, float2 rep) {\n"
++"    float s = floor(rsx_vol_z(p.z, n.y, rep.y)) + k;\n"
++"    s = rep.y > 0.0 ? s - n.y * floor(s / n.y) : clamp(s, 0.0, n.y - 1.0);\n"
++"    float t = clamp((rep.x > 0.0 ? frac(p.y) : saturate(p.y)) * n.x, 0.5, n.x - 0.5);\n"
++"    return float2(p.x, (s * n.x + t) / (n.x * n.y));\n"
++"}\n";
++
++/* Replace [at, at + old_len) in the NUL-terminated `buf`. */
++static int splice(char* buf, u32 size, char* at, u32 old_len, const char* text)
++{
++    const u32 used = (u32)strlen(buf), len = (u32)strlen(text);
++    if (used - old_len + len + 1u > size) return -1;
++    memmove(at + len, at + old_len, used - (u32)(at - buf) - old_len + 1u);
++    memcpy(at, text, len);
++    return 0;
++}
++
++int rsx_fp_apply_volumes(char* hlsl, u32 hlsl_size, u32 volume_mask,
++                         const rsx_fp_volume vol[16])
++{
++    if (!hlsl || !volume_mask) return 0;
++    int patched = 0;
++    for (u32 u = 0; u < 16; u++) {
++        if (!((volume_mask >> u) & 1u)) continue;
++        const rsx_fp_volume* v = &vol[u];
++        if (!v->w || !v->h || !v->d) return -1;
++        char names[2][16], args[24];
++        snprintf(names[0], sizeof names[0], "rsx_tex[%u].", u);
++        snprintf(names[1], sizeof names[1], "rsx_tex%u.", u);
++        snprintf(args, sizeof args, "(rsx_samp[%u], ", u);
++        for (int ni = 0; ni < 2; ni++) {
++            for (char* at = hlsl; (at = strstr(at, names[ni])) != NULL; ) {
++                /* NAME.Sample...(rsx_samp[u], <coordinate>[, <lod>]) */
++                char* open = strchr(at, '(');
++                if (!open || strncmp(open, args, strlen(args)) != 0) return -1;
++                char* c = open + strlen(args);
++                char* end = open;
++                for (int depth = 0; *end; end++) {
++                    if (*end == '(') depth++;
++                    else if (*end == ')' && --depth == 0) break;
++                }
++                if (!*end) return -1;
++                static char coord[4096], site[4 * 4096];
++                const u32 clen = (u32)(end - c);
++                if (clen + 8u > sizeof coord) return -1;
++                memcpy(coord, c, clen);
++                coord[clen] = 0;
++                /* One level only, so a bias or an explicit LOD has no effect. */
++                char* cut = strstr(coord, ").xy, (");
++                if (cut) cut[4] = 0;
++                char* div = strstr(coord, ").xy / (");
++                if (!div) {
++                    const size_t n = strlen(coord);
++                    if (n < 4 || strcmp(coord + n - 4, ").xy") != 0) return -1;
++                    div = coord + n - 4;
++                }
++                memmove(div + 5, div + 4, strlen(div + 4) + 1);
++                div[4] = 'z';                       /* ").xy" -> ").xyz" */
++                char scale[96] = "";
++                if (v->unnorm)
++                    snprintf(scale, sizeof scale, " * float3(%.9g, %.9g, %.9g)",
++                             1.0 / v->w, 1.0 / v->h, 1.0 / v->d);
++                if (snprintf(site, sizeof site,
++                        "lerp(%sSampleLevel(rsx_samp[%u], rsx_vol_uv(%s%s, 0.0, float2(%u.0, %u.0),"
++                        " float2(%u.0, %u.0)), 0.0), %sSampleLevel(rsx_samp[%u],"
++                        " rsx_vol_uv(%s%s, 1.0, float2(%u.0, %u.0), float2(%u.0, %u.0)), 0.0),"
++                        " frac(rsx_vol_z((%s%s).z, %u.0, %u.0)))",
++                        names[ni], u, coord, scale, v->h, v->d, v->repeat_t, v->repeat_r,
++                        names[ni], u, coord, scale, v->h, v->d, v->repeat_t, v->repeat_r,
++                        coord, scale, v->d, v->repeat_r) >= (int)sizeof site)
++                    return -1;
++                if (splice(hlsl, hlsl_size, at, (u32)(end + 1 - at), site) < 0) return -1;
++                at += strlen(site);
++                patched++;
++            }
++        }
++    }
++    if (patched && splice(hlsl, hlsl_size, hlsl, 0, kVolumeHelpers) < 0) return -1;
++    return patched;
++}
+diff --git a/libs/video/rsx_fp_decompiler.h b/libs/video/rsx_fp_decompiler.h
+index e950965..92c0a27 100644
+--- a/libs/video/rsx_fp_decompiler.h
++++ b/libs/video/rsx_fp_decompiler.h
+@@ -94,6 +94,23 @@ void rsx_fp_wpos_params(u32 shader_window, float out[3]);
+ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+                               const u32 dim[][2], u32 cube_mask);
+ 
++/* A volume texture bound as a 2D one, its slices stacked top to bottom: one
++ * level, `w` x `h * d` texels. Every host then samples it with the binding it
++ * already has. */
++typedef struct rsx_fp_volume {
++    u32 w, h, d;
++    u32 unnorm;          /* coordinates are in texels */
++    u32 repeat_t, repeat_r;   /* otherwise clamped to the edge */
++} rsx_fp_volume;
++
++/* Turn each sample of a unit in volume_mask into two samples of the stack, one
++ * per neighbouring slice, and the blend between them. Returns the number of
++ * sites rewritten, or -1 if the buffer would overflow or a site is not one the
++ * emitter writes. Run it before rsx_fp_apply_unnorm_scale, and leave these
++ * units out of that one's mask. A no-op when volume_mask is 0. */
++int rsx_fp_apply_volumes(char* hlsl, u32 hlsl_size, u32 volume_mask,
++                         const rsx_fp_volume vol[16]);
++
+ /* Decode NV4097_SET_ALPHA_REF for the active surface color format. Ordinary
+  * integer render targets use the low 8 bits as UNORM8; W16Z16Y16X16 uses a
+  * half float and X32/W32Z32Y32X32 use a 32-bit float. */
 diff --git a/libs/video/rsx_metal_backend.h b/libs/video/rsx_metal_backend.h
 index aee795c..3368eaa 100644
 --- a/libs/video/rsx_metal_backend.h
@@ -705,7 +1069,7 @@ index aee795c..3368eaa 100644
  
  /* The clear colour most recently set via NV4097_SET_COLOR_CLEAR_VALUE, in the
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index d04b34e..81db332 100644
+index d04b34e..eea4dc4 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -60,23 +60,32 @@
@@ -774,7 +1138,18 @@ index d04b34e..81db332 100644
                                                         mipmapped:NO];
      td.usage       = MTLTextureUsageRenderTarget;
      td.storageMode = MTLStorageModePrivate;
-@@ -2060,12 +2081,27 @@ static u32 s_eng_obj_count;
+@@ -1647,6 +1668,10 @@ static MTLBlendFactor blend_factor_to_metal(u32 f)
+     case 0x0306: return MTLBlendFactorDestinationColor;
+     case 0x0307: return MTLBlendFactorOneMinusDestinationColor;
+     case 0x0308: return MTLBlendFactorSourceAlphaSaturated;
++    case 0x8001: return MTLBlendFactorBlendColor;
++    case 0x8002: return MTLBlendFactorOneMinusBlendColor;
++    case 0x8003: return MTLBlendFactorBlendAlpha;
++    case 0x8004: return MTLBlendFactorOneMinusBlendAlpha;
+     default:     return MTLBlendFactorOne;
+     }
+ }
+@@ -2060,12 +2085,27 @@ static u32 s_eng_obj_count;
  static u32 s_eng_obj_free[ENG_MAX_OBJECTS];
  static u32 s_eng_obj_free_count;
  static u8 s_eng_obj_retired[ENG_MAX_OBJECTS];
@@ -802,7 +1177,7 @@ index d04b34e..81db332 100644
  } EngPipeline;
  static EngPipeline s_eng_pipe[ENG_MAX_PIPES];
  static u32 s_eng_pipe_count;
-@@ -2073,7 +2109,7 @@ static u32 s_eng_pipe_count;
+@@ -2073,7 +2113,7 @@ static u32 s_eng_pipe_count;
  /* Compiled MSL functions, keyed on the HLSL the decompilers emitted: one
   * program is translated and compiled once however many pipeline variants
   * reference it. */
@@ -811,7 +1186,7 @@ index d04b34e..81db332 100644
  static EngFunc s_eng_func[ENG_MAX_FUNCS];
  static u32 s_eng_func_count;
  
-@@ -2081,14 +2117,22 @@ typedef struct { u64 key; id<MTLSamplerState> samp; } EngSampler;
+@@ -2081,14 +2121,22 @@ typedef struct { u64 key; id<MTLSamplerState> samp; } EngSampler;
  static EngSampler s_eng_samp[ENG_MAX_SAMPLERS];
  static u32 s_eng_samp_count;
  
@@ -836,7 +1211,12 @@ index d04b34e..81db332 100644
  typedef struct {
      EngRecKind kind;
      /* The colour targets a draw writes, A first, and how many of them; a
-@@ -2113,7 +2157,9 @@ typedef struct {
+@@ -2109,11 +2157,14 @@ typedef struct {
+     float vp[4];
+     u32   sc[4];
+     u32   stencil_ref;
++    float blend_color[4];
+     float clear_rgba[4];
      u32   clear_flags;
      float clear_depth;
      u8    clear_stencil;
@@ -847,7 +1227,7 @@ index d04b34e..81db332 100644
  } EngRecord;
  
  static EngRecord s_eng_rec[ENG_MAX_RECORDS];
-@@ -2132,6 +2178,15 @@ static id<MTLRenderPipelineState> s_eng_blit_pso;
+@@ -2132,6 +2183,15 @@ static id<MTLRenderPipelineState> s_eng_blit_pso;
  static MTLPixelFormat             s_eng_blit_pso_fmt;
  static id<MTLRenderPipelineState> s_eng_depth_pso;
  static id<MTLSamplerState>        s_eng_point_sampler;
@@ -863,7 +1243,7 @@ index d04b34e..81db332 100644
  
  static NSString* const kEngHelperMSL = @
  "#include <metal_stdlib>\n"
-@@ -2152,6 +2207,50 @@ static NSString* const kEngHelperMSL = @
+@@ -2152,6 +2212,50 @@ static NSString* const kEngHelperMSL = @
  "                            depth2d<float> src [[texture(0)]],\n"
  "                            sampler s [[sampler(0)]]) {\n"
  "    return src.sample(s, i.uv);\n"
@@ -914,7 +1294,7 @@ index d04b34e..81db332 100644
  "}\n";
  
  static u32 eng_obj_add(id<MTLTexture> t)
-@@ -2165,6 +2264,8 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2165,6 +2269,8 @@ static u32 eng_obj_add(id<MTLTexture> t)
          slot = s_eng_obj_count++;
      }
      s_eng_obj[slot] = t;
@@ -923,7 +1303,7 @@ index d04b34e..81db332 100644
      return slot + 1;
  }
  
-@@ -2193,6 +2294,9 @@ static void eng_obj_release(void* user, u32 handle)
+@@ -2193,6 +2299,9 @@ static void eng_obj_release(void* user, u32 handle)
      if (!handle || handle > s_eng_obj_count || !s_eng_obj[handle - 1] ||
          s_eng_obj_retired[handle - 1]) return;
      s_eng_obj_retired[handle - 1] = 1;
@@ -933,7 +1313,7 @@ index d04b34e..81db332 100644
      /* Any view cut from this object stops being valid with it. */
      for (u32 i = 0; i < s_eng_view_count; i++)
          if (s_eng_view[i].surface == handle) {
-@@ -2262,8 +2366,20 @@ static int eng_init(void* user, u32 width, u32 height)
+@@ -2262,8 +2371,20 @@ static int eng_init(void* user, u32 width, u32 height)
  {
      (void)user; (void)width; (void)height;
      if (!s_dev) return -1;
@@ -955,7 +1335,7 @@ index d04b34e..81db332 100644
      if (!s_eng_helper_lib) {
          fprintf(stderr, "[rsx engine/metal] helper shader compile failed: %s\n",
                  [[err localizedDescription] UTF8String]);
-@@ -2278,15 +2394,22 @@ static int eng_init(void* user, u32 width, u32 height)
+@@ -2278,15 +2399,22 @@ static int eng_init(void* user, u32 width, u32 height)
      return s_eng_point_sampler ? 0 : -1;
  }
  
@@ -979,7 +1359,7 @@ index d04b34e..81db332 100644
      for (u32 i = 0; i < s_eng_samp_count; i++) s_eng_samp[i].samp = nil;
      s_eng_obj_count = s_eng_obj_free_count = 0;
      memset(s_eng_obj_retired, 0, sizeof s_eng_obj_retired);
-@@ -2298,6 +2421,11 @@ static void eng_shutdown(void* user)
+@@ -2298,6 +2426,11 @@ static void eng_shutdown(void* user)
      s_eng_blit_pso = nil;
      s_eng_depth_pso = nil;
      s_eng_point_sampler = nil;
@@ -991,7 +1371,7 @@ index d04b34e..81db332 100644
      s_eng_active = 0;
  }
  
-@@ -2314,6 +2442,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -2314,6 +2447,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
  {
      (void)user;
      if (!s_dev || !w || !h) return 0;
@@ -1003,7 +1383,7 @@ index d04b34e..81db332 100644
      MTLTextureDescriptor* td = [MTLTextureDescriptor new];
      td.textureType      = (faces == 6) ? MTLTextureTypeCube : MTLTextureType2D;
      td.pixelFormat      = eng_pixel_format(fmt);
-@@ -2328,7 +2461,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -2328,7 +2466,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
      td.swizzle = MTLTextureSwizzleChannelsMake(
          swizzle_sel(sel[1]), swizzle_sel(sel[2]),
          swizzle_sel(sel[3]), swizzle_sel(sel[0]));
@@ -1014,7 +1394,7 @@ index d04b34e..81db332 100644
  }
  
  static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
-@@ -2338,12 +2473,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
+@@ -2338,12 +2478,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
      (void)user; (void)rows;
      id<MTLTexture> t = eng_obj(handle);
      if (!t || !src || !row_bytes) return;
@@ -1036,7 +1416,7 @@ index d04b34e..81db332 100644
  }
  
  static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
-@@ -2374,7 +2518,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -2374,7 +2523,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
      if (!t) return 0;
      for (u32 i = 0; i < s_eng_view_count; i++)
          if (s_eng_view[i].surface == surface && s_eng_view[i].remap == remap &&
@@ -1045,7 +1425,7 @@ index d04b34e..81db332 100644
              return s_eng_view[i].view;
      if (s_eng_view_count >= ENG_MAX_VIEWS) return 0;
      u8 sel[4];
-@@ -2393,10 +2537,151 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -2393,10 +2542,151 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
      s_eng_view[s_eng_view_count].remap   = remap;
      s_eng_view[s_eng_view_count].format  = rsx_format;
      s_eng_view[s_eng_view_count].view    = handle;
@@ -1197,7 +1577,7 @@ index d04b34e..81db332 100644
  static u32 eng_depth_target_create(void* user, u32 w, u32 h)
  {
      (void)user;
-@@ -2438,8 +2723,14 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -2438,8 +2728,14 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
                                                             width:w height:h
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -1214,7 +1594,7 @@ index d04b34e..81db332 100644
  
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
      memset(r, 0, sizeof *r);
-@@ -2451,47 +2742,151 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -2451,47 +2747,151 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
  
  /* ---- pipelines ----------------------------------------------------------- */
  
@@ -1398,7 +1778,7 @@ index d04b34e..81db332 100644
      if (!fs) return 0;
  
      /* Attribute index is the layout SLOT, not the guest's ATTRn number.
-@@ -2501,7 +2896,7 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2501,7 +2901,7 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
       * agree for the all-sixteen layout, where slot is the attribute number,
       * which is why the vtable path above can index by either. */
      MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
@@ -1407,7 +1787,7 @@ index d04b34e..81db332 100644
          vd.attributes[slot].format      = MTLVertexFormatFloat4;
          vd.attributes[slot].offset      = (NSUInteger)(slot * 16u);
          vd.attributes[slot].bufferIndex = MTL_VB_INDEX;
-@@ -2509,8 +2904,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2509,8 +2909,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      vd.layouts[MTL_VB_INDEX].stride = vertex_stride;
  
      MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
@@ -1416,7 +1796,7 @@ index d04b34e..81db332 100644
      pd.vertexDescriptor = vd;
      pd.depthAttachmentPixelFormat   = MTL_DEPTH_FORMAT;
      pd.stencilAttachmentPixelFormat = MTL_DEPTH_FORMAT;
-@@ -2542,15 +2935,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2542,15 +2940,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
          }
      }
  
@@ -1432,7 +1812,7 @@ index d04b34e..81db332 100644
      /* Depth and stencil are pipeline state in D3D12 and an encoder object in
       * Metal, so the engine's render state splits here rather than upstream. */
      MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
-@@ -2584,8 +2968,29 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2584,8 +2973,29 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      if (!ds) return 0;
  
      const u32 slot = s_eng_pipe_count++;
@@ -1464,7 +1844,7 @@ index d04b34e..81db332 100644
      /* CULL_FACE FRONT=0x0404 BACK=0x0405 FRONT_AND_BACK=0x0408 (front here,
       * as in the D3D12 engine); FRONT_FACE CW=0x0900 CCW=0x0901. */
      s_eng_pipe[slot].cull = MTLCullModeNone;
-@@ -2600,10 +3005,102 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2600,10 +3010,102 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      return slot + 1;
  }
  
@@ -1567,7 +1947,16 @@ index d04b34e..81db332 100644
          s_eng_pipe[pipeline - 1].pso = nil;
          s_eng_pipe[pipeline - 1].ds  = nil;
      }
-@@ -2765,14 +3262,183 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -2708,6 +3210,8 @@ static void eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
+ 
+ static void eng_set_stencil_ref(void* user, u32 ref)
+ { (void)user; s_eng_pending.stencil_ref = ref; }
++static void eng_set_blend_color(void* user, const float rgba[4])
++{ (void)user; memcpy(s_eng_pending.blend_color, rgba, sizeof s_eng_pending.blend_color); }
+ 
+ static void eng_draw(void* user, rsx_topology topology, const void* vertices,
+                      u32 vertex_count, u32 stride, const u32* indices,
+@@ -2765,23 +3269,193 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
      r->clear_stencil = stencil;
  }
  
@@ -1752,8 +2141,10 @@ index d04b34e..81db332 100644
      [enc setRenderPipelineState:p->pso];
      [enc setDepthStencilState:p->ds];
      [enc setCullMode:p->cull];
-@@ -2780,8 +3446,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
+     [enc setFrontFacingWinding:p->winding];
      [enc setStencilReferenceValue:r->stencil_ref];
++    [enc setBlendColorRed:r->blend_color[0] green:r->blend_color[1]
++                     blue:r->blend_color[2] alpha:r->blend_color[3]];
      MTLViewport vp = { r->vp[0], r->vp[1], r->vp[2], r->vp[3], 0.0, 1.0 };
      [enc setViewport:vp];
 -    if (r->sc[2] && r->sc[3])
@@ -1762,7 +2153,7 @@ index d04b34e..81db332 100644
      [enc setVertexBuffer:stage offset:r->vb_off atIndex:MTL_VB_INDEX];
      if (r->vs_cb_bytes) [enc setVertexBuffer:stage offset:r->vs_cb_off atIndex:0];
      if (r->ps_cb_bytes) [enc setFragmentBuffer:stage offset:r->ps_cb_off atIndex:1];
-@@ -2830,6 +3495,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2830,6 +3504,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
  {
      u32 i = 0;
      while (i < s_eng_rec_count) {
@@ -1777,7 +2168,7 @@ index d04b34e..81db332 100644
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
              const EngRecord* r = &s_eng_rec[i++];
              id<MTLTexture> src = eng_obj(r->depth);
-@@ -2860,11 +3533,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2860,11 +3542,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -1796,7 +2187,7 @@ index d04b34e..81db332 100644
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
                  if (k == n_cc) {
                      if (n_cc == RSX_BE_MAX_COLOR_TARGETS) break;
-@@ -2921,6 +3599,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2921,6 +3608,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              tex[attach++] = t;
          }
          id<MTLTexture> zbuf = eng_obj(depth);
@@ -1822,7 +2213,7 @@ index d04b34e..81db332 100644
          if (!attach && !zbuf) { if (i < s_eng_rec_count && s_eng_rec[i].kind == ENG_REC_DRAW) i++; continue; }
          /* A pipeline always declares the depth attachment, so a draw pass
           * always has to have one; the display's shared buffer is the fallback
-@@ -3032,18 +3729,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3032,18 +3738,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
      @autoreleasepool {
          id<CAMetalDrawable> drawable = nil;
          id<MTLTexture> dst = nil;
@@ -1850,7 +2241,7 @@ index d04b34e..81db332 100644
              }
          }
  
-@@ -3063,8 +3765,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3063,8 +3774,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }];
              [cb commit];
          } else {
@@ -1866,7 +2257,7 @@ index d04b34e..81db332 100644
          }
  
          if (s_eng_dropped) {
-@@ -3085,7 +3794,20 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3085,7 +3803,20 @@ static void eng_dump_frame(id<MTLTexture> src)
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
      static unsigned frame;
@@ -1888,7 +2279,7 @@ index d04b34e..81db332 100644
      if ([src pixelFormat] != MTLPixelFormatRGBA8Unorm &&
          [src pixelFormat] != MTLPixelFormatBGRA8Unorm) return;
      size_t w = [src width], h = [src height];
-@@ -3103,13 +3825,16 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3103,13 +3834,16 @@ static void eng_dump_frame(id<MTLTexture> src)
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
          int bgra = [src pixelFormat] == MTLPixelFormatBGRA8Unorm;
@@ -1906,7 +2297,7 @@ index d04b34e..81db332 100644
      }
      free(rgba);
  }
-@@ -3134,6 +3859,48 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -3134,6 +3868,48 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
       fromRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0];
  }
  
@@ -1955,7 +2346,13 @@ index d04b34e..81db332 100644
  static const rsx_draw_backend s_engine_backend = {
      .user                 = NULL,
      .init                 = eng_init,
-@@ -3164,10 +3931,49 @@ static const rsx_draw_backend s_engine_backend = {
+@@ -3159,15 +3935,55 @@ static const rsx_draw_backend s_engine_backend = {
+     .set_viewport         = eng_set_viewport,
+     .set_scissor          = eng_set_scissor,
+     .set_stencil_ref      = eng_set_stencil_ref,
++    .set_blend_color      = eng_set_blend_color,
+     .draw                 = eng_draw,
+     .clear_color          = eng_clear_color,
      .clear_depth_stencil  = eng_clear_depth_stencil,
      .present              = eng_present,
      .readback             = eng_readback,
@@ -2005,7 +2402,7 @@ index d04b34e..81db332 100644
  int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  {
      @autoreleasepool {
-@@ -3190,8 +3996,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -3190,8 +4006,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -2028,7 +2425,7 @@ index d04b34e..81db332 100644
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3248,6 +4066,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -3248,6 +4076,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
          if (rsx_draw_engine_enabled() &&
              rsx_draw_engine_init(s_width, s_height) == 0) {
              s_eng_active = 1;
@@ -2036,7 +2433,7 @@ index d04b34e..81db332 100644
          } else {
              rsx_set_backend(&s_backend_vtable);
          }
-@@ -3430,7 +4249,10 @@ void rsx_metal_backend_present(void)
+@@ -3430,7 +4259,10 @@ void rsx_metal_backend_present(void)
          } else {
              dispatch_semaphore_t sem = s_inflight;
              [cb addCompletedHandler:^(id<MTLCommandBuffer> _unused) {
@@ -2082,9 +2479,18 @@ index d2715f2..d1d255a 100644
      if (spvc_compiler_install_compiler_options(comp, opt) != SPVC_SUCCESS) {
          put_log(log, log_size, "MSL options install", spvc_context_get_last_error_string(ctx));
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index d8add35..771f61d 100644
+index d8add35..69e06d5 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
+@@ -104,7 +104,7 @@
+     X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
+     X(vkCmdBindVertexBuffers) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) \
+     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) \
+-    X(vkCmdSetStencilReference) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) \
++    X(vkCmdSetStencilReference) X(vkCmdSetBlendConstants) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) \
+     X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkCmdBlitImage) \
+     X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData) \
+     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) \
 @@ -804,6 +804,13 @@ static int vk_submit_current(VkSemaphore signal)
      VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                          .commandBufferCount = 1, .pCommandBuffers = &s_vk.cmd,
@@ -2099,7 +2505,57 @@ index d8add35..771f61d 100644
      VK_CHECK(pvkResetFences(s_vk.device, 1, &s_vk.fence), "vkResetFences");
      VK_CHECK(pvkQueueSubmit(s_vk.queue, 1, &si, s_vk.fence), "vkQueueSubmit");
      if (s_vb.fences[0]) s_vb.inflight[s_vb.slot] = 1;
-@@ -4539,7 +4546,12 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3522,6 +3529,7 @@ static struct {
+     u32          sc[4];
+     int          have_vp, have_sc;
+     u32          stencil_ref;
++    float        blend_color[4];
+     vk_buffer    indices;
+     u32          warned;
+     /* The split set layout (vk_eng_split_layout) and its one set, made the
+@@ -3597,6 +3605,10 @@ static VkBlendFactor vk_gcm_blend_factor(u32 f)
+     case 0x0306: return VK_BLEND_FACTOR_DST_COLOR;
+     case 0x0307: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+     case 0x0308: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
++    case 0x8001: return VK_BLEND_FACTOR_CONSTANT_COLOR;
++    case 0x8002: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
++    case 0x8003: return VK_BLEND_FACTOR_CONSTANT_ALPHA;
++    case 0x8004: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+     default:     return VK_BLEND_FACTOR_ONE;
+     }
+ }
+@@ -3768,11 +3780,12 @@ static VkPipeline vk_eng_build_variant(const vk_eng_pipe* P, u32 topo_idx)
+     VkPipelineColorBlendStateCreateInfo cb = {
+         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+         .attachmentCount = P->rt_count, .pAttachments = cba };
+-    VkDynamicState dyn[3] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+-                              VK_DYNAMIC_STATE_STENCIL_REFERENCE };
++    VkDynamicState dyn[4] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
++                              VK_DYNAMIC_STATE_STENCIL_REFERENCE,
++                              VK_DYNAMIC_STATE_BLEND_CONSTANTS };
+     VkPipelineDynamicStateCreateInfo dy = {
+         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+-        .dynamicStateCount = 3, .pDynamicStates = dyn };
++        .dynamicStateCount = 4, .pDynamicStates = dyn };
+     VkGraphicsPipelineCreateInfo gci = {
+         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+         .stageCount = 2, .pStages = st, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+@@ -4272,6 +4285,8 @@ static void vk_eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
+     s_e2.sc[0] = x; s_e2.sc[1] = y; s_e2.sc[2] = w; s_e2.sc[3] = h; s_e2.have_sc = 1;
+ }
+ static void vk_eng_set_stencil_ref(void* user, u32 ref) { (void)user; s_e2.stencil_ref = ref; }
++static void vk_eng_set_blend_color(void* user, const float rgba[4])
++{ (void)user; memcpy(s_e2.blend_color, rgba, sizeof s_e2.blend_color); }
+ 
+ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, VkImageView dview,
+                                         u32 dkey, u32 w, u32 h)
+@@ -4534,12 +4549,18 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+     pvkCmdSetViewport(s_vk.cmd, 0, 1, &vp);
+     pvkCmdSetScissor(s_vk.cmd, 0, 1, &sc);
+     pvkCmdSetStencilReference(s_vk.cmd, VK_STENCIL_FACE_FRONT_AND_BACK, s_e2.stencil_ref & 0xFFu);
++    pvkCmdSetBlendConstants(s_vk.cmd, s_e2.blend_color);
+     pvkCmdBindDescriptorSets(s_vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              P->cube_mask ? s_e2.split_pipe_layout : s_g.pipe_layout,
                               0, 1, &set, 0, NULL);
      VkDeviceSize off = v_off;
      pvkCmdBindVertexBuffers(s_vk.cmd, 0, 1, &s_vb.ring.buf, &off);
@@ -2113,6 +2569,47 @@ index d8add35..771f61d 100644
          pvkCmdBindIndexBuffer(s_vk.cmd, s_vb.ring.buf, i_off, VK_INDEX_TYPE_UINT32);
          pvkCmdDrawIndexed(s_vk.cmd, index_count, 1, 0, 0, 0);
      } else {
+@@ -4577,6 +4598,7 @@ static const rsx_draw_backend s_vk_engine_backend = {
+     .set_viewport         = vk_eng_set_viewport,
+     .set_scissor          = vk_eng_set_scissor,
+     .set_stencil_ref      = vk_eng_set_stencil_ref,
++    .set_blend_color      = vk_eng_set_blend_color,
+     .draw                 = vk_eng_draw,
+     .clear_color          = vk_eng_clear_color,
+     .clear_depth_stencil  = vk_eng_clear_depth_stencil,
+diff --git a/libs/video/tests/test_fp_decompiler.c b/libs/video/tests/test_fp_decompiler.c
+index 5d7bf46..6225a8a 100644
+--- a/libs/video/tests/test_fp_decompiler.c
++++ b/libs/video/tests/test_fp_decompiler.c
+@@ -398,6 +398,28 @@ int main(void)
+         check("large_program_return", backend_hlsl, "return (_o == _o) ? _o");
+     }
+ 
++    /* A volume unit becomes two samples of its stacked slices and a blend. */
++    {
++        static char h[16384];
++        rsx_fp_volume vol[16];
++        memset(vol, 0, sizeof vol);
++        vol[1].w = 32; vol[1].h = 16; vol[1].d = 8; vol[1].repeat_r = 1;
++        strcpy(h, "a = rsx_tex[0].Sample(rsx_samp[0], ((i.t0).xyzw).xy); "
++                  "b = rsx_tex[1].Sample(rsx_samp[1], ((r[0]).xyzw).xy); "
++                  "c = rsx_tex[1].SampleBias(rsx_samp[1], ((r[1]).xyzw).xy, ((r[2]).xyzw).x); "
++                  "d = rsx_tex[1].Sample(rsx_samp[1], ((r[3]).xyzw).xy / ((r[3]).xyzw).w);");
++        check_true("volume_sites", rsx_fp_apply_volumes(h, sizeof h, 2u, vol) == 3);
++        check("volume_helper", h, "float2 rsx_vol_uv(");
++        check("volume_other_unit", h, "a = rsx_tex[0].Sample(rsx_samp[0], ((i.t0).xyzw).xy); ");
++        check("volume_slices", h, "b = lerp(rsx_tex[1].SampleLevel(rsx_samp[1], "
++              "rsx_vol_uv(((r[0]).xyzw).xyz, 0.0, float2(16.0, 8.0), float2(0.0, 1.0)), 0.0), ");
++        check("volume_bias_dropped", h, "c = lerp(rsx_tex[1].SampleLevel(rsx_samp[1], "
++              "rsx_vol_uv(((r[1]).xyzw).xyz, 0.0,");
++        check("volume_projected", h, "rsx_vol_uv(((r[3]).xyzw).xyz / ((r[3]).xyzw).w, 1.0,");
++        check_true("volume_none", rsx_fp_apply_volumes(h, sizeof h, 0u, vol) == 0);
++        check_true("volume_no_room", rsx_fp_apply_volumes(h, (unsigned)strlen(h) + 8u, 2u, vol) < 0);
++    }
++
+     printf("\n===========================================\n");
+     printf("Results: %d passed, %d failed\n", g_pass, g_fail);
+     return g_fail ? 1 : 0;
 diff --git a/libs/video/tests/test_metal_engine_ops.m b/libs/video/tests/test_metal_engine_ops.m
 new file mode 100644
 index 0000000..c7de516
@@ -2369,6 +2866,117 @@ index 0000000..c7de516
 +    puts(s_bad ? "Metal engine operations: FAILED" : "Metal engine operations: all match");
 +    return s_bad != 0;
 +}
+diff --git a/libs/video/tests/test_rsx_draw_engine.c b/libs/video/tests/test_rsx_draw_engine.c
+index 09a76df..71b8e7e 100644
+--- a/libs/video/tests/test_rsx_draw_engine.c
++++ b/libs/video/tests/test_rsx_draw_engine.c
+@@ -90,6 +90,8 @@ typedef struct {
+     rsx_topology draw_topology;
+     u32 scissor[4];
+     u32 stencil_ref;
++    float blend_color[4];
++    u32 created_size[2];
+     u32 last_created_texture, last_created_color;
+     u32 last_released;
+     float last_clear_depth;
+@@ -114,9 +116,10 @@ static void stub_submit(void* u, u32 reason) { (void)u; (void)reason; }
+ static u32 stub_texture_create(void* u, rsx_be_format f, u32 w, u32 h, u32 mips,
+                                u32 faces, u32 remap, u32 rsx_fmt)
+ {
+-    (void)u; (void)f; (void)w; (void)h; (void)mips; (void)faces;
++    (void)u; (void)f; (void)mips; (void)faces;
+     (void)remap; (void)rsx_fmt;
+     stub.n_texture_create++;
++    stub.created_size[0] = w; stub.created_size[1] = h;
+     if (stub.texture_live_cap && stub.n_texture_live >= stub.texture_live_cap) return 0;
+     stub.last_created_texture = stub_handle();
+     if (stub.last_created_texture) stub.n_texture_live++;
+@@ -264,6 +267,9 @@ static void stub_clear_ds_rect(void* u, u32 d, u32 f, float z, u8 st, u32 x, u32
+     stub.last_clear_depth = z;
+ }
+ 
++static void stub_blend_color(void* u, const float c[4])
++{ (void)u; memcpy(stub.blend_color, c, sizeof stub.blend_color); }
++
+ static u32 stub_surface_region(void* u, u32 surface, u32 w, u32 h, u32 remap, u32 fmt)
+ {
+     (void)u; (void)remap; (void)fmt;
+@@ -371,6 +377,7 @@ static rsx_draw_backend g_stub_backend = {
+     .set_viewport = stub_viewport,
+     .set_scissor = stub_scissor,
+     .set_stencil_ref = stub_stencil_ref,
++    .set_blend_color = stub_blend_color,
+     .draw = stub_draw,
+     .clear_color = stub_clear_color,
+     .clear_depth_stencil = stub_clear_ds,
+@@ -615,11 +622,11 @@ static void test_mrt_set(void)
+     /* A texture unit naming target C must not alias it: reading a target the
+      * pass writes is undefined, and an MRT set writes more than one. */
+     bind_texture_unit(RSX_LOCATION_LOCAL, 0x60000u);
+-    const int before = stub.n_texture_create;
++    const int before = stub.n_region;
+     draw_triangle();
+-    CHECK(stub.n_texture_create == before + 1 &&
+-          stub.bound_tex[0] != stub.bound_rt[2],
+-          "a unit naming target C uploads instead of aliasing it");
++    CHECK(stub.n_region == before + 1 &&
++          stub.bound_tex[0] == (stub.bound_rt[2] | 0x40000000u),
++          "a unit naming target C samples a copy instead of aliasing it");
+ 
+     /* Back to target A alone: one attachment, and a pipeline of its own,
+      * because the attachment count is part of the pipeline key. */
+@@ -882,6 +889,43 @@ static void test_surface_subregions(void)
+     engine_down();
+ }
+ 
++/* A colour pass done in place, a constant blend colour and a graded colour
++ * table: what God of War: Ascension's pause menu and fades are made of. */
++static void test_color_grading(void)
++{
++    printf("-- colour grading\n");
++    engine_up();
++    m(M_COLOR_A_PITCH, 1024u);
++    draw_triangle();
++    const u32 surface = stub.bound_surface;
++    bind_texture_unit(RSX_LOCATION_LOCAL, 0x40000u);
++    m(M_TEX_UNIT + 0x18, (256u << 16) | 256u);
++    m(M_TEX_SIZE1, 1024u);
++    m(M_COLOR_A_OFFSET, 0x40000u);
++    draw_triangle();
++    CHECK(stub.n_region == 1 && stub.region_size[0] == 256u &&
++          stub.bound_tex[0] == (stub.bound_surface | 0x40000000u),
++          "a draw that samples its own target samples a copy of it (%d, surface %u)",
++          stub.n_region, surface);
++
++    m(0x031Cu, 0xFF804000u);
++    draw_triangle();
++    CHECK(stub.blend_color[0] > 0.50f && stub.blend_color[0] < 0.51f &&
++          stub.blend_color[1] > 0.25f && stub.blend_color[1] < 0.26f &&
++          stub.blend_color[2] == 0.0f && stub.blend_color[3] == 1.0f,
++          "SET_BLEND_COLOR is A,R,G,B (%g %g %g %g)", stub.blend_color[0],
++          stub.blend_color[1], stub.blend_color[2], stub.blend_color[3]);
++
++    bind_texture_unit(RSX_LOCATION_LOCAL, 0x100000u);
++    m(M_TEX_UNIT + 0x04, 1u | (3u << 4) | (0xA5u << 8) | (1u << 16));
++    m(M_TEX_SIZE1, (8u << 20) | 16u);
++    draw_triangle();
++    CHECK(stub.created_size[0] == 4u && stub.created_size[1] == 32u,
++          "a 4x4x8 texture is uploaded as its slices, stacked (%ux%u)",
++          stub.created_size[0], stub.created_size[1]);
++    engine_down();
++}
++
+ /* ---- 5. restart cuts and topology expansion ------------------------------ */
+ 
+ static void test_restart_expansion(void)
+@@ -1474,6 +1518,7 @@ int main(void)
+     test_pipeline_key();
+     test_pipeline_capacity();
+     test_surface_subregions();
++    test_color_grading();
+     test_restart_expansion();
+     test_indexed_draws();
+     test_scissor();
 diff --git a/runtime/platform/win32_compat.c b/runtime/platform/win32_compat.c
 index 11a7480..28fef0c 100644
 --- a/runtime/platform/win32_compat.c
