@@ -357,10 +357,44 @@ index bb33d2f..32eff12 100644
   * Poll dispatcher
   * -----------------------------------------------------------------------*/
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 349e508..bdcd67b 100644
+index 349e508..c0566f9 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
-@@ -1964,6 +1964,15 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+@@ -1957,6 +1957,33 @@ static u32 spurs_kern_lane_count(void)
+     return n < 1 ? 1u : n > CELL_SPURS_MAX_WORKLOAD2 ? CELL_SPURS_MAX_WORKLOAD2 : (u32)n;
+ }
+ 
++/* Any idle lane takes the next runnable workload (SPURS_KERN_DYNAMIC=1), the
++ * way the real kernel schedules: a fixed assignment leaves some lanes idle
++ * while the queues that share another one wait for each other. A workload still
++ * runs on one lane at a time -- its policy-module context is its own -- and the
++ * number of lanes stays the number of SPUs. A workload that just found nothing
++ * rests for one idle period, whichever lane asks, so six lanes poll no more
++ * often than one did. */
++static volatile long s_wkl_claimed[MAX_SPURS_INST][CELL_SPURS_MAX_WORKLOAD2];
++static volatile long long s_wkl_rest_until[MAX_SPURS_INST][CELL_SPURS_MAX_WORKLOAD2];
++
++static int spurs_kern_dynamic(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("SPURS_KERN_DYNAMIC"); on = e && atoi(e) ? 1 : 0; }
++    return on;
++}
++static int spurs_wkl_claim(u32 inst, u32 wid)
++{
++    if (__atomic_load_n(&s_wkl_claimed[inst][wid], __ATOMIC_RELAXED)) return 0;
++    if ((long long)spurs_kern_now_ns() < __atomic_load_n(&s_wkl_rest_until[inst][wid], __ATOMIC_RELAXED)) return 0;
++    return !__atomic_exchange_n(&s_wkl_claimed[inst][wid], 1, __ATOMIC_ACQUIRE);
++}
++static void spurs_wkl_release(u32 inst, u32 wid)
++{
++    __atomic_store_n(&s_wkl_claimed[inst][wid], 0, __ATOMIC_RELEASE);
++}
++
+ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+ {
+ #ifdef _WIN32
+@@ -1964,6 +1991,15 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
  #endif
      const struct spurs_kern_lane* lane = (const struct spurs_kern_lane*)p;
      struct SpursInst* si = lane->si;
@@ -376,6 +410,46 @@ index 349e508..bdcd67b 100644
      u32 pass_no = 0;
      static volatile long s_pm_off = -1;
      if (s_pm_off < 0) s_pm_off = getenv("PS3_NO_SPURS_PM") ? 1 : 0;
+@@ -2046,8 +2082,16 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+         if (!enabled) continue;
+ 
+         u32 max_wkl = spurs_max_workloads(ea);
+-        for (u32 wid = 0; wid < max_wkl; wid++) {
+-            if (spurs_kern_lane_of(wid, lane->lanes) != lane->lane) continue;
++        const int dynamic = spurs_kern_dynamic();
++        const u32 inst = (u32)(si - s_inst);
++        int claimed = -1;
++        for (u32 at = 0; at < max_wkl || claimed >= 0; at++) {
++            if (claimed >= 0) { spurs_wkl_release(inst, (u32)claimed); claimed = -1; }
++            if (at >= max_wkl) break;
++            /* each lane starts its round elsewhere, so they do not all queue
++             * behind the same workload */
++            const u32 wid = dynamic ? (at + lane->lane * 3u) % max_wkl : at;
++            if (!dynamic && spurs_kern_lane_of(wid, lane->lanes) != lane->lane) continue;
+             if (!(enabled & (0x80000000u >> wid))) continue;
+             if (vm_read8(spurs_wkl_state_ea(ea, wid)) != 2) continue;
+             if (!s_workloads[wid].in_use || s_workloads[wid].spurs_ea != ea) continue;
+@@ -2069,6 +2113,10 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+              *
+              * readyCount/wklSignal are still honoured when a title DOES use them:
+              * consume one unit so a kick-driven title paces the same as before. */
++            if (dynamic) {
++                if (!spurs_wkl_claim(inst, wid)) continue;
++                claimed = (int)wid;
++            }
+             volatile u8* rdy = vm_base + spurs_wkl_ready_ea(ea, wid);
+             u32 sig_ea = spurs_wkl_signal_ea(ea, wid);
+             u16 sig_bit = spurs_wkl_signal_bit(wid);
+@@ -2185,6 +2233,9 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+             ps3_timeline(PS3_TL_PM_END, wid | (g_spurs_pm_polls != 0 ? 0x100u : 0u));
+             if (g_spurs_pm_polls == 0) { if (s_idle[wid] < 8) s_idle[wid]++; }
+             else { s_idle[wid] = 0; pass_found_work = 1; }
++            if (dynamic)
++                __atomic_store_n(&s_wkl_rest_until[inst][wid],
++                                 g_spurs_pm_polls ? 0 : (long long)spurs_kern_now_ns() + s_idle_us * 1000LL, __ATOMIC_RELAXED);
+             }
+         }
+     }
 diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
 index 28a7adc..a2bfb5d 100644
 --- a/libs/system/cellGame.c
@@ -4919,10 +4993,10 @@ index 1f1500a..09038e4 100644
  #endif
 diff --git a/runtime/spu/spu_helpers_neon.h b/runtime/spu/spu_helpers_neon.h
 new file mode 100644
-index 0000000..c57d3fc
+index 0000000..9bcf4c3
 --- /dev/null
 +++ b/runtime/spu/spu_helpers_neon.h
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,303 @@
 +/* NEON versions of the SPU operations clang leaves scalar on arm64.
 + *
 + * The definitions in spu_helpers.h are lane loops over a union. x86 builds had
@@ -5076,6 +5150,15 @@ index 0000000..c57d3fc
 +#define spu_mpyh(a, b) spu_mpyh_neon((a), (b))
 +
 +/* ---- carries, masks, gathers ---- */
++/* The mask goes through an empty asm because LLVM 19 (Xcode 16) recurses until
++ * it crashes when it combines a select by a constant mask with two shufb. */
++static inline u128 spu_selb_neon(u128 a, u128 b, u128 c)
++{
++    uint8x16_t m = SPU_N8(c);
++    __asm__("" : "+w"(m));
++    return spu_n8(vbslq_u8(m, SPU_N8(b), SPU_N8(a)));
++}
++#define spu_selb(a, b, c) spu_selb_neon((a), (b), (c))
 +static inline u128 spu_cg_neon(u128 a, u128 b) { return spu_n32(vshrq_n_u32(vcltq_u32(vaddq_u32(SPU_N32(a), SPU_N32(b)), SPU_N32(a)), 31)); }
 +#define spu_cg(a, b) spu_cg_neon((a), (b))
 +static inline u128 spu_bg_neon(u128 a, u128 b) { return spu_n32(vshrq_n_u32(vcgeq_u32(SPU_N32(b), SPU_N32(a)), 31)); }
@@ -5234,10 +5317,10 @@ index 6905e3e..d657db6 100644
                      spu_num, (void*)ctx, pm_halted, ctx->status, (uint32_t)ctx->pc & SPU_LS_MASK,
 diff --git a/runtime/spu/tests/test_spu_neon.c b/runtime/spu/tests/test_spu_neon.c
 new file mode 100644
-index 0000000..52b5e63
+index 0000000..f86ea78
 --- /dev/null
 +++ b/runtime/spu/tests/test_spu_neon.c
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,123 @@
 +/* spu_helpers_neon.h against the lane loops of spu_helpers.h, on random values
 + * and on the ones that go wrong: zeros, denormals, infinities, NaNs, sign bits. */
 +#include "../spu_helpers.h"
@@ -5327,6 +5410,7 @@ index 0000000..52b5e63
 +        same("spu_mpyi", spu_mpyi(a, i), (spu_mpyi)(a, i), a, b, i, 0);
 +        same("spu_mpyui", spu_mpyui(a, i), (spu_mpyui)(a, i), a, b, i, 0);
 +        same("spu_mpyh", spu_mpyh(a, b), (spu_mpyh)(a, b), a, b, i, 0);
++        same("spu_selb", spu_selb(a, b, c), (spu_selb)(a, b, c), a, b, i, 0);
 +        same("spu_cg", spu_cg(a, b), (spu_cg)(a, b), a, b, i, 0);
 +        same("spu_bg", spu_bg(a, b), (spu_bg)(a, b), a, b, i, 0);
 +        same("spu_addx", spu_addx(a, b, c), (spu_addx)(a, b, c), a, b, i, 0);
