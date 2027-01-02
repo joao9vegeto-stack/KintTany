@@ -2571,7 +2571,7 @@ index a3c9a6e..51d20a7 100644
  }
  
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0c066d1..f6485ab 100644
+index 0c066d1..d6258b5 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -23,6 +23,14 @@
@@ -2589,7 +2589,19 @@ index 0c066d1..f6485ab 100644
  #ifndef _WIN32
  #include <sched.h>   /* sched_yield */
  #endif
-@@ -2572,10 +2580,10 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -1528,9 +1536,10 @@ void spu_register_stack_reset_entry(uint32_t entry, int image_id)
+ 
+ /* Also called before direct trampoline transfers: generated calls can enter
+  * a stack-switching routine without going through spu_indirect_branch. */
++unsigned spu_stack_reset_entries(void) { return s_stack_reset_count; }
+ void spu_check_stack_reset(spu_context* ctx, void (*fn)(spu_context*))
+ {
+-    if (!ctx->host_depth || !s_spu_halt_armed || ctx->policy_mode) return;
++    if (!s_stack_reset_count || !ctx->host_depth || ctx->policy_mode || !s_spu_halt_armed) return;
+     for (unsigned i = 0; i < s_stack_reset_count; ++i)
+         if (ctx->pc == s_stack_reset[i].entry &&
+             fn == spu_lookup(ctx->pc, s_stack_reset[i].image_id)) {
+@@ -2572,10 +2581,10 @@ void spu_indirect_branch(spu_context* ctx)
                      "(lr=0x%05X) -- ending the job\n",
                      ctx->image_id, ctx->pc, ctx->gpr[0]._u32[0] & SPU_LS_MASK);
              { fprintf(stderr, "      last dispatched PCs (oldest first):");
@@ -2785,7 +2797,7 @@ index 68ba3af..a056cad 100644
  #ifdef __cplusplus
  } /* extern "C" */
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index eb2767f..7aa97d2 100644
+index eb2767f..d546404 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
 @@ -8,6 +8,14 @@
@@ -2815,7 +2827,7 @@ index eb2767f..7aa97d2 100644
  /* yz_lockstep_tick now has its real body in spu_lockstep.c (milestone 2). */
  
  /* SPURS task-launch interception at a trampoline hop (milestone: SPURS kernel).
-@@ -48,20 +51,18 @@ void* volatile    g_pm_flow_ctx = 0;
+@@ -48,20 +51,30 @@ void* volatile    g_pm_flow_ctx = 0;
   * set the done bit on the pending records -- the faithful sync equivalent of
   * the completion interrupt. Env SPU_JOBDRAIN (default off while validating). */
  extern void spu_halt(spu_context*);
@@ -2843,10 +2855,22 @@ index eb2767f..7aa97d2 100644
  {
 -    t_recent[t_recent_n++ & 31] = (uint32_t)ctx->pc & SPU_LS_MASK;
 +    ctx->recent_pc[ctx->recent_n++ & 31] = (uint32_t)ctx->pc & SPU_LS_MASK;
++    /* This runs on every drained branch, so with no diagnostic asked for and
++     * nothing to do at this pc, leave before the per-switch checks below. */
++    extern unsigned spu_stack_reset_entries(void);
++    static int s_plain = -1;
++    if (s_plain < 0)
++        s_plain = !getenv("SPU_NO_LS0_END") && !getenv("SPU_EXITTRACE") && !getenv("SPU_STEPTRACE") &&
++                  !getenv("SPU_JOBDRAIN");
++    if (s_plain && (ctx->pc & SPU_LS_MASK) != 0 && g_pm_flow_ctx != (void*)ctx &&
++        (!ctx->host_depth || ctx->policy_mode || !spu_stack_reset_entries())) {
++        ctx->steps++;
++        return;
++    }
      extern void spu_check_stack_reset(spu_context*, void (*)(spu_context*));
      spu_check_stack_reset(ctx, (void (*)(spu_context*))fn);
      /* A SPURS job returning to LS 0 is finished -- its crt tail-jumps to the
-@@ -225,9 +226,9 @@ unsigned spu_sn_defer_ticks(void)
+@@ -225,9 +238,9 @@ unsigned spu_sn_defer_ticks(void)
   * until iret). */
  static void spu_irq_regs_save(spu_context* ctx)
  {
@@ -2859,7 +2883,7 @@ index eb2767f..7aa97d2 100644
  }
  
  /* Called from spu_indirect_branch on every dispatch. Restores + clears when
-@@ -238,17 +239,17 @@ static void spu_irq_regs_save(spu_context* ctx)
+@@ -238,17 +251,17 @@ static void spu_irq_regs_save(spu_context* ctx)
   * context's registers wholesale. A fresh run must never do that. */
  void spu_irq_regs_forget(spu_context* ctx)
  {
@@ -2883,7 +2907,7 @@ index eb2767f..7aa97d2 100644
                  /* The iret completed below the frame that took the interrupt:
                   * abandon the handler's host frames and resume there. */
                  spu_irq_frame* f = (spu_irq_frame*)ctx->irq_frame;
-@@ -343,16 +344,11 @@ void spu_depth_guard(spu_context* ctx)
+@@ -343,16 +356,11 @@ void spu_depth_guard(spu_context* ctx)
          s_max = e ? (uint32_t)strtoul(e, 0, 0) : 2000u;
      }
  
@@ -2904,7 +2928,7 @@ index eb2767f..7aa97d2 100644
      static int s_reported = 0;
      if (s_reported < 1) {   /* one report: five SPU threads all trip together */
          s_reported++;
-@@ -360,10 +356,10 @@ void spu_depth_guard(spu_context* ctx)
+@@ -360,10 +368,10 @@ void spu_depth_guard(spu_context* ctx)
                          " -- lifted call recursion, halting the SPU\n",
                  ctx->image_id, (uint32_t)ctx->pc & SPU_LS_MASK,
                  ctx->gpr[0]._u32[0] & SPU_LS_MASK, ctx->host_depth);
@@ -2919,7 +2943,7 @@ index eb2767f..7aa97d2 100644
          fprintf(stderr, "\n");
          fflush(stderr);
      }
-@@ -406,7 +402,7 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+@@ -406,7 +414,7 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
       * loop exits, whichever first. */
      spu_irq_frame f;
      f.prev = 0; f.depth = 0; f.image_id = 0;
@@ -2928,7 +2952,7 @@ index eb2767f..7aa97d2 100644
      for (;;) {
          while (g_spu_trampoline_fn) {
              if (g_spu_trampoline_fn == spu_indirect_branch &&
-@@ -417,7 +413,7 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+@@ -417,7 +425,7 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
              }
              void (*fn)(spu_context*) = g_spu_trampoline_fn;
              g_spu_trampoline_fn = 0;
@@ -3210,7 +3234,7 @@ index 87231df..90fb843 100644
  
  /* ---------------------------------------------------------------------------
 diff --git a/tools/ppu_lifter.py b/tools/ppu_lifter.py
-index bb148c4..02d310d 100644
+index bb148c4..a7b732b 100644
 --- a/tools/ppu_lifter.py
 +++ b/tools/ppu_lifter.py
 @@ -106,7 +106,12 @@ typedef struct ppu_context {
@@ -3263,7 +3287,7 @@ index bb148c4..02d310d 100644
  
  /* The guest timebase (mftb/mftbu): one global monotonic clock scaled to the
   * PS3's 79.8 MHz, provided by the runtime (runtime/syscalls/sys_timer.c). */
-@@ -337,9 +342,59 @@ extern "C" void ps3_indirect_call(ppu_context* ctx);
+@@ -337,9 +342,60 @@ extern "C" void ps3_indirect_call(ppu_context* ctx);
   * pointer table the recomp never fills). See --hle-stubs. */
  extern "C" void ps3_hle_call(unsigned int nid, ppu_context* ctx);
  
@@ -3279,29 +3303,30 @@ index bb148c4..02d310d 100644
 + * enabled) sends every load to the checked vm_read*. */
 +extern "C" struct ppu_vm_fast { uint32_t span, poll_ea; } g_ppu_vm_fast;
 +#define PPU_VM_FAST(e) __builtin_expect((uint32_t)((e) - 0x10000u) < g_ppu_vm_fast.span, 1)
-+/* Plain unaligned loads. memcpy would say the same, but a function with hundreds
-+ * of them keeps clang's memcpy optimiser busy for minutes. */
++/* Volatile, because another thread may be the one that changes the word: a guest
++ * loop that polls memory must load it every time round, which the out-of-line
++ * vm_read* guaranteed by being calls. */
 +typedef uint16_t ppu_u16u __attribute__((may_alias, aligned(1)));
 +typedef uint32_t ppu_u32u __attribute__((may_alias, aligned(1)));
 +typedef uint64_t ppu_u64u __attribute__((may_alias, aligned(1)));
 +static inline uint8_t ppu_ld8(uint64_t a) {
 +    const uint32_t e = (uint32_t)a;
-+    return PPU_VM_FAST(e) ? vm_base[e] : vm_read8(a);
++    return PPU_VM_FAST(e) ? *(const volatile uint8_t*)(vm_base + e) : vm_read8(a);
 +}
 +static inline uint16_t ppu_ld16(uint64_t a) {
 +    const uint32_t e = (uint32_t)a; uint16_t v;
 +    if (!PPU_VM_FAST(e)) return vm_read16(a);
-+    v = *(const ppu_u16u*)(vm_base + e); return __builtin_bswap16(v);
++    v = *(const volatile ppu_u16u*)(vm_base + e); return __builtin_bswap16(v);
 +}
 +static inline uint32_t ppu_ld32(uint64_t a) {
 +    const uint32_t e = (uint32_t)a; uint32_t v;
 +    if (!PPU_VM_FAST(e) || __builtin_expect(e == g_ppu_vm_fast.poll_ea, 0)) return vm_read32(a);
-+    v = *(const ppu_u32u*)(vm_base + e); return __builtin_bswap32(v);
++    v = *(const volatile ppu_u32u*)(vm_base + e); return __builtin_bswap32(v);
 +}
 +static inline uint64_t ppu_ld64(uint64_t a) {
 +    const uint32_t e = (uint32_t)a; uint64_t v;
 +    if (!PPU_VM_FAST(e)) return vm_read64(a);
-+    v = *(const ppu_u64u*)(vm_base + e); return __builtin_bswap64(v);
++    v = *(const volatile ppu_u64u*)(vm_base + e); return __builtin_bswap64(v);
 +}
 +#define vm_read8(a)  ppu_ld8(a)
 +#define vm_read16(a) ppu_ld16(a)
@@ -3326,7 +3351,7 @@ index bb148c4..02d310d 100644
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
   * Converts cross-fragment fallthrough chains into iterative loops. */
-@@ -678,6 +733,7 @@ class PPULifter:
+@@ -678,6 +734,7 @@ class PPULifter:
                          internal_targets.add(_c)
  
          emitted_labels: set[int] = set()
@@ -3334,7 +3359,7 @@ index bb148c4..02d310d 100644
          for insn in range_insns:
              # Label
              if insn.addr in internal_targets:
-@@ -685,6 +741,12 @@ class PPULifter:
+@@ -685,6 +742,12 @@ class PPULifter:
                  emitted_labels.add(insn.addr)
  
              c_line = self._translate(insn, func)
@@ -3347,7 +3372,7 @@ index bb148c4..02d310d 100644
              if c_line:
                  func.body_lines.append(f"    {c_line}")
  
-@@ -2318,15 +2380,7 @@ class PPULifter:
+@@ -2318,15 +2381,7 @@ class PPULifter:
              va = int(ops[1][1:])
              vb = int(ops[2][1:])
              vc = int(ops[3][1:])
