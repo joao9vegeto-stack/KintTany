@@ -51,6 +51,13 @@ jobs:
             -DCMAKE_PREFIX_PATH="$(brew --prefix sdl2)" > report/cmake-rt.log 2>&1 || { tail -40 report/cmake-rt.log; exit 1; }
           cmake --build build-rt > report/build-rt.log 2>&1 || { grep -n 'error:\|ld: ' report/build-rt.log | head -40; tail -20 report/build-rt.log; exit 1; }
           ls build-rt/smoke/lift
+          # Cada rotina NEON da SPU contra o laco de referencia, em arm64 de verdade.
+          for t in test_spu_neon test_spu_shufb; do
+            clang -O2 -w -ffp-contract=off -I ps3recomp/include -I ps3recomp/runtime/spu \
+              "ps3recomp/runtime/spu/tests/$t.c" -o "build-rt/$t"
+            "./build-rt/$t" | tee -a report/spu-neon.log
+          done
+          grep -q 'test_spu_neon: ok' report/spu-neon.log
       - name: Shaders do guest e backend Metal (sem tela)
         env: { PS3RECOMP_METAL_HEADLESS: "1" }
         run: |
@@ -130,6 +137,9 @@ jobs:
           python3 scripts/lift_spu_fragments.py --tables --offsets ../tools/m10_spu_fragments.txt --min-entries 1 \
             > ../report/lift-spu-fragments.log 2>&1 || { tail -20 ../report/lift-spu-fragments.log; exit 1; }
           grep -q 'fragment block .*: 66 fragments' ../report/lift-spu-fragments.log
+          # Registradores em variaveis locais e desvios diretos: 3x menos tempo por job.
+          python3 "$PS3RECOMP/tools/spu_optimize.py" spu/*/spu_recomp.c | tee ../report/spu-optimize.log | tail -3
+          test "$(grep -l 'SPU_XFER(' spu/*/spu_recomp.c | wc -l)" -ge 40
           # So os mnemonicos: distingue dado embutido (.word) de instrucao que falta.
           { grep -rhoE 'spu_unsupported\(0x[0-9A-Fa-f]+, "[^"]*"' spu || true; } | sed 's/.*, //' \
             | sort | uniq -c | sort -rn | tee ../report/spu-unsupported.txt | head -20
