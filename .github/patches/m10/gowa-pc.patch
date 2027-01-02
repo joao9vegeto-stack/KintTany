@@ -86,3 +86,124 @@ index adfaeb7..c150227 100644
  
      printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",
             entry, STACK_TOP);
+diff --git a/scripts/lift_spu_fragments.py b/scripts/lift_spu_fragments.py
+index f847172..e28c685 100644
+--- a/scripts/lift_spu_fragments.py
++++ b/scripts/lift_spu_fragments.py
+@@ -17,13 +17,22 @@ ps3recomp's spu_lifter (with the captured entries as function seeds), the raw
+ region bytes and a constructor that registers it with spu_pic_register()
+ appended to spu_recomp.c, and region.txt with offset, size and seed count.
+ 
++Two sources need no capture. ``--tables`` reads the directories the title keeps
++in front of a block of fragments -- entries of {u16 offset / 16, u16 size, u32
++hash}, offsets running without gaps from 0, the block itself at the next
++128-byte boundary -- and lifts every fragment of every such block. ``--offsets``
++takes a file with ELF offsets of entries, one hexadecimal number per line, as
++``--print-offsets`` writes them from a capture.
++
+ Usage example:
++    python3 scripts/lift_spu_fragments.py --tables --offsets offsets.txt
+     SPU_PIC_CAPTURE=scratch/pic.txt scripts/run.sh
+     python3 scripts/lift_spu_fragments.py scratch/pic.txt
+ """
+ import argparse
+ import os
+ from pathlib import Path
++import struct
+ import subprocess
+ import sys
+ 
+@@ -42,6 +51,44 @@ def locate(elf, blob):
+         start = i + 1
+ 
+ 
++def fragment_tables(elf):
++    """Yield (block offset, [fragment offsets], block end) for every fragment directory."""
++    n = len(elf) // 4
++    w = struct.unpack(f'>{n}I', elf[:n * 4])
++    i = 0
++    while i < n - 8:
++        k, off, starts = i, 0, []
++        while k < n - 1 and off <= 0xFFFF and w[k] >> 16 == off and w[k] & 0xFFFF and not w[k] & 15:
++            starts.append(off * 16)
++            off += (w[k] & 0xFFFF) // 16
++            k += 2
++        if len(starts) >= 16:
++            base = (k * 4 + 127) & ~127
++            yield base, [base + s for s in starts], base + off * 16
++            i = k
++        else:
++            i += 1
++
++
++def after_branches(elf, lo, hi):
++    """Offsets in [lo, hi) that follow an unconditional branch and its padding.
++
++    A function there is reached only through a pointer when nothing in the
++    region calls it, so automatic discovery misses it.
++    """
++    out = set()
++    words = struct.unpack(f'>{(hi - lo) // 4}I', elf[lo:hi])
++    for i, w in enumerate(words[:-1]):
++        if w >> 21 not in (0x1A8, 0x1AA) and w >> 23 not in (0x64, 0x60):
++            continue
++        j = i + 1
++        while j < len(words) and words[j] in (0x00200000, 0x40200000):
++            j += 1
++        if j < len(words) and words[j] and (lo + 4 * j) % 8 == 0:
++            out.add(lo + 4 * j)
++    return out
++
++
+ def lift_region(elf, lo, hi, seeds, name, out):
+     """Lift ``elf[lo:hi]`` as a position-independent SPU image.
+ 
+@@ -104,7 +151,7 @@ def main():
+     --min-entries entries or larger than a local store are skipped.
+     """
+     parser = argparse.ArgumentParser(description='Lift the SPU code fragments jobs copy to runtime-chosen local-store addresses, from SPU_PIC_CAPTURE files, as position-independent images.')
+-    parser.add_argument('captures', type=Path, nargs='+')
++    parser.add_argument('captures', type=Path, nargs='*')
+     parser.add_argument('--elf', type=Path, default=PORT / 'game' / 'GOWA.update.ELF')
+     parser.add_argument('--name', default='spu_pic')
+     parser.add_argument('--out', type=Path, default=PORT / 'spu')
+@@ -112,6 +159,9 @@ def main():
+     parser.add_argument('--gap', type=lambda x: int(x, 0), default=0x8000)
+     parser.add_argument('--min-entries', type=int, default=8)
+     parser.add_argument('--overlay', action='append', default=[], help='only entries captured with this resident overlay')
++    parser.add_argument('--offsets', type=Path, help='file with one ELF offset (hex) per line')
++    parser.add_argument('--tables', action='store_true', help="lift every fragment listed in the title's own directories")
++    parser.add_argument('--print-offsets', action='store_true', help='print the located ELF offsets and stop')
+     args = parser.parse_args()
+ 
+     elf = args.elf.read_bytes()
+@@ -125,7 +175,19 @@ def main():
+             if not hits:
+                 missing += 1
+             found.update(hits)
++    if args.print_offsets:
++        print('\n'.join(f'{o:X}' for o in sorted(found)))
++        return
++    if args.offsets:
++        found.update(int(l, 16) for l in args.offsets.read_text().split())
++    if args.tables:
++        for base, starts, end in fragment_tables(elf):
++            print(f'fragment block 0x{base:X}-0x{end:X}: {len(starts)} fragments')
++            lift_region(elf, base, end, [s - base for s in starts], f'{args.name}_{base:06X}', args.out)
++            found = {o for o in found if not base <= o < end}
+     if not found:
++        if args.tables:
++            return
+         sys.exit('no captured entry was found in the executable')
+     offsets = sorted(found)
+     clusters = [[offsets[0]]]
+@@ -143,7 +205,8 @@ def main():
+         if hi - lo > 0x3F000:
+             print(f'skipping cluster 0x{lo:X}-0x{hi:X}: larger than a local store')
+             continue
+-        lift_region(elf, lo, hi, [off - lo for off in cluster], f'{args.name}_{lo:06X}', args.out)
++        seeds = sorted(set(cluster) | after_branches(elf, lo, hi))
++        lift_region(elf, lo, hi, [off - lo for off in seeds], f'{args.name}_{lo:06X}', args.out)
+ 
+ 
+ if __name__ == '__main__':

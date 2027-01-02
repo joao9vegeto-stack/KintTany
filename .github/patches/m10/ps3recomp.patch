@@ -356,6 +356,26 @@ index bb33d2f..32eff12 100644
  /* ---------------------------------------------------------------------------
   * Poll dispatcher
   * -----------------------------------------------------------------------*/
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index 349e508..bdcd67b 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -1964,6 +1964,15 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+ #endif
+     const struct spurs_kern_lane* lane = (const struct spurs_kern_lane*)p;
+     struct SpursInst* si = lane->si;
++    /* These ARE the SPUs: the guest's frame waits for them. Without a class of
++     * their own, Apple's scheduler may keep them on efficiency cores while the
++     * thread that waits for them spins on a performance core. */
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
++    { wchar_t name[32]; const char* s = "spurs-kern-"; int n = 0;
++      for (; s[n]; n++) name[n] = (wchar_t)s[n];
++      if (lane->lane >= 10) name[n++] = (wchar_t)('0' + lane->lane / 10 % 10);
++      name[n++] = (wchar_t)('0' + lane->lane % 10); name[n] = 0;
++      SetThreadDescription(GetCurrentThread(), name); }
+     u32 pass_no = 0;
+     static volatile long s_pm_off = -1;
+     if (s_pm_off < 0) s_pm_off = getenv("PS3_NO_SPURS_PM") ? 1 : 0;
 diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
 index 28a7adc..a2bfb5d 100644
 --- a/libs/system/cellGame.c
@@ -601,7 +621,7 @@ index 0000000..1682f6c
 +
 +#endif
 diff --git a/libs/video/rsx_metal_backend.h b/libs/video/rsx_metal_backend.h
-index aee795c..e9470e7 100644
+index aee795c..3368eaa 100644
 --- a/libs/video/rsx_metal_backend.h
 +++ b/libs/video/rsx_metal_backend.h
 @@ -23,6 +23,12 @@ extern "C" {
@@ -617,7 +637,7 @@ index aee795c..e9470e7 100644
  int  rsx_metal_backend_init(u32 width, u32 height, const char* title);
  
  /* Unregister, then tear down the surface and device. Safe if init failed. */
-@@ -36,6 +42,23 @@ int  rsx_metal_backend_pump_messages(void);
+@@ -36,6 +42,25 @@ int  rsx_metal_backend_pump_messages(void);
   * RSX clear method, then hand it to the compositor. */
  void rsx_metal_backend_present(void);
  
@@ -631,6 +651,8 @@ index aee795c..e9470e7 100644
 +    u32 gpu_errors;     /* command buffers the GPU rejected           */
 +    u32 objects;        /* textures alive                             */
 +    u32 programs;        /* shader programs compiled */
++    u32 pipelines_warmed;    /* built at start from the pipelines of earlier runs */
++    u32 pipelines_warm_hits; /* ... and asked for since */
 +    u32 programs_cached; /* ... of which the MSL came from the disk cache */
 +    u32 pipelines;       /* pipelines asked for */
 +    u32 pipelines_pending; /* ... still compiling */
@@ -642,7 +664,7 @@ index aee795c..e9470e7 100644
  
  /* The clear colour most recently set via NV4097_SET_COLOR_CLEAR_VALUE, in the
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index d04b34e..c3e63a7 100644
+index d04b34e..81db332 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -60,23 +60,32 @@
@@ -711,7 +733,7 @@ index d04b34e..c3e63a7 100644
                                                         mipmapped:NO];
      td.usage       = MTLTextureUsageRenderTarget;
      td.storageMode = MTLStorageModePrivate;
-@@ -2060,12 +2081,17 @@ static u32 s_eng_obj_count;
+@@ -2060,12 +2081,27 @@ static u32 s_eng_obj_count;
  static u32 s_eng_obj_free[ENG_MAX_OBJECTS];
  static u32 s_eng_obj_free_count;
  static u8 s_eng_obj_retired[ENG_MAX_OBJECTS];
@@ -719,6 +741,14 @@ index d04b34e..c3e63a7 100644
 + * as RGBA8 because it cannot sample BC; 0 for everything else. */
 +static u8 s_eng_obj_bc[ENG_MAX_OBJECTS];
 +static int s_eng_bc_native = 1;
++
++/* Everything a pipeline is built from, and one record of the manifest. */
++typedef struct {
++    u64 vs_hash, fs_hash;
++    rsx_be_render_state rs;    /* u32 fields only */
++    u32 attributes, stride, rt_fmt, rt_count, zero;
++} EngPipeKey;
++_Static_assert(sizeof(EngPipeKey) == 16 + sizeof(rsx_be_render_state) + 20, "a manifest record has no padding");
  
  typedef struct {
      id<MTLRenderPipelineState> pso;
@@ -726,19 +756,21 @@ index d04b34e..c3e63a7 100644
      MTLCullMode cull;
      MTLWinding  winding;
 +    NSOperation* job;          /* compiling pso; nil once it was waited for */
++    EngPipeKey key;
++    u8 warmed;                 /* made from the manifest, not asked for yet */
  } EngPipeline;
  static EngPipeline s_eng_pipe[ENG_MAX_PIPES];
  static u32 s_eng_pipe_count;
-@@ -2073,7 +2099,7 @@ static u32 s_eng_pipe_count;
+@@ -2073,7 +2109,7 @@ static u32 s_eng_pipe_count;
  /* Compiled MSL functions, keyed on the HLSL the decompilers emitted: one
   * program is translated and compiled once however many pipeline variants
   * reference it. */
 -typedef struct { u64 hash; id<MTLFunction> fn; } EngFunc;
-+typedef struct { u64 hash; id<MTLFunction> fn; NSOperation* job; } EngFunc;
++typedef struct { u64 hash; id<MTLFunction> fn; NSOperation* job; int from_cache; } EngFunc;
  static EngFunc s_eng_func[ENG_MAX_FUNCS];
  static u32 s_eng_func_count;
  
-@@ -2081,14 +2107,22 @@ typedef struct { u64 key; id<MTLSamplerState> samp; } EngSampler;
+@@ -2081,14 +2117,22 @@ typedef struct { u64 key; id<MTLSamplerState> samp; } EngSampler;
  static EngSampler s_eng_samp[ENG_MAX_SAMPLERS];
  static u32 s_eng_samp_count;
  
@@ -763,7 +795,7 @@ index d04b34e..c3e63a7 100644
  typedef struct {
      EngRecKind kind;
      /* The colour targets a draw writes, A first, and how many of them; a
-@@ -2113,7 +2147,9 @@ typedef struct {
+@@ -2113,7 +2157,9 @@ typedef struct {
      u32   clear_flags;
      float clear_depth;
      u8    clear_stencil;
@@ -774,7 +806,7 @@ index d04b34e..c3e63a7 100644
  } EngRecord;
  
  static EngRecord s_eng_rec[ENG_MAX_RECORDS];
-@@ -2132,6 +2168,15 @@ static id<MTLRenderPipelineState> s_eng_blit_pso;
+@@ -2132,6 +2178,15 @@ static id<MTLRenderPipelineState> s_eng_blit_pso;
  static MTLPixelFormat             s_eng_blit_pso_fmt;
  static id<MTLRenderPipelineState> s_eng_depth_pso;
  static id<MTLSamplerState>        s_eng_point_sampler;
@@ -790,7 +822,7 @@ index d04b34e..c3e63a7 100644
  
  static NSString* const kEngHelperMSL = @
  "#include <metal_stdlib>\n"
-@@ -2152,6 +2197,50 @@ static NSString* const kEngHelperMSL = @
+@@ -2152,6 +2207,50 @@ static NSString* const kEngHelperMSL = @
  "                            depth2d<float> src [[texture(0)]],\n"
  "                            sampler s [[sampler(0)]]) {\n"
  "    return src.sample(s, i.uv);\n"
@@ -841,7 +873,7 @@ index d04b34e..c3e63a7 100644
  "}\n";
  
  static u32 eng_obj_add(id<MTLTexture> t)
-@@ -2165,6 +2254,8 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2165,6 +2264,8 @@ static u32 eng_obj_add(id<MTLTexture> t)
          slot = s_eng_obj_count++;
      }
      s_eng_obj[slot] = t;
@@ -850,7 +882,7 @@ index d04b34e..c3e63a7 100644
      return slot + 1;
  }
  
-@@ -2193,6 +2284,9 @@ static void eng_obj_release(void* user, u32 handle)
+@@ -2193,6 +2294,9 @@ static void eng_obj_release(void* user, u32 handle)
      if (!handle || handle > s_eng_obj_count || !s_eng_obj[handle - 1] ||
          s_eng_obj_retired[handle - 1]) return;
      s_eng_obj_retired[handle - 1] = 1;
@@ -860,7 +892,7 @@ index d04b34e..c3e63a7 100644
      /* Any view cut from this object stops being valid with it. */
      for (u32 i = 0; i < s_eng_view_count; i++)
          if (s_eng_view[i].surface == handle) {
-@@ -2262,6 +2356,18 @@ static int eng_init(void* user, u32 width, u32 height)
+@@ -2262,8 +2366,20 @@ static int eng_init(void* user, u32 width, u32 height)
  {
      (void)user; (void)width; (void)height;
      if (!s_dev) return -1;
@@ -877,9 +909,12 @@ index d04b34e..c3e63a7 100644
 +    fprintf(stderr, "[rsx engine/metal] DXT textures: %s\n",
 +            s_eng_bc_native ? "native BC" : "decoded to RGBA8 on upload");
      NSError* err = nil;
-     s_eng_helper_lib = [s_dev newLibraryWithSource:kEngHelperMSL options:nil error:&err];
+-    s_eng_helper_lib = [s_dev newLibraryWithSource:kEngHelperMSL options:nil error:&err];
++    s_eng_helper_lib = [s_dev newLibraryWithSource:kEngHelperMSL options:guest_compile_options() error:&err];
      if (!s_eng_helper_lib) {
-@@ -2278,15 +2384,22 @@ static int eng_init(void* user, u32 width, u32 height)
+         fprintf(stderr, "[rsx engine/metal] helper shader compile failed: %s\n",
+                 [[err localizedDescription] UTF8String]);
+@@ -2278,15 +2394,22 @@ static int eng_init(void* user, u32 width, u32 height)
      return s_eng_point_sampler ? 0 : -1;
  }
  
@@ -903,7 +938,7 @@ index d04b34e..c3e63a7 100644
      for (u32 i = 0; i < s_eng_samp_count; i++) s_eng_samp[i].samp = nil;
      s_eng_obj_count = s_eng_obj_free_count = 0;
      memset(s_eng_obj_retired, 0, sizeof s_eng_obj_retired);
-@@ -2298,6 +2411,11 @@ static void eng_shutdown(void* user)
+@@ -2298,6 +2421,11 @@ static void eng_shutdown(void* user)
      s_eng_blit_pso = nil;
      s_eng_depth_pso = nil;
      s_eng_point_sampler = nil;
@@ -915,7 +950,7 @@ index d04b34e..c3e63a7 100644
      s_eng_active = 0;
  }
  
-@@ -2314,6 +2432,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -2314,6 +2442,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
  {
      (void)user;
      if (!s_dev || !w || !h) return 0;
@@ -927,7 +962,7 @@ index d04b34e..c3e63a7 100644
      MTLTextureDescriptor* td = [MTLTextureDescriptor new];
      td.textureType      = (faces == 6) ? MTLTextureTypeCube : MTLTextureType2D;
      td.pixelFormat      = eng_pixel_format(fmt);
-@@ -2328,7 +2451,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -2328,7 +2461,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
      td.swizzle = MTLTextureSwizzleChannelsMake(
          swizzle_sel(sel[1]), swizzle_sel(sel[2]),
          swizzle_sel(sel[3]), swizzle_sel(sel[0]));
@@ -938,7 +973,7 @@ index d04b34e..c3e63a7 100644
  }
  
  static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
-@@ -2338,12 +2463,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
+@@ -2338,12 +2473,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
      (void)user; (void)rows;
      id<MTLTexture> t = eng_obj(handle);
      if (!t || !src || !row_bytes) return;
@@ -960,7 +995,7 @@ index d04b34e..c3e63a7 100644
  }
  
  static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
-@@ -2374,7 +2508,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -2374,7 +2518,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
      if (!t) return 0;
      for (u32 i = 0; i < s_eng_view_count; i++)
          if (s_eng_view[i].surface == surface && s_eng_view[i].remap == remap &&
@@ -969,7 +1004,7 @@ index d04b34e..c3e63a7 100644
              return s_eng_view[i].view;
      if (s_eng_view_count >= ENG_MAX_VIEWS) return 0;
      u8 sel[4];
-@@ -2393,10 +2527,151 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -2393,10 +2537,151 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
      s_eng_view[s_eng_view_count].remap   = remap;
      s_eng_view[s_eng_view_count].format  = rsx_format;
      s_eng_view[s_eng_view_count].view    = handle;
@@ -1121,7 +1156,7 @@ index d04b34e..c3e63a7 100644
  static u32 eng_depth_target_create(void* user, u32 w, u32 h)
  {
      (void)user;
-@@ -2438,8 +2713,14 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -2438,8 +2723,14 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
                                                             width:w height:h
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -1138,7 +1173,7 @@ index d04b34e..c3e63a7 100644
  
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
      memset(r, 0, sizeof *r);
-@@ -2451,33 +2732,128 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -2451,47 +2742,151 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
  
  /* ---- pipelines ----------------------------------------------------------- */
  
@@ -1153,7 +1188,7 @@ index d04b34e..c3e63a7 100644
 + * them. */
 +static NSOperationQueue* s_eng_compile_queue;
 +static _Atomic u32 s_eng_programs, s_eng_programs_cached, s_eng_pipes_done;
-+static u32 s_eng_pipes_asked;
++static u32 s_eng_pipes_asked, s_eng_pipes_warmed, s_eng_pipes_warm_hits;
 +static u64 s_eng_compile_wait_us;
 +
 +static void eng_compile_enqueue(NSOperation* op)
@@ -1192,7 +1227,8 @@ index d04b34e..c3e63a7 100644
 +            (unsigned long long)hash, ENG_MSL_CACHE_VERSION];
 +}
 +
-+/* HLSL -> MTLFunction, on a worker. `what` is a literal. */
++/* HLSL -> MTLFunction, on a worker. `what` is a literal. A NULL `hlsl` is a
++ * program the manifest names: it comes from the cache or not at all. */
 +static id<MTLFunction> eng_compile_program(const char* hlsl, int stage,
 +                                           const char* what, u64 hash)
 +{
@@ -1221,7 +1257,10 @@ index d04b34e..c3e63a7 100644
 +            id<MTLFunction> fn = compile_guest_function([msl UTF8String], name);
 +            if (fn) { atomic_fetch_add(&s_eng_programs_cached, 1); return fn; }
 +        }
++        if (!hlsl)            /* unusable: let a later run translate it afresh */
++            [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
 +    }
++    if (!hlsl) return nil;
 +    char* msl = malloc(sizeof s_msl);
 +    char* log = malloc(sizeof s_log);
 +    id<MTLFunction> fn = nil;
@@ -1244,23 +1283,40 @@ index d04b34e..c3e63a7 100644
      return fn;
  }
  
-+/* The slot of a program, queued for compilation the first time it is seen. */
-+static EngFunc* eng_function(const char* hlsl, int stage, const char* what)
-+{
-+    const u64 hash = fnv1a64(hlsl, (u32)strlen(hlsl), 1469598103934665603ull);
-+    for (u32 i = 0; i < s_eng_func_count; i++)
-+        if (s_eng_func[i].hash == hash) return &s_eng_func[i];
-+    if (s_eng_func_count >= ENG_MAX_FUNCS) return NULL;
-+    char* text = strdup(hlsl);
-+    if (!text) return NULL;
-+
-+    EngFunc* f = &s_eng_func[s_eng_func_count++];
+-static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
+-                               const rsx_be_render_state* rs,
+-                               const rsx_vertex_layout_plan* layout,
+-                               u32 vertex_stride, rsx_be_format rt_fmt,
+-                               u32 rt_count)
++/* The slot of a program, queued for compilation the first time it is seen.
++ * `hlsl` is NULL for a program known only from the manifest. */
++static EngFunc* eng_function(const char* hlsl, u64 hash, int stage, const char* what)
+ {
+-    (void)user;
+-    if (!s_dev || !s_guest_shaders || !vertex_stride) return 0;
+-    if (!rt_count) rt_count = 1;
+-    if (rt_count > RSX_BE_MAX_COLOR_TARGETS) rt_count = RSX_BE_MAX_COLOR_TARGETS;
++    EngFunc* f = NULL;
++    for (u32 i = 0; i < s_eng_func_count && !f; i++)
++        if (s_eng_func[i].hash == hash) f = &s_eng_func[i];
++    /* A warmed program whose cached text did not compile gets another go now
++     * that its source is here. */
++    if (f && !(hlsl && f->from_cache && [f->job isFinished] && !f->fn)) return f;
++    if (!f) {
++        if (s_eng_func_count >= ENG_MAX_FUNCS) return NULL;
++        f = &s_eng_func[s_eng_func_count];
++    }
++    char* text = hlsl ? strdup(hlsl) : NULL;
++    if (hlsl && !text) return NULL;
++    if (f == &s_eng_func[s_eng_func_count]) s_eng_func_count++;
 +    f->hash = hash;
 +    f->fn   = nil;
++    f->from_cache = !hlsl;
 +    f->job  = [NSBlockOperation blockOperationWithBlock:^{
 +        f->fn = eng_compile_program(text, stage, what, hash);
 +        free(text);
 +    }];
++    if (!hlsl) f->job.queuePriority = NSOperationQueuePriorityLow;
 +    eng_compile_enqueue(f->job);
 +    return f;
 +}
@@ -1285,22 +1341,32 @@ index d04b34e..c3e63a7 100644
 +    return p;
 +}
 +
- static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
-                                const rsx_be_render_state* rs,
-                                const rsx_vertex_layout_plan* layout,
-@@ -2489,9 +2865,9 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
-     if (!rt_count) rt_count = 1;
-     if (rt_count > RSX_BE_MAX_COLOR_TARGETS) rt_count = RSX_BE_MAX_COLOR_TARGETS;
++/* Queues a pipeline. `vs_hlsl` and `ps_hlsl` are NULL when it comes from the
++ * manifest. Returns slot + 1, or 0. */
++static u32 eng_pipeline_make(const EngPipeKey* key, const char* vs_hlsl, const char* ps_hlsl)
++{
++    const rsx_be_render_state* rs = &key->rs;
++    const u32 rt_count = key->rt_count, vertex_stride = key->stride;
++    const rsx_be_format rt_fmt = (rsx_be_format)key->rt_fmt;
      if (s_eng_pipe_count >= ENG_MAX_PIPES) return 0;
 -    id<MTLFunction> vs = eng_function(vs_hlsl, RSX_SHADER_STAGE_VERTEX, "vp");
-+    EngFunc* vs = eng_function(vs_hlsl, RSX_SHADER_STAGE_VERTEX, "vp");
++    EngFunc* vs = eng_function(vs_hlsl, key->vs_hash, RSX_SHADER_STAGE_VERTEX, "vp");
      if (!vs) return 0;
 -    id<MTLFunction> fs = eng_function(ps_hlsl, RSX_SHADER_STAGE_FRAGMENT, "fp");
-+    EngFunc* fs = eng_function(ps_hlsl, RSX_SHADER_STAGE_FRAGMENT, "fp");
++    EngFunc* fs = eng_function(ps_hlsl, key->fs_hash, RSX_SHADER_STAGE_FRAGMENT, "fp");
      if (!fs) return 0;
  
      /* Attribute index is the layout SLOT, not the guest's ATTRn number.
-@@ -2509,8 +2885,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2501,7 +2896,7 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+      * agree for the all-sixteen layout, where slot is the attribute number,
+      * which is why the vtable path above can index by either. */
+     MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+-    for (u32 slot = 0; slot < layout->count; slot++) {
++    for (u32 slot = 0; slot < key->attributes; slot++) {
+         vd.attributes[slot].format      = MTLVertexFormatFloat4;
+         vd.attributes[slot].offset      = (NSUInteger)(slot * 16u);
+         vd.attributes[slot].bufferIndex = MTL_VB_INDEX;
+@@ -2509,8 +2904,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      vd.layouts[MTL_VB_INDEX].stride = vertex_stride;
  
      MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
@@ -1309,7 +1375,7 @@ index d04b34e..c3e63a7 100644
      pd.vertexDescriptor = vd;
      pd.depthAttachmentPixelFormat   = MTL_DEPTH_FORMAT;
      pd.stencilAttachmentPixelFormat = MTL_DEPTH_FORMAT;
-@@ -2542,15 +2916,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2542,15 +2935,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
          }
      }
  
@@ -1325,7 +1391,7 @@ index d04b34e..c3e63a7 100644
      /* Depth and stencil are pipeline state in D3D12 and an encoder object in
       * Metal, so the engine's render state splits here rather than upstream. */
      MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
-@@ -2584,8 +2949,26 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2584,8 +2968,29 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      if (!ds) return 0;
  
      const u32 slot = s_eng_pipe_count++;
@@ -1334,6 +1400,8 @@ index d04b34e..c3e63a7 100644
 +    EngPipeline* pipe = &s_eng_pipe[slot];
 +    pipe->pso = nil;
 +    pipe->ds  = ds;
++    pipe->key = *key;
++    pipe->warmed = !vs_hlsl;
 +    NSBlockOperation* job = [NSBlockOperation blockOperationWithBlock:^{
 +        if (vs->fn && fs->fn) {
 +            NSError* err = nil;
@@ -1349,12 +1417,108 @@ index d04b34e..c3e63a7 100644
 +    [job addDependency:vs->job];
 +    if (fs->job != vs->job) [job addDependency:fs->job];
 +    pipe->job = job;
++    if (!vs_hlsl) job.queuePriority = NSOperationQueuePriorityLow;
 +    s_eng_pipes_asked++;
 +    eng_compile_enqueue(job);
      /* CULL_FACE FRONT=0x0404 BACK=0x0405 FRONT_AND_BACK=0x0408 (front here,
       * as in the D3D12 engine); FRONT_FACE CW=0x0900 CCW=0x0901. */
      s_eng_pipe[slot].cull = MTLCullModeNone;
-@@ -2604,6 +2987,7 @@ static void eng_pipeline_release(void* user, u32 pipeline)
+@@ -2600,10 +3005,102 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+     return slot + 1;
+ }
+ 
++/* ---- the pipelines of earlier runs ----------------------------------------
++ * Beside the cached programs, `pipelines.v<n>.bin` lists every pipeline a run
++ * asked for. The next run builds all of them while the title boots, so a level
++ * that was played once is ready before its first frame. A new pipeline is
++ * appended the moment it is asked for, and the file moves between devices: it
++ * names programs by hash and holds guest state, nothing of this GPU's. */
++static NSString* eng_manifest_path(void)
++{
++    const char* dir = getenv("PS3RECOMP_METAL_SHADER_CACHE");
++    if (!dir || !*dir) return nil;
++    return [NSString stringWithFormat:@"%s/pipelines.v%d-%u.bin", dir, ENG_MSL_CACHE_VERSION,
++            (unsigned)sizeof(EngPipeKey)];
++}
++
++static void eng_manifest_append(const EngPipeKey* key)
++{
++    NSString* path = eng_manifest_path();
++    if (!path) return;
++    FILE* f = fopen([path fileSystemRepresentation], "ab");
++    if (!f) return;
++    fwrite(key, sizeof *key, 1, f);
++    fclose(f);
++}
++
++/* Index + 1 of the pipeline a key already has, if it may be handed out. */
++static u32 eng_manifest_find(const EngPipeKey* key)
++{
++    for (u32 i = 0; i < s_eng_pipe_count; i++)
++        if (s_eng_pipe[i].warmed && !memcmp(&s_eng_pipe[i].key, key, sizeof *key)) return i + 1;
++    return 0;
++}
++
++static void eng_manifest_warm(void)
++{
++    NSString* path = eng_manifest_path();
++    NSData* d = path ? [NSData dataWithContentsOfFile:path] : nil;
++    const u32 n = (u32)([d length] / sizeof(EngPipeKey));
++    for (u32 i = 0; i < n; i++) {
++        EngPipeKey k;
++        memcpy(&k, (const u8*)[d bytes] + i * sizeof k, sizeof k);
++        /* a record cut short by a killed run shifts nothing (appends are one
++         * write), but do not trust a file the user can edit */
++        if (!k.stride || k.attributes > 16 || !k.rt_count || k.rt_count > RSX_BE_MAX_COLOR_TARGETS ||
++            k.rt_fmt > RSX_BE_FMT_R32G32B32A32F || eng_manifest_find(&k))
++            continue;
++        NSFileManager* fm = [NSFileManager defaultManager];
++        if (![fm fileExistsAtPath:eng_msl_cache_path("vp", k.vs_hash)] ||
++            ![fm fileExistsAtPath:eng_msl_cache_path("fp", k.fs_hash)])
++            continue;
++        if (eng_pipeline_make(&k, NULL, NULL)) s_eng_pipes_warmed++;
++    }
++    if (s_eng_pipes_warmed)
++        fprintf(stderr, "[rsx engine/metal] building %u pipeline(s) of earlier runs\n", s_eng_pipes_warmed);
++}
++
++static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
++                               const rsx_be_render_state* rs,
++                               const rsx_vertex_layout_plan* layout,
++                               u32 vertex_stride, rsx_be_format rt_fmt,
++                               u32 rt_count)
++{
++    (void)user;
++    if (!s_dev || !s_guest_shaders || !vertex_stride) return 0;
++    EngPipeKey key;
++    memset(&key, 0, sizeof key);
++    key.vs_hash = fnv1a64(vs_hlsl, (u32)strlen(vs_hlsl), 1469598103934665603ull);
++    key.fs_hash = fnv1a64(ps_hlsl, (u32)strlen(ps_hlsl), 1469598103934665603ull);
++    key.rs = *rs;
++    key.attributes = layout->count;
++    key.stride = vertex_stride;
++    key.rt_fmt = (u32)rt_fmt;
++    key.rt_count = !rt_count ? 1 : rt_count > RSX_BE_MAX_COLOR_TARGETS ? RSX_BE_MAX_COLOR_TARGETS : rt_count;
++
++    const u32 warm = eng_manifest_find(&key);
++    if (warm) {
++        EngPipeline* p = &s_eng_pipe[warm - 1];
++        p->warmed = 0;                                   /* handed out once */
++        if (!p->job || ![p->job isFinished] || p->pso) {
++            p->job.queuePriority = NSOperationQueuePriorityVeryHigh;
++            s_eng_pipes_warm_hits++;
++            return warm;
++        }
++    }
++    int listed = warm != 0;
++    for (u32 i = 0; i < s_eng_pipe_count && !listed; i++)
++        listed = !memcmp(&s_eng_pipe[i].key, &key, sizeof key);
++    const u32 made = eng_pipeline_make(&key, vs_hlsl, ps_hlsl);
++    if (made && !listed) eng_manifest_append(&key);
++    return made;
++}
++
+ static void eng_pipeline_release(void* user, u32 pipeline)
  {
      (void)user;
      if (pipeline && pipeline <= s_eng_pipe_count) {
@@ -1362,7 +1526,7 @@ index d04b34e..c3e63a7 100644
          s_eng_pipe[pipeline - 1].pso = nil;
          s_eng_pipe[pipeline - 1].ds  = nil;
      }
-@@ -2765,14 +3149,183 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -2765,14 +3262,183 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
      r->clear_stencil = stencil;
  }
  
@@ -1547,7 +1711,7 @@ index d04b34e..c3e63a7 100644
      [enc setRenderPipelineState:p->pso];
      [enc setDepthStencilState:p->ds];
      [enc setCullMode:p->cull];
-@@ -2780,8 +3333,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
+@@ -2780,8 +3446,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
      [enc setStencilReferenceValue:r->stencil_ref];
      MTLViewport vp = { r->vp[0], r->vp[1], r->vp[2], r->vp[3], 0.0, 1.0 };
      [enc setViewport:vp];
@@ -1557,7 +1721,7 @@ index d04b34e..c3e63a7 100644
      [enc setVertexBuffer:stage offset:r->vb_off atIndex:MTL_VB_INDEX];
      if (r->vs_cb_bytes) [enc setVertexBuffer:stage offset:r->vs_cb_off atIndex:0];
      if (r->ps_cb_bytes) [enc setFragmentBuffer:stage offset:r->ps_cb_off atIndex:1];
-@@ -2830,6 +3382,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2830,6 +3495,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
  {
      u32 i = 0;
      while (i < s_eng_rec_count) {
@@ -1572,7 +1736,7 @@ index d04b34e..c3e63a7 100644
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
              const EngRecord* r = &s_eng_rec[i++];
              id<MTLTexture> src = eng_obj(r->depth);
-@@ -2860,11 +3420,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2860,11 +3533,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -1591,7 +1755,7 @@ index d04b34e..c3e63a7 100644
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
                  if (k == n_cc) {
                      if (n_cc == RSX_BE_MAX_COLOR_TARGETS) break;
-@@ -2921,6 +3486,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2921,6 +3599,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              tex[attach++] = t;
          }
          id<MTLTexture> zbuf = eng_obj(depth);
@@ -1617,7 +1781,7 @@ index d04b34e..c3e63a7 100644
          if (!attach && !zbuf) { if (i < s_eng_rec_count && s_eng_rec[i].kind == ENG_REC_DRAW) i++; continue; }
          /* A pipeline always declares the depth attachment, so a draw pass
           * always has to have one; the display's shared buffer is the fallback
-@@ -3032,18 +3616,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3032,18 +3729,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
      @autoreleasepool {
          id<CAMetalDrawable> drawable = nil;
          id<MTLTexture> dst = nil;
@@ -1645,7 +1809,7 @@ index d04b34e..c3e63a7 100644
              }
          }
  
-@@ -3063,8 +3652,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3063,8 +3765,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }];
              [cb commit];
          } else {
@@ -1661,7 +1825,7 @@ index d04b34e..c3e63a7 100644
          }
  
          if (s_eng_dropped) {
-@@ -3085,7 +3681,20 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3085,7 +3794,20 @@ static void eng_dump_frame(id<MTLTexture> src)
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
      static unsigned frame;
@@ -1683,7 +1847,7 @@ index d04b34e..c3e63a7 100644
      if ([src pixelFormat] != MTLPixelFormatRGBA8Unorm &&
          [src pixelFormat] != MTLPixelFormatBGRA8Unorm) return;
      size_t w = [src width], h = [src height];
-@@ -3103,13 +3712,16 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3103,13 +3825,16 @@ static void eng_dump_frame(id<MTLTexture> src)
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
          int bgra = [src pixelFormat] == MTLPixelFormatBGRA8Unorm;
@@ -1701,7 +1865,7 @@ index d04b34e..c3e63a7 100644
      }
      free(rgba);
  }
-@@ -3134,6 +3746,46 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -3134,6 +3859,48 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
       fromRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0];
  }
  
@@ -1739,6 +1903,8 @@ index d04b34e..c3e63a7 100644
 +    *out = s_eng_stats;
 +    out->objects = s_eng_obj_count - s_eng_obj_free_count;
 +    out->programs          = atomic_load(&s_eng_programs);
++    out->pipelines_warmed    = s_eng_pipes_warmed;
++    out->pipelines_warm_hits = s_eng_pipes_warm_hits;
 +    out->programs_cached   = atomic_load(&s_eng_programs_cached);
 +    out->pipelines_pending = s_eng_pipes_asked - atomic_load(&s_eng_pipes_done);
 +    out->pipelines         = s_eng_pipes_asked;
@@ -1748,7 +1914,7 @@ index d04b34e..c3e63a7 100644
  static const rsx_draw_backend s_engine_backend = {
      .user                 = NULL,
      .init                 = eng_init,
-@@ -3164,10 +3816,49 @@ static const rsx_draw_backend s_engine_backend = {
+@@ -3164,10 +3931,49 @@ static const rsx_draw_backend s_engine_backend = {
      .clear_depth_stencil  = eng_clear_depth_stencil,
      .present              = eng_present,
      .readback             = eng_readback,
@@ -1798,7 +1964,7 @@ index d04b34e..c3e63a7 100644
  int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  {
      @autoreleasepool {
-@@ -3190,8 +3881,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -3190,8 +3996,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -1821,7 +1987,15 @@ index d04b34e..c3e63a7 100644
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3430,7 +4133,10 @@ void rsx_metal_backend_present(void)
+@@ -3248,6 +4066,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+         if (rsx_draw_engine_enabled() &&
+             rsx_draw_engine_init(s_width, s_height) == 0) {
+             s_eng_active = 1;
++            eng_manifest_warm();
+         } else {
+             rsx_set_backend(&s_backend_vtable);
+         }
+@@ -3430,7 +4249,10 @@ void rsx_metal_backend_present(void)
          } else {
              dispatch_semaphore_t sem = s_inflight;
              [cb addCompletedHandler:^(id<MTLCommandBuffer> _unused) {
@@ -1866,12 +2040,30 @@ index d2715f2..d1d255a 100644
      spvc_compiler_options_set_bool(opt, SPVC_COMPILER_OPTION_MSL_ENABLE_DECORATION_BINDING, SPVC_TRUE);
      if (spvc_compiler_install_compiler_options(comp, opt) != SPVC_SUCCESS) {
          put_log(log, log_size, "MSL options install", spvc_context_get_last_error_string(ctx));
+diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
+index d8add35..a04bbd9 100644
+--- a/libs/video/rsx_vulkan_backend.c
++++ b/libs/video/rsx_vulkan_backend.c
+@@ -4539,7 +4539,12 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+                              0, 1, &set, 0, NULL);
+     VkDeviceSize off = v_off;
+     pvkCmdBindVertexBuffers(s_vk.cmd, 0, 1, &s_vb.ring.buf, &off);
+-    if (ibytes) {
++    /* PS3RECOMP_VK_SKIP_DRAWS=1: do all the CPU work but record no draw, to
++     * measure the CPU side of a frame on a machine without a GPU. */
++    static int s_skip_draws = -1;
++    if (s_skip_draws < 0) s_skip_draws = getenv("PS3RECOMP_VK_SKIP_DRAWS") != NULL;
++    if (s_skip_draws) {
++    } else if (ibytes) {
+         pvkCmdBindIndexBuffer(s_vk.cmd, s_vb.ring.buf, i_off, VK_INDEX_TYPE_UINT32);
+         pvkCmdDrawIndexed(s_vk.cmd, index_count, 1, 0, 0, 0);
+     } else {
 diff --git a/libs/video/tests/test_metal_engine_ops.m b/libs/video/tests/test_metal_engine_ops.m
 new file mode 100644
-index 0000000..4925e04
+index 0000000..c7de516
 --- /dev/null
 +++ b/libs/video/tests/test_metal_engine_ops.m
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,250 @@
 +/* The draw engine's target operations on a real Metal device: partial clears,
 + * clears of differently sized targets in one run, copies, guest writes, and a
 + * target read as another format, against rsx_texture_decode() over the bytes
@@ -1967,6 +2159,22 @@ index 0000000..4925e04
 +        CHECK(s_translated == PIPES + 3 + run * 2, "only the broken ones are translated again");
 +        s_eng_func_count = 0;           /* what a new process starts with */
 +    }
++    /* A third process builds the whole list before anything is asked for. */
++    const u32 asked = st.pipelines;
++    s_eng_pipe_count = 0;
++    eng_manifest_warm();
++    eng_compile_drain();
++    rsx_metal_backend_engine_stats(&st);
++    CHECK(st.pipelines_warmed == PIPES, "%u pipelines warmed, want %u", st.pipelines_warmed, PIPES);
++    const u32 translated = s_translated;
++    ask_for_pipelines(h);
++    for (u32 i = 0; i < PIPES; i++)
++        CHECK(h[i] && eng_pipeline_ready(h[i])->pso, "warm run: pipeline %u missing", i);
++    rsx_metal_backend_engine_stats(&st);
++    printf("pipelines, warm run: %u warmed, %u handed out, %u asked before\n",
++           st.pipelines_warmed, st.pipelines_warm_hits, asked);
++    CHECK(st.pipelines_warm_hits == PIPES, "%u warm hits", st.pipelines_warm_hits);
++    CHECK(s_translated == translated + 2, "a warm run translates only the broken programs");
 +    unsetenv("PS3RECOMP_METAL_SHADER_CACHE");
 +    [[NSFileManager defaultManager] removeItemAtPath:@(dir) error:NULL];
 +}
@@ -2150,6 +2358,32 @@ index 11a7480..28fef0c 100644
      if (name != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), name);
      if (kr != KERN_SUCCESS) return 0;             /* nothing at or above it */
      if ((uintptr_t)a > addr) { *next = (uintptr_t)a; return 0; }
+diff --git a/runtime/ppu/ppu_context.h b/runtime/ppu/ppu_context.h
+index cf7f206..771fae4 100644
+--- a/runtime/ppu/ppu_context.h
++++ b/runtime/ppu/ppu_context.h
+@@ -95,8 +95,21 @@ typedef struct ppu_context {
+     uint64_t reserve_value;
+     int      reserve_valid;
+ 
++    /* Pending cross-fragment transfer; NULL when none (g_trampoline_fn in
++     * lifted code). In the context rather than in thread-local storage: every
++     * guest call checks it, and on Mach-O a __thread access is a call. */
++    void   (*trampoline_fn)(void*);
++    /* Passes through a guest busy-wait (ppu_spin_hint). */
++    uint32_t spin_hints;
++
+ } ppu_context;
+ 
++/* As the lifter spells it; every user has the context in scope as `ctx`. */
++#ifndef g_trampoline_fn
++#  define g_trampoline_fn (ctx->trampoline_fn)
++#endif
++
++
+ /* ---------------------------------------------------------------------------
+  * Initialization
+  * -----------------------------------------------------------------------*/
 diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
 index a8fcc8c..cc1f4f4 100644
 --- a/runtime/ppu/ppu_fs.cpp
@@ -2178,6 +2412,721 @@ index a8fcc8c..cc1f4f4 100644
  }
  
  /* ---- fd / dir handle tables ---- */
+diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
+index a3c9a6e..51d20a7 100644
+--- a/runtime/ppu/ppu_loader.cpp
++++ b/runtime/ppu/ppu_loader.cpp
+@@ -1539,6 +1539,40 @@ static inline void ppu_null_read_report(uint32_t a, int width, void* ra)
+     fflush(stderr);
+ }
+ 
++/* See PPU_VM_FAST in tools/ppu_lifter.py: what the inline loads and the store
++ * fast path below may touch without any of the checks in this file. The hooks a
++ * plain load or store can trigger are page 0, the raw SPU window and the GCM
++ * reference register, all outside it; everything else here is a diagnostic, and
++ * asking for one keeps the span at 0. */
++extern uint32_t g_barrier_sync_watch;
++struct ppu_vm_fast { uint32_t span, poll_ea; } g_ppu_vm_fast = { 0, 0 };
++static void ppu_vm_fast_init(void)
++{
++    static int s_done;
++    if (__builtin_expect(s_done, 1)) return;
++    s_done = 1;
++    static const char* const diag[] = {
++        "PPU_VM_SLOW", "PPU_RWATCH", "PPU_FORCE_READ_ADDR", "PPU_HOTMAP", "YDKJ_RWATCH", "PPU_RVAL",
++        "PPU_WVAL", "PPU_WWATCH", "PPU_SPINBT", "PPU_RVAL64", "PT" };
++    for (size_t i = 0; i < sizeof diag / sizeof *diag; i++)
++        if (getenv(diag[i])) return;
++    uint32_t top = ppu_vm_size && ppu_vm_size < SPU_RAW_BASE ? ppu_vm_size : SPU_RAW_BASE;
++    if (top <= 0x10000u + 16u) return;
++    g_ppu_vm_fast.poll_ea = VM_HLE_INJECT_BASE + 0x2008u;
++    __atomic_store_n(&g_ppu_vm_fast.span, top - 0x10000u - 16u, __ATOMIC_RELEASE);
++}
++extern unsigned char g_spu_coh_bitmap[];
++extern int g_spu_coh_armed;
++/* A store with no side effect: inside the span, on a line no SPU has reserved
++ * (spu_coh_is_reserved, inline), with no write watch armed. */
++static inline int ppu_vm_fast_store(uint32_t a)
++{
++    if (__builtin_expect((uint32_t)(a - 0x10000u) >= g_ppu_vm_fast.span, 0)) return 0;
++    if (__builtin_expect(g_barrier_sync_watch != 0, 0)) return 0;
++    const uint32_t line = a >> 7;
++    return !(g_spu_coh_armed && ((g_spu_coh_bitmap[line >> 3] >> (line & 7)) & 1u));
++}
++
+ uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap((uint32_t)a,1);
+     if ((uint32_t)a < 0x10000u) ppu_null_read_report((uint32_t)a, 1, __builtin_return_address(0));
+ #ifdef VM_SAMPLE_READS
+@@ -1579,7 +1613,11 @@ uint16_t vm_read16(uint64_t a) { if (vm_oob((uint32_t)a,2)) return 0; ppu_rwatch
+     { static PPU_THREAD_LOCAL uint32_t last=0xFFFFFFFFu; static PPU_THREAD_LOCAL uint32_t n=0;
+       if ((uint32_t)a==last) { if (++n==200000) { fprintf(stderr, "[HOTREAD16] spinning on 0x%08X\n", (uint32_t)a); n=0; } } else { last=(uint32_t)a; n=0; } }
+     return __builtin_bswap16(v); }
+-uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch_hit((uint32_t)a, 4, __builtin_return_address(0));
++uint32_t vm_read32(uint64_t a) {
++    ppu_vm_fast_init();
++    if ((uint32_t)((uint32_t)a - 0x10000u) < g_ppu_vm_fast.span && (uint32_t)a != g_ppu_vm_fast.poll_ea) {
++        uint32_t f; memcpy(&f, vm_base + (uint32_t)a, 4); return __builtin_bswap32(f); }
++    if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch_hit((uint32_t)a, 4, __builtin_return_address(0));
+     if ((uint32_t)a < 0x10000u) ppu_null_read_report((uint32_t)a, 4, __builtin_return_address(0));
+     /* Raw SPU problem state: reading the outbound mailbox POPS it, so that one
+      * cannot be served out of memory. Everything else in the window the SPU
+@@ -1879,7 +1917,8 @@ extern "C" void ppu_ww_note_atomic(uint32_t ea, uint32_t val, int width, void* r
+ {
+     barrier_watch_hit(ea, val, width, ra);
+ }
+-void vm_write8 (uint64_t a, uint8_t  v) { barrier_watch_hit((uint32_t)a, v, 1, __builtin_return_address(0)); if (vm_oob((uint32_t)a,1) || vm_null_store((uint32_t)a, v, 1, __builtin_return_address(0))) return;
++void vm_write8 (uint64_t a, uint8_t  v) { if (ppu_vm_fast_store((uint32_t)a)) { vm_base[(uint32_t)a] = v; return; }
++    barrier_watch_hit((uint32_t)a, v, 1, __builtin_return_address(0)); if (vm_oob((uint32_t)a,1) || vm_null_store((uint32_t)a, v, 1, __builtin_return_address(0))) return;
+ #ifdef _WIN32
+     /* PT detector: does this byte-write turn its word into the hunted truncated value? */
+     { if(g_pt_val==-2){const char*e=getenv("PT"); g_pt_val=e?(int64_t)strtoul(e,0,16):-1;}
+@@ -1889,9 +1928,11 @@ void vm_write8 (uint64_t a, uint8_t  v) { barrier_watch_hit((uint32_t)a, v, 1, _
+         else if(((uint32_t)a&3)==0 && v!=0) pt_restore(wa); /* MSB byte set non-zero = restored */ } }
+ #endif
+     VM_WRITE_COH(a, &v, 1); }
+-void vm_write16(uint64_t a, uint16_t v) { barrier_watch_hit((uint32_t)a, v, 2, __builtin_return_address(0)); if (vm_oob((uint32_t)a,2) || vm_null_store((uint32_t)a, v, 2, __builtin_return_address(0))) return;
++void vm_write16(uint64_t a, uint16_t v) { if (ppu_vm_fast_store((uint32_t)a)) { v = __builtin_bswap16(v); memcpy(vm_base + (uint32_t)a, &v, 2); return; }
++    barrier_watch_hit((uint32_t)a, v, 2, __builtin_return_address(0)); if (vm_oob((uint32_t)a,2) || vm_null_store((uint32_t)a, v, 2, __builtin_return_address(0))) return;
+     v = __builtin_bswap16(v); VM_WRITE_COH(a, &v, 2); }
+-void vm_write32(uint64_t a, uint32_t v) { barrier_watch_hit((uint32_t)a, v, 4, __builtin_return_address(0)); if (vm_oob((uint32_t)a,4) || vm_null_store((uint32_t)a, v, 4, __builtin_return_address(0))) return;
++void vm_write32(uint64_t a, uint32_t v) { if (ppu_vm_fast_store((uint32_t)a)) { v = __builtin_bswap32(v); memcpy(vm_base + (uint32_t)a, &v, 4); return; }
++    barrier_watch_hit((uint32_t)a, v, 4, __builtin_return_address(0)); if (vm_oob((uint32_t)a,4) || vm_null_store((uint32_t)a, v, 4, __builtin_return_address(0))) return;
+ #ifdef _WIN32
+     /* PT restore: a full-word store of a valid pointer (high byte set) to a
+      * previously-truncated slot clears the record (that truncation was transient). */
+@@ -1904,6 +1945,7 @@ void vm_write32(uint64_t a, uint32_t v) { barrier_watch_hit((uint32_t)a, v, 4, _
+        * are guest memory and the PPU reads most of them straight back. */
+       if (spu_raw_is_reg((uint32_t)a)) spu_raw_reg_store((uint32_t)a, _v, 4); } }
+ void vm_write64(uint64_t a, uint64_t v) {
++    if (ppu_vm_fast_store((uint32_t)a)) { v = __builtin_bswap64(v); memcpy(vm_base + (uint32_t)a, &v, 8); return; }
+     /* PPU_WWATCH covers the 64-bit store too. It did not, which made the watch
+      * blind to exactly the code that matters most for it: every bignum and
+      * every 64-bit struct field is written with std, so a watch on one would
+@@ -1944,7 +1986,27 @@ void flow_lookup_alloc(unsigned int p) {
+ }
+ 
+ /* Cross-fragment trampoline pointer (matches the lifted header's TLS decl). */
+-extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*) = nullptr;
++/* A guest busy-wait went round again (sixteen nops inside a polling loop). The
++ * main thread of God of War: Ascension spends most of a frame in one, waiting
++ * for SPU jobs, and on a phone that is one of the two fast cores burnt while
++ * the jobs it waits for want it. Spin briefly for the short waits, then give
++ * the core back for a few tens of microseconds at a time.
++ * PPU_SPIN_SLEEP_US=0 keeps the pure spin. */
++extern "C" void ppu_spin_hint(ppu_context* ctx)
++{
++    static int s_us = -1;
++    if (s_us < 0) { const char* e = getenv("PPU_SPIN_SLEEP_US"); s_us = e ? atoi(e) : 20; }
++    if (!s_us || (++ctx->spin_hints & 7u)) {
++        for (int i = 0; i < 16; i++) YieldProcessor();
++        return;
++    }
++#ifdef _WIN32
++    SwitchToThread();
++#else
++    struct timespec ts = { 0, (long)s_us * 1000L };
++    nanosleep(&ts, NULL);
++#endif
++}
+ 
+ /* Per-thread active guest context, for the crash handler to report the guest PC
+  * (ctx->pc, updated by lifted code at block boundaries) of a host AV. */
+@@ -3654,7 +3716,7 @@ extern "C" uint64_t ppu_guest_call(uint32_t opd_addr,
+ #endif
+     g_active_ctx = &ctx;
+     fn(&ctx);
+-    while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(&ctx); }
++    while (ctx.trampoline_fn) { void (*tf)(void*) = ctx.trampoline_fn; ctx.trampoline_fn = 0; tf(&ctx); }
+     g_active_ctx = saved_active;
+     return ctx.gpr[3];
+ }
+@@ -3694,7 +3756,7 @@ extern "C" uint64_t ppu_guest_call_ct(uint32_t code, uint32_t toc,
+ #endif
+     g_active_ctx = &ctx;
+     fn(&ctx);
+-    while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(&ctx); }
++    while (ctx.trampoline_fn) { void (*tf)(void*) = ctx.trampoline_fn; ctx.trampoline_fn = 0; tf(&ctx); }
+     g_active_ctx = saved_active;
+     return ctx.gpr[3];
+ }
+@@ -3833,7 +3895,7 @@ extern "C" int ppu_run(uint32_t entry_opd, uint32_t stack_top)
+     g_active_ctx = &ctx;
+     ppu_resv_register(&ctx);   /* main/entry thread: join the reservation set too */
+     fn(&ctx);
+-    while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(&ctx); }
++    while (ctx.trampoline_fn) { void (*tf)(void*) = ctx.trampoline_fn; ctx.trampoline_fn = 0; tf(&ctx); }
+     return 0;
+ }
+ 
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 0c066d1..f6485ab 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -23,6 +23,14 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <setjmp.h>
++#if defined(__APPLE__)
++/* Darwin's setjmp saves the signal mask, two system calls each time. Nothing
++ * here changes the mask, and this runs for every SPU job and interrupt. */
++#undef setjmp
++#undef longjmp
++#define setjmp(e)     _setjmp(e)
++#define longjmp(e, v) _longjmp((e), (v))
++#endif
+ #ifndef _WIN32
+ #include <sched.h>   /* sched_yield */
+ #endif
+@@ -2572,10 +2580,10 @@ void spu_indirect_branch(spu_context* ctx)
+                     "(lr=0x%05X) -- ending the job\n",
+                     ctx->image_id, ctx->pc, ctx->gpr[0]._u32[0] & SPU_LS_MASK);
+             { fprintf(stderr, "      last dispatched PCs (oldest first):");
+-              for (unsigned q = 0; q < 8; q++) {
+-                  unsigned idx = (g_spu_pch_n + q) & 7u;
+-                  if (g_spu_pch_n > q || g_spu_pch[idx]) fprintf(stderr, " 0x%05X", g_spu_pch[idx]);
+-              }
++              extern unsigned spu_recent_pcs(const spu_context*, uint32_t*, unsigned);
++              uint32_t recent[8];
++              const unsigned n = spu_recent_pcs(ctx, recent, 8);
++              for (unsigned q = 0; q < n; q++) fprintf(stderr, " 0x%05X", recent[q]);
+               fprintf(stderr, "%c", 10); }
+             /* Is there real code at the target, or is the pc garbage? Eight
+              * words at the target and at the return address separate "the lift
+diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
+index 0580983..01f18d2 100644
+--- a/runtime/spu/spu_coherency.c
++++ b/runtime/spu/spu_coherency.c
+@@ -57,9 +57,31 @@ void spu_lockline_lock(void)
+ void spu_lockline_unlock(void) { _InterlockedExchange(&g_lockline, 0); }
+ #else
+ #include <stdatomic.h>
+-static atomic_flag g_lockline = ATOMIC_FLAG_INIT;
+-void spu_lockline_lock(void)   { while (atomic_flag_test_and_set_explicit(&g_lockline, memory_order_acquire)) { } }
+-void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_order_release); }
++#include <sched.h>
++/* On a line of its own, so that holders do not slow down the neighbours. */
++static struct { _Alignas(128) atomic_int held; char pad[124]; } g_lockline;
++static inline void lockline_pause(void)
++{
++#if defined(__aarch64__)
++    __asm__ __volatile__("isb");
++#elif defined(__x86_64__) || defined(__i386__)
++    __builtin_ia32_pause();
++#endif
++}
++/* Same shape as the MSVC version above, for the same reason: the bare exchange
++ * loop kept pulling the line away from the holder. The yield matters more here:
++ * a holder can be preempted or sit on an efficiency core. */
++void spu_lockline_lock(void)
++{
++    unsigned spins = 0;
++    while (atomic_exchange_explicit(&g_lockline.held, 1, memory_order_acquire)) {
++        do {
++            lockline_pause();
++            if (++spins >= 256) { spins = 0; sched_yield(); }
++        } while (atomic_load_explicit(&g_lockline.held, memory_order_relaxed));
++    }
++}
++void spu_lockline_unlock(void) { atomic_store_explicit(&g_lockline.held, 0, memory_order_release); }
+ #endif
+ 
+ /* ===========================================================================
+@@ -78,14 +100,14 @@ void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_
+ #define SPU_COH_LINES       (1u << (32 - SPU_COH_LINE_SHIFT))   /* 2^25 lines */
+ #define SPU_COH_BITMAP_SZ   (SPU_COH_LINES / 8)                 /* 4 MiB */
+ 
+-static unsigned char s_coh_bitmap[SPU_COH_BITMAP_SZ];
++unsigned char g_spu_coh_bitmap[SPU_COH_BITMAP_SZ];   /* read inline by the PPU store fast path */
+ 
+ /* Zero until the first GETLLAR anywhere. Keeps the PPU fast path off the
+  * bitmap entirely for a title that runs no SPU code, and keeps every existing
+  * test that stores through vm_write* paying one compare against a hot global.
+  * Written once, under the lock; read unlocked, where a stale zero costs at most
+  * one missed event on the very first reservation of the run. */
+-static int s_coh_armed;
++int g_spu_coh_armed;
+ 
+ #define SPU_COH_MAX_CTX 256
+ static spu_context* s_coh_ctxs[SPU_COH_MAX_CTX];
+@@ -115,8 +137,8 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+ {
+     { static int inited; if (!inited) { inited = 1; spu_line_trace_init(); } }
+     uint32_t line = ea >> SPU_COH_LINE_SHIFT;
+-    s_coh_bitmap[line >> 3] |= (unsigned char)(1u << (line & 7));
+-    s_coh_armed = 1;
++    g_spu_coh_bitmap[line >> 3] |= (unsigned char)(1u << (line & 7));
++    g_spu_coh_armed = 1;
+ 
+     if (!ctx) return;
+     int free_i = -1;
+@@ -186,9 +208,9 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+ 
+ int spu_coh_is_reserved(uint32_t addr)
+ {
+-    if (!s_coh_armed) return 0;
++    if (!g_spu_coh_armed) return 0;
+     uint32_t line = addr >> SPU_COH_LINE_SHIFT;
+-    return (s_coh_bitmap[line >> 3] >> (line & 7)) & 1u;
++    return (g_spu_coh_bitmap[line >> 3] >> (line & 7)) & 1u;
+ }
+ 
+ /* A DMA PUT is issued BY an SPU, and hardware does not take that SPU's own
+@@ -253,8 +275,8 @@ void spu_line_trace_init(void)
+         if (end == e) break;
+         g_spu_line_trace_eas[g_spu_line_trace_n++] = v;
+         const uint32_t line = v >> SPU_COH_LINE_SHIFT;
+-        s_coh_bitmap[line >> 3] |= (unsigned char)(1u << (line & 7));
+-        s_coh_armed = 1;
++        g_spu_coh_bitmap[line >> 3] |= (unsigned char)(1u << (line & 7));
++        g_spu_coh_armed = 1;
+         e = *end == ',' ? end + 1 : end;
+     }
+     g_spu_line_trace_ea = g_spu_line_trace_n ? g_spu_line_trace_eas[0] : 0u;
+diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
+index 68ba3af..a056cad 100644
+--- a/runtime/spu/spu_context.h
++++ b/runtime/spu/spu_context.h
+@@ -391,6 +391,16 @@ typedef struct spu_context {
+      * and died in its own assert (the song-freeze). */
+     uint32_t drain_ret_pc;
+     uint32_t pic_base;
++
++    /* Pending cross-function transfer target; NULL when none. It was a
++     * __thread global. Every branch of lifted code reads or writes it, and on
++     * Mach-O each __thread access is an indirect call (_tlv_get_addr), which
++     * made it one of the hottest things in an iOS build. A context is pinned
++     * to one host thread, so the context is the same scope. */
++    void (*trampoline_fn)(struct spu_context*);
++    /* The last transfer targets, for the post-mortem reports. */
++    uint32_t recent_pc[32];
++    uint32_t recent_n;
+ } spu_context;
+ 
+ #define SPU_PIC(ctx, a) (((ctx)->pic_base + (uint32_t)(a)) & SPU_LS_MASK)
+@@ -774,15 +784,9 @@ static inline int spu_channel_has_data(const spu_channel* ch)
+  * function in the active image and runs it. Referenced by SPU_RET/SPU_DRAIN. */
+ void spu_indirect_branch(spu_context* ctx);
+ 
+-/* Pending cross-function transfer target; NULL when none. Thread-local: each
+- * spu_context is pinned to one host thread for its lifetime. */
+-extern SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
+-
+-/* Ring of the last PCs this SPU thread executed, for the unlifted-branch
+- * report. The dispatcher records indirect branches; SPU_DRAIN records every
+- * trampoline hop, which is the one that actually precedes a bad branch. */
+-extern SPU_THREAD_LOCAL uint32_t g_spu_pch[8];
+-extern SPU_THREAD_LOCAL unsigned g_spu_pch_n;
++/* The pending transfer, spelled the way the lifter emits it. Every user has the
++ * context in scope as `ctx`; see spu_context::trampoline_fn. */
++#define g_spu_trampoline_fn (ctx->trampoline_fn)
+ 
+ /* Central per-transfer hooks (stubbed in spu_drain.c until their milestones). */
+ void yz_lockstep_tick(spu_context* ctx);             /* round-robin token gate */
+@@ -860,7 +864,7 @@ static inline void spu_pchist_tick(const spu_context* ctx)
+  * none remain. The one central hook site for the faithful execution model. */
+ #define SPU_DRAIN(ctx) do {                                    \
+         spu_depth_guard(ctx);                                  \
+-        while (g_spu_trampoline_fn) {                           \
++        while ((ctx)->trampoline_fn) {                           \
+             /* SPU_TAILRET=1: a pending transfer whose target equals the   \
+              * link register IS a return. SPU_RET only recognises `bi $r0`;\
+              * code returning through another register (`bi $r6`, r6 = the \
+@@ -871,19 +875,17 @@ static inline void spu_pchist_tick(const spu_context* ctx)
+             if (spu_tailret_enabled() && (ctx)->host_depth > 0 &&          \
+                 (((uint32_t)(ctx)->pc & SPU_LS_MASK) ==                    \
+                  ((ctx)->gpr[0]._u32[0] & SPU_LS_MASK))) {                 \
+-                g_spu_trampoline_fn = 0;                                   \
++                (ctx)->trampoline_fn = 0;                                   \
+                 break;                                                     \
+             }                                                              \
+-            void (*_tf)(spu_context*) = g_spu_trampoline_fn;    \
+-            g_spu_trampoline_fn = 0;                            \
++            void (*_tf)(spu_context*) = (ctx)->trampoline_fn;    \
++            (ctx)->trampoline_fn = 0;                            \
+             yz_lockstep_tick(ctx);                             \
+             spu_task_launch_check((ctx), (void*)_tf);          \
+             if ((ctx)->int_enable &&                            \
+                 ((ctx)->event_status & (ctx)->event_mask))      \
+                 _tf = spu_take_interrupt((ctx), _tf);          \
+             spu_pchist_tick(ctx);                              \
+-            g_spu_pch[g_spu_pch_n++ & 7u] =                    \
+-                (uint32_t)((ctx)->pc & SPU_LS_MASK);           \
+             _tf(ctx);                                          \
+         }                                                      \
+     } while (0)
+@@ -895,7 +897,7 @@ static inline void spu_pchist_tick(const spu_context* ctx)
+ #define SPU_RET(ctx) do {                                      \
+         (ctx)->pc = (ctx)->gpr[0]._u32[0];                     \
+         if ((ctx)->host_depth == 0)                            \
+-            g_spu_trampoline_fn = spu_indirect_branch;         \
++            (ctx)->trampoline_fn = spu_indirect_branch;         \
+         return;                                                \
+     } while (0)
+ 
+@@ -905,7 +907,7 @@ static inline void spu_pchist_tick(const spu_context* ctx)
+  * the guest is going, and spu_drain_call's return-address check can then
+  * never match -- it restarts dispatch from r0's stale value instead. Same
+  * host-frame return as SPU_RET, publishing the register actually branched. */
+-#define SPU_RET_REG(ctx, n) do {                                       (ctx)->pc = (ctx)->gpr[n]._u32[0];                             if ((ctx)->host_depth == 0)                                        g_spu_trampoline_fn = spu_indirect_branch;                 return;                                                    } while (0)
++#define SPU_RET_REG(ctx, n) do {                                       (ctx)->pc = (ctx)->gpr[n]._u32[0];                             if ((ctx)->host_depth == 0)                                        (ctx)->trampoline_fn = spu_indirect_branch;                 return;                                                    } while (0)
+ 
+ #ifdef __cplusplus
+ } /* extern "C" */
+diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
+index eb2767f..7aa97d2 100644
+--- a/runtime/spu/spu_drain.c
++++ b/runtime/spu/spu_drain.c
+@@ -8,6 +8,14 @@
+ #include "spu_context.h"
+ #include "../../include/ps3emu/log_first.h"
+ #include <setjmp.h>
++#if defined(__APPLE__)
++/* Darwin's setjmp saves the signal mask, two system calls each time. Nothing
++ * here changes the mask, and this runs for every SPU job and interrupt. */
++#undef setjmp
++#undef longjmp
++#define setjmp(e)     _setjmp(e)
++#define longjmp(e, v) _longjmp((e), (v))
++#endif
+ extern int g_spu_wws_pm_image;
+ 
+ /* See spu_context.h `irq_frame`. */
+@@ -18,11 +26,6 @@ typedef struct spu_irq_frame {
+     int                   image_id;
+ } spu_irq_frame;
+ 
+-/* Pending cross-function transfer target for this host thread's SPU context. */
+-SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = 0;
+-SPU_THREAD_LOCAL uint32_t g_spu_pch[8];
+-SPU_THREAD_LOCAL unsigned g_spu_pch_n;
+-
+ /* yz_lockstep_tick now has its real body in spu_lockstep.c (milestone 2). */
+ 
+ /* SPURS task-launch interception at a trampoline hop (milestone: SPURS kernel).
+@@ -48,20 +51,18 @@ void* volatile    g_pm_flow_ctx = 0;
+  * set the done bit on the pending records -- the faithful sync equivalent of
+  * the completion interrupt. Env SPU_JOBDRAIN (default off while validating). */
+ extern void spu_halt(spu_context*);
+-/* Last 32 drain steps on this host thread (pc), for post-mortems of a run that
+- * ended where it should not have (spurs_policy.c, [pm-end]). */
+-static _Thread_local uint32_t t_recent[32];
+-static _Thread_local uint32_t t_recent_n;
+-unsigned spu_recent_pcs(uint32_t* out, unsigned max)
+-{
+-    unsigned n = t_recent_n < 32 ? t_recent_n : 32, k = n < max ? n : max;
+-    for (unsigned i = 0; i < k; i++) out[i] = t_recent[(t_recent_n - k + i) & 31];
+-    return k;
+-}
+-
++/* Last 32 drain steps of this context (pc), for post-mortems of a run that
++ * ended where it should not have (spurs_policy.c, [pm-end]). */
++unsigned spu_recent_pcs(const spu_context* ctx, uint32_t* out, unsigned max)
++{
++    unsigned n = ctx->recent_n < 32 ? ctx->recent_n : 32, k = n < max ? n : max;
++    for (unsigned i = 0; i < k; i++) out[i] = ctx->recent_pc[(ctx->recent_n - k + i) & 31];
++    return k;
++}
++
+ void spu_task_launch_check(spu_context* ctx, void* fn)
+ {
+-    t_recent[t_recent_n++ & 31] = (uint32_t)ctx->pc & SPU_LS_MASK;
++    ctx->recent_pc[ctx->recent_n++ & 31] = (uint32_t)ctx->pc & SPU_LS_MASK;
+     extern void spu_check_stack_reset(spu_context*, void (*)(spu_context*));
+     spu_check_stack_reset(ctx, (void (*)(spu_context*))fn);
+     /* A SPURS job returning to LS 0 is finished -- its crt tail-jumps to the
+@@ -225,9 +226,9 @@ unsigned spu_sn_defer_ticks(void)
+  * until iret). */
+ static void spu_irq_regs_save(spu_context* ctx)
+ {
+-    ctx->irq_saved = 1;
+-    ctx->irq_resume_pc = ctx->srr0;
+-    memcpy(ctx->irq_gpr, ctx->gpr, sizeof ctx->irq_gpr);
++    ctx->irq_saved = 1;
++    ctx->irq_resume_pc = ctx->srr0;
++    memcpy(ctx->irq_gpr, ctx->gpr, sizeof ctx->irq_gpr);
+ }
+ 
+ /* Called from spu_indirect_branch on every dispatch. Restores + clears when
+@@ -238,17 +239,17 @@ static void spu_irq_regs_save(spu_context* ctx)
+  * context's registers wholesale. A fresh run must never do that. */
+ void spu_irq_regs_forget(spu_context* ctx)
+ {
+-    ctx->irq_saved = 0;
++    ctx->irq_saved = 0;
+ }
+ 
+ int spu_irq_regs_maybe_restore(spu_context* ctx)
+ {
+-    {
+-        if (ctx->irq_saved) {
+-            if ((ctx->pc & SPU_LS_MASK) == (ctx->irq_resume_pc & SPU_LS_MASK) &&
++    {
++        if (ctx->irq_saved) {
++            if ((ctx->pc & SPU_LS_MASK) == (ctx->irq_resume_pc & SPU_LS_MASK) &&
+                 ctx->int_enable) {
+-                memcpy(ctx->gpr, ctx->irq_gpr, sizeof ctx->irq_gpr);
+-                ctx->irq_saved = 0;
++                memcpy(ctx->gpr, ctx->irq_gpr, sizeof ctx->irq_gpr);
++                ctx->irq_saved = 0;
+                 /* The iret completed below the frame that took the interrupt:
+                  * abandon the handler's host frames and resume there. */
+                 spu_irq_frame* f = (spu_irq_frame*)ctx->irq_frame;
+@@ -343,16 +344,11 @@ void spu_depth_guard(spu_context* ctx)
+         s_max = e ? (uint32_t)strtoul(e, 0, 0) : 2000u;
+     }
+ 
+-    /* Ring of recent drain sites. When the depth trips, the useful question is
+-     * not "where are we" but "what cycle got us here" -- one pc names a point,
+-     * a ring names the loop. */
+-    enum { RING = 24 };
+-    static uint32_t s_ring[RING];
+-    static uint32_t s_n;
+-    s_ring[s_n % RING] = ((uint32_t)ctx->pc & SPU_LS_MASK);
+-    s_n++;
+-
+     if (ctx->host_depth < s_max) return;
++    /* When the depth trips, the useful question is not "where are we" but
++     * "what cycle got us here", so print the context's recent transfers. (This
++     * was a ring of its own, shared by every SPU thread: a cache line that all
++     * of them wrote on each lifted call.) */
+     static int s_reported = 0;
+     if (s_reported < 1) {   /* one report: five SPU threads all trip together */
+         s_reported++;
+@@ -360,10 +356,10 @@ void spu_depth_guard(spu_context* ctx)
+                         " -- lifted call recursion, halting the SPU\n",
+                 ctx->image_id, (uint32_t)ctx->pc & SPU_LS_MASK,
+                 ctx->gpr[0]._u32[0] & SPU_LS_MASK, ctx->host_depth);
+-        fprintf(stderr, "[spu-depth] recent drain sites (oldest first):");
+-        uint32_t start = (s_n > RING) ? (s_n - RING) : 0;
+-        for (uint32_t k = start; k < s_n; k++)
+-            fprintf(stderr, " %05X", s_ring[k % RING]);
++        fprintf(stderr, "[spu-depth] recent transfers (oldest first):");
++        uint32_t r[32];
++        const unsigned n = spu_recent_pcs(ctx, r, 32);
++        for (unsigned k = 0; k < n; k++) fprintf(stderr, " %05X", r[k]);
+         fprintf(stderr, "\n");
+         fflush(stderr);
+     }
+@@ -406,7 +402,7 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+      * loop exits, whichever first. */
+     spu_irq_frame f;
+     f.prev = 0; f.depth = 0; f.image_id = 0;
+-#define SPU_DRAIN_POP_IRQ() do { if (ctx->irq_frame == &f) ctx->irq_frame = f.prev; ctx->drain_ret_pc = 0; } while (0)
++#define SPU_DRAIN_POP_IRQ() do { if (ctx->irq_frame == &f) ctx->irq_frame = f.prev; ctx->drain_ret_pc = 0; } while (0)
+     for (;;) {
+         while (g_spu_trampoline_fn) {
+             if (g_spu_trampoline_fn == spu_indirect_branch &&
+@@ -417,7 +413,7 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+             }
+             void (*fn)(spu_context*) = g_spu_trampoline_fn;
+             g_spu_trampoline_fn = 0;
+-            ctx->drain_ret_pc = return_pc & SPU_LS_MASK;   /* re-set: a nested drain changed it */
++            ctx->drain_ret_pc = return_pc & SPU_LS_MASK;   /* re-set: a nested drain changed it */
+             yz_lockstep_tick(ctx);
+             spu_task_launch_check(ctx, (void*)fn);
+             if (ctx->int_enable && (ctx->event_status & ctx->event_mask)) {
+diff --git a/runtime/spu/spu_helpers.h b/runtime/spu/spu_helpers.h
+index 1f1500a..1dad9c8 100644
+--- a/runtime/spu/spu_helpers.h
++++ b/runtime/spu/spu_helpers.h
+@@ -193,6 +193,27 @@ static inline u128 spu_shufb(u128 a, u128 b, u128 c) {
+     r = _mm_blendv_epi8(r, special, C);
+     u128 out; memcpy(&out, &r, 16); return out;
+ }
++#elif defined(__ARM_NEON) && defined(__aarch64__)
++#include <arm_neon.h>
++static inline uint8x16_t spu_u128_u8(u128 a) { return vld1q_u8(a._u8); }
++static inline u128 spu_u8_u128(uint8x16_t v) { u128 r; vst1q_u8(r._u8, v); return r; }
++/* TBL yields 0 for an index past the table, so keeping the selector's top bit
++ * gives 0x00 to every special selector; 0xC0.. and 0xE0.. are then ORed in.
++ * Without this an arm64 host ran the byte loop below for the single most
++ * common instruction of vertex code. */
++static inline u128 spu_shufb(u128 a, u128 b, u128 c) {
++    const uint8x16_t C = spu_u128_u8(c);
++    const uint8x16x2_t ab = {{ spu_u128_u8(a), spu_u128_u8(b) }};
++    const uint8x16_t idx = veorq_u8(vandq_u8(C, vdupq_n_u8(0x9F)), vdupq_n_u8(3));
++    const uint8x16_t ones = vcgeq_u8(C, vdupq_n_u8(0xC0)), top = vcgeq_u8(C, vdupq_n_u8(0xE0));
++    const uint8x16_t fill = vbicq_u8(ones, vandq_u8(top, vdupq_n_u8(0x7F)));
++    return spu_u8_u128(vorrq_u8(vqtbl2q_u8(ab, idx), fill));
++}
++#define SPU_SHUFB_NATIVE 1
++#endif
++#if defined(__SSE4_1__)
++#define SPU_SHUFB_NATIVE 1
++#endif
+ /* The byte loop stays as the reference (tests/test_spu_shufb.c checks both). */
+ static inline u128 spu_shufb_ref(u128 a, u128 b, u128 c) {
+     /* shufb is defined on SPU byte positions. Our u128 is host-native LE, so SPU
+@@ -216,30 +237,8 @@ static inline u128 spu_shufb_ref(u128 a, u128 b, u128 c) {
+     }
+     return r;
+ }
+-#else
+-static inline u128 spu_shufb(u128 a, u128 b, u128 c) {
+-    /* shufb is defined on SPU byte positions. Our u128 is host-native LE, so SPU
+-     * byte P lives at _u8[SPU_W(P)]; map every access (the concat source, the
+-     * control, and the result) through SPU_W so a control supplied as an immediate
+-     * (ila/il) or an LS-loaded constant -- already in true SPU byte order -- is
+-     * interpreted correctly. The cbd/chd/cwd/cdd generators below produce true
+-     * SPU-byte-order selectors to match. */
+-    uint8_t cat[32];
+-    for (int j=0;j<16;j++) cat[j]    = a._u8[SPU_W(j)];   /* concat SPU byte j  = a SPU byte j */
+-    for (int j=0;j<16;j++) cat[16+j] = b._u8[SPU_W(j)];   /* concat SPU byte 16+j = b SPU byte j */
+-    u128 r;
+-    for (int t=0;t<16;t++) {                              /* result SPU byte t */
+-        uint8_t s = c._u8[SPU_W(t)];                      /* control SPU byte t */
+-        uint8_t v;
+-        if      ((s & 0xE0)==0xE0) v=0x80;
+-        else if ((s & 0xC0)==0xC0) v=0xFF;
+-        else if ((s & 0xC0)==0x80) v=0x00;
+-        else                       v=cat[s & 0x1F];       /* concat SPU byte (s & 0x1F) */
+-        r._u8[SPU_W(t)] = v;
+-    }
+-    return r;
+-}
+-#define spu_shufb_ref spu_shufb
++#if !defined(SPU_SHUFB_NATIVE)
++static inline u128 spu_shufb(u128 a, u128 b, u128 c) { return spu_shufb_ref(a, b, c); }
+ #endif
+ 
+ /* ---- shift / rotate immediate (word lanes) ---- */
+@@ -334,6 +333,31 @@ static inline u128 spu_fms(u128 a, u128 b, u128 c) {
+ static inline u128 spu_fnms(u128 a, u128 b, u128 c) {
+     return spu_ps_u128(_mm_fnmadd_ps(spu_xf_clamp_ps(spu_u128_ps(a)), spu_xf_clamp_ps(spu_u128_ps(b)), spu_u128_ps(c)));
+ }
++#elif defined(__ARM_NEON) && defined(__aarch64__)
++static inline float32x4_t spu_u128_f32(u128 a) { return vreinterpretq_f32_u8(spu_u128_u8(a)); }
++static inline u128 spu_f32_u128(float32x4_t v) { return spu_u8_u128(vreinterpretq_u8_f32(v)); }
++static inline float32x4_t spu_xf_clampq(float32x4_t v) {
++    const uint32x4_t u = vminq_u32(vreinterpretq_u32_f32(v), vdupq_n_u32(0xFF7FFFFFu));
++    return vreinterpretq_f32_s32(vminq_s32(vreinterpretq_s32_u32(u), vdupq_n_s32(0x7F7FFFFF)));
++}
++/* 0 * anything is 0 on the SPU; "dead" lanes are the ones with a zero factor. */
++static inline uint32x4_t spu_zero_factor(float32x4_t a, float32x4_t b) {
++    return vorrq_u32(vceqzq_f32(a), vceqzq_f32(b));
++}
++static inline u128 spu_fm(u128 a, u128 b) {
++    const float32x4_t A = spu_u128_f32(a), B = spu_u128_f32(b);
++    return spu_f32_u128(vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(vmulq_f32(A, B)), spu_zero_factor(A, B))));
++}
++static inline u128 spu_fma(u128 a, u128 b, u128 c) {
++    const float32x4_t A = spu_u128_f32(a), B = spu_u128_f32(b), C = spu_u128_f32(c);
++    return spu_f32_u128(vbslq_f32(spu_zero_factor(A, B), C, vfmaq_f32(C, A, B)));
++}
++static inline u128 spu_fms(u128 a, u128 b, u128 c) {
++    return spu_f32_u128(vfmaq_f32(vnegq_f32(spu_u128_f32(c)), spu_xf_clampq(spu_u128_f32(a)), spu_xf_clampq(spu_u128_f32(b))));
++}
++static inline u128 spu_fnms(u128 a, u128 b, u128 c) {
++    return spu_f32_u128(vfmsq_f32(spu_u128_f32(c), spu_xf_clampq(spu_u128_f32(a)), spu_xf_clampq(spu_u128_f32(b))));
++}
+ #else
+ static inline u128 spu_fm(u128 a, u128 b) { return spu_fm_ref(a, b); }
+ static inline u128 spu_fma(u128 a, u128 b, u128 c) { return spu_fma_ref(a, b, c); }
+@@ -452,6 +476,29 @@ static inline u128 spu_cntb(u128 a) {
+     A = _mm_add_epi8(lo, hi);
+     u128 r; memcpy(&r, &A, 16); return r;
+ }
++#elif defined(__ARM_NEON) && defined(__aarch64__)
++/* The SPU byte position held by each host byte, i.e. SPU_W() as a vector. */
++static inline uint8x16_t spu_byte_lane_pos(void) {
++    return vreinterpretq_u8_u32(vdupq_n_u32(0x00010203u)) /* 3,2,1,0 in each word */
++         + vreinterpretq_u8_u64(vcombine_u64(vcreate_u64(0x0404040400000000ull), vcreate_u64(0x0C0C0C0C08080808ull)));
++}
++/* `pos` may run past 15: TBL then yields the zero the shifts need. */
++static inline u128 spu_bytes_from_pos(u128 a, uint8x16_t pos) {
++    return spu_u8_u128(vqtbl1q_u8(spu_u128_u8(a), veorq_u8(pos, vdupq_n_u8(3))));
++}
++static inline u128 spu_rotqby_n(u128 a, int sh) {
++    return spu_bytes_from_pos(a, vandq_u8(vaddq_u8(spu_byte_lane_pos(), vdupq_n_u8((uint8_t)(sh & 0x0F))), vdupq_n_u8(0x0F)));
++}
++static inline u128 spu_shlqby_n(u128 a, int sh) {
++    return spu_bytes_from_pos(a, vaddq_u8(spu_byte_lane_pos(), vdupq_n_u8((uint8_t)(sh & 0x1F))));
++}
++static inline u128 spu_shlqbyi(u128 a, int sh) { return spu_shlqby_n(a, sh); }
++static inline u128 spu_rotqbyi(u128 a, int sh) { return spu_rotqby_n(a, sh); }
++static inline u128 spu_shlqby(u128 a, u128 b) { return spu_shlqby_n(a, (int)(b._u32[0] & 0x1F)); }
++static inline u128 spu_rotqby(u128 a, u128 b) { return spu_rotqby_n(a, (int)(b._u32[0] & 0x0F)); }
++static inline u128 spu_shlqbybi(u128 a, u128 b) { return spu_shlqby_n(a, (int)((b._u32[0] >> 3) & 0x1F)); }
++static inline u128 spu_rotqbybi(u128 a, u128 b) { return spu_rotqby_n(a, (int)((b._u32[0] >> 3) & 0x0F)); }
++static inline u128 spu_cntb(u128 a) { return spu_u8_u128(vcntq_u8(spu_u128_u8(a))); }
+ #else
+ static inline u128 spu_shlqbyi(u128 a, int sh) { return spu_shlqbyi_ref(a, sh); }
+ static inline u128 spu_rotqbyi(u128 a, int sh) { return spu_rotqbyi_ref(a, sh); }
+@@ -712,6 +759,13 @@ static inline u128 spu_rotqmby_n(u128 a, int sh) {
+ static inline u128 spu_rotqmby(u128 a, u128 b) { return spu_rotqmby_n(a, (0 - (int)b._u32[0]) & 0x1F); }
+ static inline u128 spu_rotqmbybi(u128 a, u128 b) { return spu_rotqmby_n(a, (0 - ((int)b._u32[0] >> 3)) & 0x1F); }
+ static inline u128 spu_rotqmbyi(u128 a, int i7) { return spu_rotqmby_n(a, (0 - i7) & 0x1F); }
++#elif defined(__ARM_NEON) && defined(__aarch64__)
++static inline u128 spu_rotqmby_n(u128 a, int sh) {
++    return spu_bytes_from_pos(a, vsubq_u8(spu_byte_lane_pos(), vdupq_n_u8((uint8_t)(sh & 0x1F))));
++}
++static inline u128 spu_rotqmby(u128 a, u128 b) { return spu_rotqmby_n(a, (0 - (int)b._u32[0]) & 0x1F); }
++static inline u128 spu_rotqmbybi(u128 a, u128 b) { return spu_rotqmby_n(a, (0 - ((int)b._u32[0] >> 3)) & 0x1F); }
++static inline u128 spu_rotqmbyi(u128 a, int i7) { return spu_rotqmby_n(a, (0 - i7) & 0x1F); }
+ #else
+ static inline u128 spu_rotqmby(u128 a, u128 b) { return spu_rotqmby_ref(a, b); }
+ static inline u128 spu_rotqmbybi(u128 a, u128 b) { return spu_rotqmbybi_ref(a, b); }
+diff --git a/runtime/spu/spurs_policy.c b/runtime/spu/spurs_policy.c
+index 6905e3e..d657db6 100644
+--- a/runtime/spu/spurs_policy.c
++++ b/runtime/spu/spurs_policy.c
+@@ -260,8 +260,8 @@ int spu_run_policy_module(spu_lifted_entry_fn entry, int image_id,
+     /* A lane's run should only end through exitToKernel. Anything else strands
+      * the jobs it had claimed (GH3's once-per-~10-songs freeze): say how. */
+     if (((uint32_t)ctx->pc & SPU_LS_MASK) != SPURS_PM_EXIT_TO_KERNEL_LS) {
+-        extern unsigned spu_recent_pcs(uint32_t*, unsigned);
+-        uint32_t r[32]; unsigned n = spu_recent_pcs(r, 32);
++        extern unsigned spu_recent_pcs(const spu_context*, uint32_t*, unsigned);
++        uint32_t r[32]; unsigned n = spu_recent_pcs(ctx, r, 32);
+         static volatile long s_pe; if (__atomic_add_fetch(&s_pe, 1, __ATOMIC_RELAXED) <= 64) {
+             fprintf(stderr, "[pm-end] lane %u ctx=%p halted=%d status=0x%X pc=0x%05X lr=0x%05X r3=0x%08X depth=%u recent:",
+                     spu_num, (void*)ctx, pm_halted, ctx->status, (uint32_t)ctx->pc & SPU_LS_MASK,
+diff --git a/runtime/spu/tests/test_spu_shufb.c b/runtime/spu/tests/test_spu_shufb.c
+index 98fa95f..77bf85b 100644
+--- a/runtime/spu/tests/test_spu_shufb.c
++++ b/runtime/spu/tests/test_spu_shufb.c
+@@ -7,8 +7,8 @@
+ 
+ int main(void)
+ {
+-#if !defined(__SSE4_1__)
+-    puts("test_spu_shufb: built without SSE4.1, nothing to compare");
++#if !defined(SPU_SHUFB_NATIVE)
++    puts("test_spu_shufb: built without a vector shufb, nothing to compare");
+     return 0;
+ #else
+     srand(12345);
+diff --git a/runtime/spu/tests/test_spu_simd_helpers.c b/runtime/spu/tests/test_spu_simd_helpers.c
+index c153159..cd47f42 100644
+--- a/runtime/spu/tests/test_spu_simd_helpers.c
++++ b/runtime/spu/tests/test_spu_simd_helpers.c
+@@ -79,7 +79,7 @@ static void check_bytes(const char* name, u128 got, u128 want, u128 a, u128 b)
+ 
+ static void check_byte_moves(void)
+ {
+-#if defined(__SSSE3__)
++#if defined(__SSSE3__) || (defined(__ARM_NEON) && defined(__aarch64__))
+     for (int v = 0; v < 256; v++) {
+         u128 a, b = spu_zero();
+         for (int l = 0; l < 16; l++) a._u8[l] = (uint8_t)(v + 37 * l);
+@@ -124,7 +124,7 @@ static void check_byte_moves(void)
+ 
+ static void check_fused(void)
+ {
+-#if defined(__FMA__) && defined(__AVX__)
++#if (defined(__FMA__) && defined(__AVX__)) || (defined(__ARM_NEON) && defined(__aarch64__))
+     u128 a = spu_splat_u32(0x3F800800u), b = spu_splat_u32(0x3F800800u);
+     u128 c = spu_splat_u32(0x3F801000u), negc = spu_splat_u32(0xBF801000u);
+     const uint32_t want[4][2] = {
+@@ -152,7 +152,7 @@ int main(void)
+ {
+     check_fused();
+     check_byte_moves();
+-#if !(defined(__FMA__) && defined(__AVX__))
++#if !(defined(__FMA__) && defined(__AVX__)) && !(defined(__ARM_NEON) && defined(__aarch64__))
+     puts("test_spu_simd_helpers: built without AVX/FMA, float ops not compared");
+     if (g_fail) {
+         printf("test_spu_simd_helpers: FAIL %d of %ld cases\n", g_fail, g_cases);
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
 index 87231df..90fb843 100644
 --- a/runtime/syscalls/sys_fs.c
@@ -2248,3 +3197,116 @@ index 87231df..90fb843 100644
  }
  
  /* ---------------------------------------------------------------------------
+diff --git a/tools/ppu_lifter.py b/tools/ppu_lifter.py
+index bb148c4..e447798 100644
+--- a/tools/ppu_lifter.py
++++ b/tools/ppu_lifter.py
+@@ -106,7 +106,12 @@ typedef struct ppu_context {
+     uint64_t reserve_addr;  /* lwarx/stwcx. reservation address */
+     uint64_t reserve_value; /* lwarx/stwcx. reservation value   */
+     int      reserve_valid; /* lwarx/stwcx. reservation flag    */
++    void   (*trampoline_fn)(void*); /* pending cross-fragment transfer */
++    uint32_t spin_hints;    /* passes through a guest busy-wait */
+ } ppu_context;
++#ifndef g_trampoline_fn
++#  define g_trampoline_fn (ctx->trampoline_fn)
++#endif
+ 
+ /* Memory access helpers (provided by runtime) */
+ #ifdef __cplusplus
+@@ -337,9 +342,54 @@ extern "C" void ps3_indirect_call(ppu_context* ctx);
+  * pointer table the recomp never fills). See --hle-stubs. */
+ extern "C" void ps3_hle_call(unsigned int nid, ppu_context* ctx);
+ 
+-/* Trampoline function pointer for cross-fragment branches (TLS).
+- * PPU_THREAD_LOCAL comes from ppu_recomp.h, included above. */
+-extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
++/* A busy-wait of the title (a run of nops inside a polling loop). The runtime
++ * gives the core back for a moment; see ppu_loader.cpp. */
++extern "C" void ppu_spin_hint(ppu_context* ctx);
++
++/* Guest loads, inline. The span and the excluded address come from the runtime:
++ * a span of 0 (the start value, and the value while a memory diagnostic is
++ * enabled) sends every load to the checked vm_read*. */
++extern "C" struct ppu_vm_fast { uint32_t span, poll_ea; } g_ppu_vm_fast;
++#define PPU_VM_FAST(e) __builtin_expect((uint32_t)((e) - 0x10000u) < g_ppu_vm_fast.span, 1)
++static inline uint8_t ppu_ld8(uint64_t a) {
++    const uint32_t e = (uint32_t)a;
++    return PPU_VM_FAST(e) ? vm_base[e] : vm_read8(a);
++}
++static inline uint16_t ppu_ld16(uint64_t a) {
++    const uint32_t e = (uint32_t)a; uint16_t v;
++    if (!PPU_VM_FAST(e)) return vm_read16(a);
++    memcpy(&v, vm_base + e, 2); return __builtin_bswap16(v);
++}
++static inline uint32_t ppu_ld32(uint64_t a) {
++    const uint32_t e = (uint32_t)a; uint32_t v;
++    if (!PPU_VM_FAST(e) || __builtin_expect(e == g_ppu_vm_fast.poll_ea, 0)) return vm_read32(a);
++    memcpy(&v, vm_base + e, 4); return __builtin_bswap32(v);
++}
++static inline uint64_t ppu_ld64(uint64_t a) {
++    const uint32_t e = (uint32_t)a; uint64_t v;
++    if (!PPU_VM_FAST(e)) return vm_read64(a);
++    memcpy(&v, vm_base + e, 8); return __builtin_bswap64(v);
++}
++#define vm_read8(a)  ppu_ld8(a)
++#define vm_read16(a) ppu_ld16(a)
++#define vm_read32(a) ppu_ld32(a)
++#define vm_read64(a) ppu_ld64(a)
++
++/* vperm over raw big-endian register images. */
++#if defined(__ARM_NEON) && defined(__aarch64__)
++#include <arm_neon.h>
++static inline void ppu_vperm(ppu_vr* d, const ppu_vr* a, const ppu_vr* b, const ppu_vr* c) {
++    const uint8x16x2_t ab = {{ vld1q_u8(a->b), vld1q_u8(b->b) }};
++    vst1q_u8(d->b, vqtbl2q_u8(ab, vandq_u8(vld1q_u8(c->b), vdupq_n_u8(0x1F))));
++}
++#else
++static inline void ppu_vperm(ppu_vr* d, const ppu_vr* a, const ppu_vr* b, const ppu_vr* c) {
++    uint8_t ab[32], tmp[16];
++    memcpy(ab, a->b, 16); memcpy(ab + 16, b->b, 16);
++    for (int i = 0; i < 16; i++) tmp[i] = ab[c->b[i] & 0x1F];
++    memcpy(d->b, tmp, 16);
++}
++#endif
+ 
+ /* Drain pending trampolines after any call that might set g_trampoline_fn.
+  * Converts cross-fragment fallthrough chains into iterative loops. */
+@@ -678,6 +728,7 @@ class PPULifter:
+                         internal_targets.add(_c)
+ 
+         emitted_labels: set[int] = set()
++        nop_run = 0
+         for insn in range_insns:
+             # Label
+             if insn.addr in internal_targets:
+@@ -685,6 +736,12 @@ class PPULifter:
+                 emitted_labels.add(insn.addr)
+ 
+             c_line = self._translate(insn, func)
++            # Sixteen nops in a row are how the title's compiler spells "wait a
++            # little before polling again". Alignment never needs more than
++            # seven, so a run of sixteen names a busy-wait.
++            nop_run = nop_run + 1 if insn.mnemonic == "nop" else 0
++            if nop_run == 16:
++                c_line = "ppu_spin_hint(ctx);"
+             if c_line:
+                 func.body_lines.append(f"    {c_line}")
+ 
+@@ -2318,15 +2375,7 @@ class PPULifter:
+             va = int(ops[1][1:])
+             vb = int(ops[2][1:])
+             vc = int(ops[3][1:])
+-            return (f"{{ uint8_t* a = (uint8_t*)&ctx->vr[{va}]; "
+-                    f"uint8_t* b = (uint8_t*)&ctx->vr[{vb}]; "
+-                    f"uint8_t* c = (uint8_t*)&ctx->vr[{vc}]; "
+-                    f"uint8_t* d = (uint8_t*)&ctx->vr[{vd}]; "
+-                    f"uint8_t tmp[16]; "
+-                    f"for (int i = 0; i < 16; i++) {{ "
+-                    f"uint8_t sel = c[i] & 0x1F; "
+-                    f"tmp[i] = (sel < 16) ? a[sel] : b[sel - 16]; }} "
+-                    f"memcpy(d, tmp, 16); }}")
++            return f"ppu_vperm(&ctx->vr[{vd}], &ctx->vr[{va}], &ctx->vr[{vb}], &ctx->vr[{vc}]);"
+ 
+         # VMX splat (vspltw, vsplth, vspltb) — duplicate one element across vector
+         if mn == "vspltw":

@@ -234,11 +234,12 @@ static NSString* check_files(NSString* usr, NSString* data_usr) {
 
 /* ---- VFS ----------------------------------------------------------------- */
 
-/* Shaders ja traduzidos, para a proxima abertura. Em Caches porque o iOS pode
- * apagar sem prejuizo: o app traduz de novo. */
+/* Os shaders e a lista de pipelines que o jogo ja' pediu, em Documentos/shaders:
+ * na abertura seguinte o backend monta todos enquanto o jogo carrega. Fica a'
+ * vista de proposito, para copiar entre aparelhos e sobreviver a uma
+ * reinstalacao. Nao tem nada da GPU, so' o texto MSL e o estado de desenho. */
 static NSString* shader_cache_dir(void) {
-    NSString* dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject
-        stringByAppendingPathComponent:@"m10-shaders"];
+    NSString* dir = docs(@"shaders");
     [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     return dir;
 }
@@ -336,8 +337,9 @@ static NSString* prepare_session(NSString* __strong* out_elf, BOOL anyway) {
         {"PS3_BOOT_PATH", @"/dev_hdd0/game/NPUA80918/USRDIR/GOWA.SELF"},
         {"PS3RECOMP_METAL_FRAME_DUMP", docs(@"m10-ultimo-quadro.ppm")},
         {"PS3RECOMP_METAL_FRAME_DUMP_MS", @"3000"},
-        /* fora de Documents para nao aparecer na pasta do jogo */
         {"PS3RECOMP_METAL_SHADER_CACHE", shader_cache_dir()},
+        /* trechos de SPU que ainda caem no interpretador, para traduzi-los no proximo build */
+        {"SPU_PIC_CAPTURE", docs(@"m10-spu-pendentes.txt")},
     };
     for (auto& p : paths) setenv(p.k, p.v.fileSystemRepresentation, 1);
     /* Os mesmos padroes de gowa-pc/scripts/run.sh, a configuracao em que o port
@@ -848,18 +850,18 @@ static void log_threads(void) {
     rsx_metal_engine_stats m;
     rsx_metal_backend_engine_stats(&m);
     /* So' quando a espera aparece: a tela para enquanto o quadro aguarda. */
-    const bool compiling = !_ended && fps == 0 && m.pipelines_pending > 0;
+    const bool compiling = !_ended && m.pipelines_pending > 0 && (fps == 0 || m.pipelines_warmed > m.pipelines_warm_hits);
     if (compiling)
-        _hud.text = [NSString stringWithFormat:@"  Preparando a cena: faltam %u de %u  ", m.pipelines_pending, m.pipelines];
+        _hud.text = [NSString stringWithFormat:@"  Preparando shaders: faltam %u de %u  ", m.pipelines_pending, m.pipelines];
     _hud.hidden = !(_showInfo || _ended || compiling);
     if (_ticks++ % 5) return;
     static rsx_metal_engine_stats was;
     fprintf(stderr, "[m10] t=%.0fs quadros=%u (%u/s) flips=%u draws=%u livre=%.0fMB | metal: %u passes, "
             "%u esperas da GPU (%.0f ms), %u conversoes, %u texturas, %u erros | "
-            "shaders: %u (%u do cache), %u pipelines, %u pendentes, %.0f ms esperando\n", t, shown, fps, asked, draws, mem,
+            "shaders: %u (%u do cache), %u pipelines (%u preparados na abertura, %u deles usados), %u pendentes, %.0f ms esperando\n", t, shown, fps, asked, draws, mem,
             m.passes - was.passes, m.waits - was.waits, (m.wait_us - was.wait_us) / 1000.0,
             m.conversions - was.conversions, m.objects, m.gpu_errors,
-            m.programs, m.programs_cached, m.pipelines, m.pipelines_pending,
+            m.programs, m.programs_cached, m.pipelines, m.pipelines_warmed, m.pipelines_warm_hits, m.pipelines_pending,
             (m.compile_wait_us - was.compile_wait_us) / 1000.0);
     was = m;
     log_threads();

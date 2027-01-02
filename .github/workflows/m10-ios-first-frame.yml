@@ -125,6 +125,11 @@ jobs:
           scripts/lift_spu.sh > ../report/lift-spu.log 2>&1 || { tail -40 ../report/lift-spu.log; exit 1; }
           python3 "$PS3RECOMP/tools/lift_jobmods.py" --jobmods analysis/jobmods --out spu \
             --register spu/jobmods_register.c > ../report/lift-jobmods.log 2>&1
+          # Trechos que os jobs copiam para enderecos escolhidos em execucao. Sem isto
+          # a geometria inteira roda no interpretador de SPU. O arquivo so' tem offsets.
+          python3 scripts/lift_spu_fragments.py --tables --offsets ../tools/m10_spu_fragments.txt --min-entries 1 \
+            > ../report/lift-spu-fragments.log 2>&1 || { tail -20 ../report/lift-spu-fragments.log; exit 1; }
+          grep -q 'fragment block .*: 66 fragments' ../report/lift-spu-fragments.log
           # So os mnemonicos: distingue dado embutido (.word) de instrucao que falta.
           { grep -rhoE 'spu_unsupported\(0x[0-9A-Fa-f]+, "[^"]*"' spu || true; } | sed 's/.*, //' \
             | sort | uniq -c | sort -rn | tee ../report/spu-unsupported.txt | head -20
