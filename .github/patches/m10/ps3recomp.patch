@@ -642,7 +642,7 @@ index aee795c..e9470e7 100644
  
  /* The clear colour most recently set via NV4097_SET_COLOR_CLEAR_VALUE, in the
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index d04b34e..f96e325 100644
+index d04b34e..c3e63a7 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -60,23 +60,32 @@
@@ -879,7 +879,12 @@ index d04b34e..f96e325 100644
      NSError* err = nil;
      s_eng_helper_lib = [s_dev newLibraryWithSource:kEngHelperMSL options:nil error:&err];
      if (!s_eng_helper_lib) {
-@@ -2281,12 +2387,17 @@ static int eng_init(void* user, u32 width, u32 height)
+@@ -2278,15 +2384,22 @@ static int eng_init(void* user, u32 width, u32 height)
+     return s_eng_point_sampler ? 0 : -1;
+ }
+ 
++static void eng_compile_drain(void);
++
  static void eng_shutdown(void* user)
  {
      (void)user;
@@ -898,7 +903,7 @@ index d04b34e..f96e325 100644
      for (u32 i = 0; i < s_eng_samp_count; i++) s_eng_samp[i].samp = nil;
      s_eng_obj_count = s_eng_obj_free_count = 0;
      memset(s_eng_obj_retired, 0, sizeof s_eng_obj_retired);
-@@ -2298,6 +2409,11 @@ static void eng_shutdown(void* user)
+@@ -2298,6 +2411,11 @@ static void eng_shutdown(void* user)
      s_eng_blit_pso = nil;
      s_eng_depth_pso = nil;
      s_eng_point_sampler = nil;
@@ -910,7 +915,7 @@ index d04b34e..f96e325 100644
      s_eng_active = 0;
  }
  
-@@ -2314,6 +2430,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -2314,6 +2432,11 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
  {
      (void)user;
      if (!s_dev || !w || !h) return 0;
@@ -922,7 +927,7 @@ index d04b34e..f96e325 100644
      MTLTextureDescriptor* td = [MTLTextureDescriptor new];
      td.textureType      = (faces == 6) ? MTLTextureTypeCube : MTLTextureType2D;
      td.pixelFormat      = eng_pixel_format(fmt);
-@@ -2328,7 +2449,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -2328,7 +2451,9 @@ static u32 eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
      td.swizzle = MTLTextureSwizzleChannelsMake(
          swizzle_sel(sel[1]), swizzle_sel(sel[2]),
          swizzle_sel(sel[3]), swizzle_sel(sel[0]));
@@ -933,7 +938,7 @@ index d04b34e..f96e325 100644
  }
  
  static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
-@@ -2338,12 +2461,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
+@@ -2338,12 +2463,21 @@ static void eng_texture_upload(void* user, u32 handle, u32 face, u32 mip,
      (void)user; (void)rows;
      id<MTLTexture> t = eng_obj(handle);
      if (!t || !src || !row_bytes) return;
@@ -955,7 +960,7 @@ index d04b34e..f96e325 100644
  }
  
  static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
-@@ -2374,7 +2506,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -2374,7 +2508,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
      if (!t) return 0;
      for (u32 i = 0; i < s_eng_view_count; i++)
          if (s_eng_view[i].surface == surface && s_eng_view[i].remap == remap &&
@@ -964,7 +969,7 @@ index d04b34e..f96e325 100644
              return s_eng_view[i].view;
      if (s_eng_view_count >= ENG_MAX_VIEWS) return 0;
      u8 sel[4];
-@@ -2393,10 +2525,151 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -2393,10 +2527,151 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
      s_eng_view[s_eng_view_count].remap   = remap;
      s_eng_view[s_eng_view_count].format  = rsx_format;
      s_eng_view[s_eng_view_count].view    = handle;
@@ -1116,7 +1121,7 @@ index d04b34e..f96e325 100644
  static u32 eng_depth_target_create(void* user, u32 w, u32 h)
  {
      (void)user;
-@@ -2438,8 +2711,14 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -2438,8 +2713,14 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
                                                             width:w height:h
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -1133,7 +1138,7 @@ index d04b34e..f96e325 100644
  
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
      memset(r, 0, sizeof *r);
-@@ -2451,33 +2730,128 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -2451,33 +2732,128 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
  
  /* ---- pipelines ----------------------------------------------------------- */
  
@@ -1283,7 +1288,7 @@ index d04b34e..f96e325 100644
  static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
                                 const rsx_be_render_state* rs,
                                 const rsx_vertex_layout_plan* layout,
-@@ -2489,9 +2863,9 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2489,9 +2865,9 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      if (!rt_count) rt_count = 1;
      if (rt_count > RSX_BE_MAX_COLOR_TARGETS) rt_count = RSX_BE_MAX_COLOR_TARGETS;
      if (s_eng_pipe_count >= ENG_MAX_PIPES) return 0;
@@ -1295,7 +1300,7 @@ index d04b34e..f96e325 100644
      if (!fs) return 0;
  
      /* Attribute index is the layout SLOT, not the guest's ATTRn number.
-@@ -2509,8 +2883,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2509,8 +2885,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      vd.layouts[MTL_VB_INDEX].stride = vertex_stride;
  
      MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
@@ -1304,7 +1309,7 @@ index d04b34e..f96e325 100644
      pd.vertexDescriptor = vd;
      pd.depthAttachmentPixelFormat   = MTL_DEPTH_FORMAT;
      pd.stencilAttachmentPixelFormat = MTL_DEPTH_FORMAT;
-@@ -2542,15 +2914,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2542,15 +2916,6 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
          }
      }
  
@@ -1320,7 +1325,7 @@ index d04b34e..f96e325 100644
      /* Depth and stencil are pipeline state in D3D12 and an encoder object in
       * Metal, so the engine's render state splits here rather than upstream. */
      MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
-@@ -2584,8 +2947,26 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2584,8 +2949,26 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      if (!ds) return 0;
  
      const u32 slot = s_eng_pipe_count++;
@@ -1349,7 +1354,7 @@ index d04b34e..f96e325 100644
      /* CULL_FACE FRONT=0x0404 BACK=0x0405 FRONT_AND_BACK=0x0408 (front here,
       * as in the D3D12 engine); FRONT_FACE CW=0x0900 CCW=0x0901. */
      s_eng_pipe[slot].cull = MTLCullModeNone;
-@@ -2604,6 +2985,7 @@ static void eng_pipeline_release(void* user, u32 pipeline)
+@@ -2604,6 +2987,7 @@ static void eng_pipeline_release(void* user, u32 pipeline)
  {
      (void)user;
      if (pipeline && pipeline <= s_eng_pipe_count) {
@@ -1357,7 +1362,7 @@ index d04b34e..f96e325 100644
          s_eng_pipe[pipeline - 1].pso = nil;
          s_eng_pipe[pipeline - 1].ds  = nil;
      }
-@@ -2765,14 +3147,183 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -2765,14 +3149,183 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
      r->clear_stencil = stencil;
  }
  
@@ -1542,7 +1547,7 @@ index d04b34e..f96e325 100644
      [enc setRenderPipelineState:p->pso];
      [enc setDepthStencilState:p->ds];
      [enc setCullMode:p->cull];
-@@ -2780,8 +3331,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
+@@ -2780,8 +3333,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
      [enc setStencilReferenceValue:r->stencil_ref];
      MTLViewport vp = { r->vp[0], r->vp[1], r->vp[2], r->vp[3], 0.0, 1.0 };
      [enc setViewport:vp];
@@ -1552,7 +1557,7 @@ index d04b34e..f96e325 100644
      [enc setVertexBuffer:stage offset:r->vb_off atIndex:MTL_VB_INDEX];
      if (r->vs_cb_bytes) [enc setVertexBuffer:stage offset:r->vs_cb_off atIndex:0];
      if (r->ps_cb_bytes) [enc setFragmentBuffer:stage offset:r->ps_cb_off atIndex:1];
-@@ -2830,6 +3380,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2830,6 +3382,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
  {
      u32 i = 0;
      while (i < s_eng_rec_count) {
@@ -1567,7 +1572,7 @@ index d04b34e..f96e325 100644
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
              const EngRecord* r = &s_eng_rec[i++];
              id<MTLTexture> src = eng_obj(r->depth);
-@@ -2860,11 +3418,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2860,11 +3420,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -1586,7 +1591,7 @@ index d04b34e..f96e325 100644
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
                  if (k == n_cc) {
                      if (n_cc == RSX_BE_MAX_COLOR_TARGETS) break;
-@@ -2921,6 +3484,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2921,6 +3486,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              tex[attach++] = t;
          }
          id<MTLTexture> zbuf = eng_obj(depth);
@@ -1612,7 +1617,7 @@ index d04b34e..f96e325 100644
          if (!attach && !zbuf) { if (i < s_eng_rec_count && s_eng_rec[i].kind == ENG_REC_DRAW) i++; continue; }
          /* A pipeline always declares the depth attachment, so a draw pass
           * always has to have one; the display's shared buffer is the fallback
-@@ -3032,18 +3614,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3032,18 +3616,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
      @autoreleasepool {
          id<CAMetalDrawable> drawable = nil;
          id<MTLTexture> dst = nil;
@@ -1640,7 +1645,7 @@ index d04b34e..f96e325 100644
              }
          }
  
-@@ -3063,8 +3650,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3063,8 +3652,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }];
              [cb commit];
          } else {
@@ -1656,7 +1661,7 @@ index d04b34e..f96e325 100644
          }
  
          if (s_eng_dropped) {
-@@ -3085,7 +3679,20 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3085,7 +3681,20 @@ static void eng_dump_frame(id<MTLTexture> src)
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
      static unsigned frame;
@@ -1678,7 +1683,7 @@ index d04b34e..f96e325 100644
      if ([src pixelFormat] != MTLPixelFormatRGBA8Unorm &&
          [src pixelFormat] != MTLPixelFormatBGRA8Unorm) return;
      size_t w = [src width], h = [src height];
-@@ -3103,13 +3710,16 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3103,13 +3712,16 @@ static void eng_dump_frame(id<MTLTexture> src)
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
          int bgra = [src pixelFormat] == MTLPixelFormatBGRA8Unorm;
@@ -1696,7 +1701,7 @@ index d04b34e..f96e325 100644
      }
      free(rgba);
  }
-@@ -3134,6 +3744,46 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -3134,6 +3746,46 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
       fromRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0];
  }
  
@@ -1743,7 +1748,7 @@ index d04b34e..f96e325 100644
  static const rsx_draw_backend s_engine_backend = {
      .user                 = NULL,
      .init                 = eng_init,
-@@ -3164,10 +3814,49 @@ static const rsx_draw_backend s_engine_backend = {
+@@ -3164,10 +3816,49 @@ static const rsx_draw_backend s_engine_backend = {
      .clear_depth_stencil  = eng_clear_depth_stencil,
      .present              = eng_present,
      .readback             = eng_readback,
@@ -1793,7 +1798,7 @@ index d04b34e..f96e325 100644
  int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  {
      @autoreleasepool {
-@@ -3190,8 +3879,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -3190,8 +3881,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -1816,7 +1821,7 @@ index d04b34e..f96e325 100644
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3430,7 +4131,10 @@ void rsx_metal_backend_present(void)
+@@ -3430,7 +4133,10 @@ void rsx_metal_backend_present(void)
          } else {
              dispatch_semaphore_t sem = s_inflight;
              [cb addCompletedHandler:^(id<MTLCommandBuffer> _unused) {

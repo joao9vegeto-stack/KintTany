@@ -234,7 +234,6 @@ static NSString* check_files(NSString* usr, NSString* data_usr) {
 
 /* ---- VFS ----------------------------------------------------------------- */
 
-/* Fora de Documentos: la' o app Arquivos mostrava os links como copias do jogo. */
 /* Shaders ja traduzidos, para a proxima abertura. Em Caches porque o iOS pode
  * apagar sem prejuizo: o app traduz de novo. */
 static NSString* shader_cache_dir(void) {
@@ -244,6 +243,7 @@ static NSString* shader_cache_dir(void) {
     return dir;
 }
 
+/* Fora de Documentos: la' o app Arquivos mostrava os links como copias do jogo. */
 static NSString* vfs(NSString* name) {
     NSString* d = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
                    stringByAppendingPathComponent:@"AscensionRecomp/vfs"];
