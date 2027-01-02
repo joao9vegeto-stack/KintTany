@@ -520,10 +520,49 @@ index b444f7a..1d7b9ec 100644
  }
  
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index eb74db1..c208dd4 100644
+index eb74db1..4961a53 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
-@@ -1509,6 +1509,27 @@ static int gcm_flip_pacing_active(void)
+@@ -1478,6 +1478,38 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+     *getoff = land;
+ }
+ 
++/* A branch that cannot be right: a RET with nothing to return to, a target with
++ * no memory behind it, a JUMP back to offset 0 from deep in the stream. SPU jobs
++ * write segments by DMA and link them afterwards, so the walker can read a word
++ * the title is still writing. Following it loses the stream for good -- a RET
++ * with no CALL sends `get` to offset 0, and a title that parks the GPU on
++ * self-jumps with `put` fixed at the ring's end never gets it back. Hold here
++ * and read the word again on the next pass; only one that stays the same for a
++ * second is taken at face value. Returns 1 to wait. */
++static int gcm_fifo_suspect_branch(const char* what, u32 w, u32 put)
++{
++    static u32 s_off = 0xFFFFFFFFu, s_word;
++    static unsigned long long s_since;
++    static int n;
++    const unsigned long long now = ps3_ms_now();
++    if (s_off != s_fifo_getoff || s_word != w) {
++        s_off = s_fifo_getoff; s_word = w; s_since = now;
++        if (n++ < 8) {
++            fprintf(stderr, "[cellGcmSys] FIFO suspect %s at 0x%08X (word 0x%08X, put=0x%08X)"
++                    " -- reading it again; last words:", what, s_fifo_getoff, w, put);
++            for (u32 k = 12; k > 0; k--) {
++                const u32 i = (s_tr_i - k) % GCM_TRACE_N;
++                fprintf(stderr, " %08X:%08X", s_tr_off[i], s_tr_w[i]);
++            }
++            fprintf(stderr, "\n");
++        }
++        return 1;
++    }
++    if (now - s_since < 1000ull) return 1;
++    s_off = 0xFFFFFFFFu;
++    return 0;
++}
++
+ static int gcm_fifo_park_expired(u32 getoff)
+ {
+     extern unsigned long long ps3_ms_now(void);
+@@ -1509,6 +1541,27 @@ static int gcm_flip_pacing_active(void)
      return !s_window || (s_pace_window_open && s_pace_window_open <= s_window);
  }
  
@@ -551,7 +590,7 @@ index eb74db1..c208dd4 100644
  static int gcm_flip_too_early(void)
  {
      extern unsigned long long ps3_ms_now(void);
-@@ -1868,7 +1889,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1868,7 +1921,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
  
          if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
              extern s32 cellGcmSetFlipCommand(u32 bufferId);
@@ -560,6 +599,43 @@ index eb74db1..c208dd4 100644
              s_fifo_getoff += 4;
              /* Count the flip WORDS the title actually writes into the FIFO,
               * separately from the presents that result. When a title stops
+@@ -1911,6 +1964,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
+               if (_rd) fprintf(stderr, "[JMP] %08X -> %08X (put=%08X)\n",
+                                s_fifo_getoff, w & 0x1FFFFFFCu, put); }
+             { u32 tgt = w & 0x1FFFFFFCu;
++              if ((!gcm_io2ea(tgt) || (tgt == 0 && s_fifo_getoff >= 0x100000u)) &&
++                  gcm_fifo_suspect_branch("JUMP", w, put)) { why = "suspect-branch-wait"; break; }
+               if (!gcm_io2ea(tgt)) { gcm_fifo_bad_branch("JUMP", tgt, w); gcm_fifo_dump_around(s_fifo_getoff); gcm_fifo_resync_why("unmapped-JUMP", &s_fifo_getoff, put); break; }
+               /* A JUMP to its own address is the "park the RSX here" idiom:
+                * the title leaves it at the write head so the GPU stops if it
+@@ -1935,12 +1990,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
+               if (_rd && _n++ < 4000) fprintf(stderr, "[CALL] %08X -> %08X (put=%08X)\n",
+                                                 s_fifo_getoff, w & 0x1FFFFFFCu, put); }
+             { u32 tgt = w & 0x1FFFFFFCu;
++              if (!gcm_io2ea(tgt) && gcm_fifo_suspect_branch("CALL", w, put)) {
++                  why = "suspect-branch-wait"; break; }
+               if (!gcm_io2ea(tgt)) { gcm_fifo_bad_branch("CALL", tgt, w); gcm_fifo_resync_why("unmapped-CALL", &s_fifo_getoff, put); break; }
+               s_fifo_calloff = s_fifo_getoff + 4;
+               s_fifo_getoff  = tgt; }
+             continue;
+         }
+         if (w == 0x00020000u) {                /* RET */
++            if (!s_fifo_calloff && gcm_fifo_suspect_branch("RET with no CALL pending", w, put)) {
++                why = "suspect-branch-wait";
++                break;
++            }
+             s_fifo_getoff = s_fifo_calloff;
+             s_fifo_calloff = 0;
+             continue;
+@@ -2197,7 +2258,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+       } else burned = 0; }
+ 
+     { static u32 last = 0xFFFFFFFFu; static int stuck = 0;
+-      if (s_fifo_getoff == last && s_fifo_getoff != put && strcmp(why, "jump-park-wait") != 0 &&
++      if (s_fifo_getoff == last && s_fifo_getoff != put && strcmp(why, "jump-park-wait") != 0 && strcmp(why, "suspect-branch-wait") != 0 &&
+           strcmp(why, "sema-acquire-wait") != 0 && strcmp(why, "flip-pace-wait") != 0) {
+           if (++stuck >= 8) { gcm_fifo_dump_around(s_fifo_getoff);
+                              gcm_fifo_resync_why("stuck-get", &s_fifo_getoff, put); stuck = 0; }
 diff --git a/libs/video/rsx_bc_decode.h b/libs/video/rsx_bc_decode.h
 new file mode 100644
 index 0000000..1682f6c
