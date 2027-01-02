@@ -1,5 +1,7 @@
 # Auditoria do launcher e do caminho nativo de Ascension
 
+> **Histórico.** O estado atual está em [M10-ESTADO-E-OBJETIVOS.md](M10-ESTADO-E-OBJETIVOS.md).
+
 ## O que o vídeo mostrou
 
 O app conseguiu importar a pasta e o ELF. O relatório da execução anterior

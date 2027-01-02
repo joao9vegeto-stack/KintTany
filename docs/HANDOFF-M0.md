@@ -1,5 +1,7 @@
 # AscensionRecomp — Handoff M0 (2026-10-14)
 
+> **Histórico.** O estado atual está em [M10-ESTADO-E-OBJETIVOS.md](M10-ESTADO-E-OBJETIVOS.md).
+
 ## Escopo imutavel
 - Alvo: God of War: Ascension PS3; ARM64 iPhone 17 Pro; 30 fps reais e estaveis, 60 fps meta secundaria.
 - Repositorio: joao9vegeto-stack/KintTany, branch unica `AscensionRecomp`.

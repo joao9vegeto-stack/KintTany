@@ -1,56 +1,81 @@
-# AscensionRecomp — PS3 → iOS ARM64
+# AscensionRecomp: God of War: Ascension nativo no iPhone
 
-**Branch de trabalho:** `AscensionRecomp` · **Versão de software em preparação:** M7.73.0
+**Linha atual:** M10 · **Branch:** `claude/busy-lovelace-r4ma63` · **Atualizado em:** 02/01/2027
 
-O objetivo é executar God of War: Ascension nativamente em iPhone, usando código
-PPU/SPU recompilado para ARM64 e serviços de sistema iOS. O app não executa
-código PowerPC por interpretador no caminho M7.73. A cópia do jogo e o ELF são
-fornecidos pelo proprietário e ficam no dispositivo.
+Recompilação estática de God of War: Ascension (PS3, `NPUA80918`, versão 1.12)
+para iPhone. O código PowerPC e SPU do jogo é traduzido para C/C++ e compilado
+para ARM64 antes da instalação. Não há JIT.
 
-## Estado atual
+## Onde estamos
 
-- O workflow monta o lift PS3Recomp validado para `NPUA80918`: 29.849 funções
-  PPU completas e quatro imagens SPU.
-- A entrada do ELF `0x00010410` é chamada como uma função AOT completa, com a
-  preparação de thread, TOC, PT_TLS, pilha, `argv` e continuações do
-  `ppu_run()` upstream.
-- O launcher permite importar o ELF validado, escolher a pasta do jogo, iniciar
-  em uma fila de execução fora da interface e abrir um relatório ao vivo de
-  chamadas AOT e atividade guest de arquivos.
-- A bancada RSX/Metal disponível é sintética. O app ainda não apresentou um
-  quadro de Ascension, menu ou gameplay. Não há medição de FPS do jogo no iOS.
-- O app gerado pelo workflow é uma IPA iOS sem assinatura. A instalação depende
-  do método de sideload do aparelho.
+**O jogo já desenha no iPhone.** Em 02/01/2027, num iPhone com A19 Pro, ele
+mostrou o logotipo da Santa Monica e a tela de ajuste de brilho. É a primeira
+imagem real do jogo num aparelho neste projeto.
 
-O gate do próximo run físico é observar chamadas AOT aumentando e, em seguida,
-leituras guest bem-sucedidas de arquivos do jogo. Depois, falta conectar a
-saída RSX ao renderer Metal e alcançar o primeiro quadro real. Versão M7.73.0
-não significa que o marco de gameplay M7 foi aprovado. Consulte
-[`docs/AUDITORIA-FLUXO-IOS-M7.72.md`](docs/AUDITORIA-FLUXO-IOS-M7.72.md) para a
-análise das causas, a comparação com os ports de PC e GoW2 e o estado de cada
-critério.
+| Etapa | iPhone (Metal) | Linux (Vulkan, mesmo código do jogo) |
+|---|---|---|
+| Logotipo e tela de brilho | Sim | Sim |
+| Vídeo de abertura | Som com tela preta no build testado; correção ainda não testada no aparelho | Sim, inteiro |
+| Menu principal em 3D, perfil e save | Não testado | Sim |
+| Primeira fase com o Kratos | Não testado | Desenha em tempo real |
+| Jogador no controle | Não | Ainda não alcançado |
+| 30 quadros por segundo estáveis | Não | Não |
+
+Nada disso significa "jogável". O que falta está em
+[Causa, correção, estágio e objetivos](docs/M10-ESTADO-E-OBJETIVOS.md).
+
+## Por que mais de 400 builds nunca mostraram imagem
+
+Os trabalhos que o jogo entrega aos SPUs não terminavam, e sem eles quase nada
+chega à GPU. O jogo cria e altera código SPU enquanto roda, e esse código não
+existe para ser traduzido antes. Nas primeiras fases não havia como executá-lo.
+Depois houve, sobre um runtime incompleto. Do M8.11 em diante o próprio app
+proibia, e o build falhava se alguém retirasse a proibição.
+
+A prova foi feita com o mesmo jogo: com o bloqueio, 2 desenhos e tela preta; sem
+ele, a tela de brilho aparece. Detalhes, com arquivo e linha, no
+[documento do M10](docs/M10-ESTADO-E-OBJETIVOS.md#1-por-que-nunca-renderizou).
 
 ## Build
 
-Um commit na branch `AscensionRecomp` dispara o workflow iOS em
-`.github/workflows/ascension-recomp-m0.yml`. O job recompila a tabela completa,
-confere os símbolos no Mach-O final, empacota a IPA e publica logs e artefato
-temporário do GitHub Actions. CI comprova compilação e link ARM64; execução em
-um iPhone continua sendo necessária para comprovar comportamento guest.
+O workflow é `.github/workflows/m10-ios-first-frame.yml`. Ele só dispara com
+mudanças em `ios/m10/`, `ios/ARGameFolderStore.*`, `tools/m10_*`,
+`.github/patches/m10/` ou nele mesmo. Documentação não dispara build.
 
-Não edite `main` nem outras branches para este port. O runtime PS3Recomp é
-fixado pelo workflow; o código do renderer de PC não é uma dependência de iOS.
+| Job | O que comprova |
+|---|---|
+| `ios` | O jogo inteiro compila e linka para ARM64, e o IPA é gerado |
+| `macos-smoke` | O código real do jogo inicia num Mac ARM64, até onde dá sem os dados |
+| `host` | Shaders e Metal desenham, e o app mostra um quadro no simulador |
 
-## Referências
+CI verde não prova que o jogo funciona no iPhone. Isso só o aparelho prova.
 
-- [PS3Recomp](https://github.com/sp00nznet/ps3recomp): lifter, runtime e
-  processo de entrada PPU.
-- [GoW2 Recomp](https://github.com/andrebrumdev/gow2-recomp): ciclo de vida
-  nativo iOS/SwiftUI e referência de primeiro frame.
-- [Ascension PC](https://github.com/arnaldolima1/gow-ascension-pc): fluxo de
-  launcher, renderer de PC e patches específicos de SPURS/GCM/SPU.
-- [GoW3 Android](https://github.com/zFitness/gow3_android/tree/android):
-  referência de launcher, importação e configurações mobile.
+Secrets necessários: `GOWA_ELF_TOKEN` (leitura do repositório privado do ELF) e
+`IPA_PASSWORD` (o IPA é publicado num ZIP criptografado).
 
-Os ports de PC e GoW2 usam revisões, regiões do ELF e backends próprios. Seus
-dados de jogo, shaders e patches não entram automaticamente neste binário iOS.
+## Usar no iPhone
+
+1. Instale o IPA pelo LiveContainer. Ele não é assinado.
+2. Toque em **Escolher pasta NPUA80918**, a que tem `PARAM.SFO` e `USRDIR`.
+3. Toque em **Importar GOWA.ELF**, o 1.12 descriptografado. O app confere o hash.
+4. Toque em **Iniciar**.
+
+Se algo der errado, `m10-log.txt` e `m10-ultimo-quadro.ppm` ficam na pasta do app.
+
+## Regras do projeto
+
+- Jogo, ELF, chaves, firmware e código traduzido não entram neste repositório,
+  que é público. Versões antigas ainda têm código traduzido em `runtime/`;
+  a recomendação é tornar o repositório privado.
+- Nenhum atalho específico de cena e nenhum contador artificial.
+- Só é "comprovado" o que foi visto: imagem na tela, log do aparelho ou teste.
+
+## Bases usadas
+
+- [gowa-pc](https://github.com/RichardFontoura/gowa-pc) e
+  [o runtime dele](https://github.com/RichardFontoura/ps3recomp), em versões fixas
+- [ps3recomp original](https://github.com/sp00nznet/ps3recomp)
+- [Ascension-R](https://github.com/rigaz29/Ascension-R), candidato para a fase de desempenho
+- FFmpeg 7.1.1 (LGPL), só para os vídeos do jogo
+
+Os documentos M0 a M9 são histórico: veja o [índice](docs/README.md).
