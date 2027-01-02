@@ -61,3 +61,12 @@ lida como 2D (imagem sem azul), e um passe que lê o próprio alvo lia memória 
 Uma thread por fila de SPU (18) fez o jogo pedir memória de vídeo inexistente e
 travar; com 6, como no PS3, não. Mudança de concorrência exige repetir a mesma
 corrida várias vezes antes de ir para o aparelho.
+
+### 9. A cópia da DMA de SPU tem de parecer inteira para a GPU
+O PS3 entrega linhas de 128 bytes de uma vez. O jogo deixa um "pare aqui" no começo de
+cada linha da fila de comandos e a sobrescreve quando os comandos ficam prontos. Com
+`memcpy`, a GPU emulada lia o começo novo e o resto velho, pulava para um quadro antigo e
+esperava para sempre: travava cerca de 1 entrada de fase em 8. Copiar da última linha
+para a primeira, com os 16 bytes iniciais por último e barreiras (`spu_put_copy`).
+Para testar este tipo de corrida, **alargar a janela de propósito** (`SPU_PUT_TEAR`): o que
+levava dez entradas de fase para aparecer passa a travar em segundos.

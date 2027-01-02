@@ -520,7 +520,7 @@ index b444f7a..1d7b9ec 100644
  }
  
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index eb74db1..4961a53 100644
+index eb74db1..50514c6 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -1478,6 +1478,38 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
@@ -590,7 +590,17 @@ index eb74db1..4961a53 100644
  static int gcm_flip_too_early(void)
  {
      extern unsigned long long ps3_ms_now(void);
-@@ -1868,7 +1921,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1857,6 +1910,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
+             break;
+         }
+         u32 w = vm_read32(ea);
++        /* Pairs with spu_put_copy(): the head of a 128-byte line is written
++         * last, so once it is seen the rest of the line must be too. */
++        if (!(s_fifo_getoff & 15u)) __atomic_thread_fence(__ATOMIC_ACQUIRE);
+         /* Only remember offsets BELOW put -- those are positions in the
+          * ring the title is writing. A park in another region is where the
+          * walker gave up, not how far it got through the ring. */
+@@ -1868,7 +1924,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
  
          if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
              extern s32 cellGcmSetFlipCommand(u32 bufferId);
@@ -599,7 +609,7 @@ index eb74db1..4961a53 100644
              s_fifo_getoff += 4;
              /* Count the flip WORDS the title actually writes into the FIFO,
               * separately from the presents that result. When a title stops
-@@ -1911,6 +1964,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1911,6 +1967,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
                if (_rd) fprintf(stderr, "[JMP] %08X -> %08X (put=%08X)\n",
                                 s_fifo_getoff, w & 0x1FFFFFFCu, put); }
              { u32 tgt = w & 0x1FFFFFFCu;
@@ -608,7 +618,7 @@ index eb74db1..4961a53 100644
                if (!gcm_io2ea(tgt)) { gcm_fifo_bad_branch("JUMP", tgt, w); gcm_fifo_dump_around(s_fifo_getoff); gcm_fifo_resync_why("unmapped-JUMP", &s_fifo_getoff, put); break; }
                /* A JUMP to its own address is the "park the RSX here" idiom:
                 * the title leaves it at the write head so the GPU stops if it
-@@ -1935,12 +1990,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1935,12 +1993,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
                if (_rd && _n++ < 4000) fprintf(stderr, "[CALL] %08X -> %08X (put=%08X)\n",
                                                  s_fifo_getoff, w & 0x1FFFFFFCu, put); }
              { u32 tgt = w & 0x1FFFFFFCu;
@@ -627,7 +637,7 @@ index eb74db1..4961a53 100644
              s_fifo_getoff = s_fifo_calloff;
              s_fifo_calloff = 0;
              continue;
-@@ -2197,7 +2258,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2197,7 +2261,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
        } else burned = 0; }
  
      { static u32 last = 0xFFFFFFFFu; static int stuck = 0;
@@ -3312,7 +3322,7 @@ index 092654c..f2cb2c1 100644
  /* Drain pending cross-fragment trampolines after a call, exactly as the
   * lifter's DRAIN_TRAMPOLINE does. The smoke title emits no tail calls, so this
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0c066d1..d6258b5 100644
+index 0c066d1..c3c6df0 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -23,6 +23,14 @@
@@ -3342,7 +3352,56 @@ index 0c066d1..d6258b5 100644
      for (unsigned i = 0; i < s_stack_reset_count; ++i)
          if (ctx->pc == s_stack_reset[i].entry &&
              fn == spu_lookup(ctx->pc, s_stack_reset[i].image_id)) {
-@@ -2572,10 +2581,10 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -1643,6 +1652,48 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
+  * halfwords). Log any SPU write that moves either halfword by anything other
+  * than 0 or +1 -- a stale whole-line store rolling the lock back. `src` is the
+  * new bytes for [ea, ea+size). */
++/* The store half of an SPU PUT.
++ *
++ * Hardware moves a PUT to memory in whole 128-byte lines: another bus master
++ * sees a line as it was or as it is, never half of each. Titles rely on it to
++ * feed the RSX -- God of War: Ascension reserves command space by leaving a
++ * JUMP to itself at the head of every line, and overwrites the line once its
++ * commands exist. What is behind that first word in the meantime is whatever
++ * the local store held, old self-jumps of another page included, and it does
++ * not matter because the RSX stops at the head. A plain memcpy lets the FIFO
++ * walker see the new head with the old rest: it follows a stale jump into a
++ * segment of a few frames ago and waits for a label that is long gone.
++ *
++ * So write back to front: the last line first, and in each line everything but
++ * the first 16 bytes before those. A reader that walks forward and finds a new
++ * head finds all that follows it new as well, even when this thread is
++ * preempted half way. The fences are for hosts that reorder stores (every
++ * iPhone); the first one also keeps this PUT behind the ones before it.
++ *
++ * SPU_PUT_TEAR=<n> spins between the last body and its head, to make a missing
++ * guarantee show in seconds instead of once in ten level loads. */
++void spu_put_copy(uint8_t* dst, const uint8_t* src, uint32_t size)
++{
++    static int s_tear = -1;
++    if (s_tear < 0) { const char* e = getenv("SPU_PUT_TEAR"); s_tear = e ? atoi(e) : 0; }
++    __atomic_thread_fence(__ATOMIC_RELEASE);
++    while (size) {
++        /* Bytes of this PUT inside the last line it touches. */
++        const uint32_t last = (uint32_t)((uintptr_t)(dst + size - 1u) & 127u) + 1u;
++        const uint32_t n = size < last ? size : last;
++        size -= n;
++        if (n > 16u) {
++            memcpy(dst + size + 16, src + size + 16, n - 16u);
++            __atomic_thread_fence(__ATOMIC_RELEASE);
++            if (s_tear && !size) for (volatile int i = 0; i < s_tear; i++) { }
++            memcpy(dst + size, src + size, 16);
++        } else {
++            memcpy(dst + size, src + size, n);
++        }
++        if (size) __atomic_thread_fence(__ATOMIC_RELEASE);
++    }
++}
++
+ void spu_lockguard_check(spu_context* ctx, uint32_t ea, const uint8_t* src, uint32_t size, const char* what)
+ {
+     static int64_t s_g = -2;
+@@ -2572,10 +2623,10 @@ void spu_indirect_branch(spu_context* ctx)
                      "(lr=0x%05X) -- ending the job\n",
                      ctx->image_id, ctx->pc, ctx->gpr[0]._u32[0] & SPU_LS_MASK);
              { fprintf(stderr, "      last dispatched PCs (oldest first):");
@@ -3537,6 +3596,36 @@ index 68ba3af..a056cad 100644
  
  #ifdef __cplusplus
  } /* extern "C" */
+diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
+index a32e761..923f2c0 100644
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -672,6 +672,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+          * rather than committing against a line it never saw whole. */
+         {
+             extern int  spu_coh_is_reserved(uint32_t);
++            extern void spu_put_copy(uint8_t*, const uint8_t*, uint32_t);
+             extern void spu_coh_notify_write(uint32_t);
+             extern void spu_coh_notify_write_except(uint32_t, const void*);
+             extern void spu_lockline_lock(void);
+@@ -687,7 +688,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+             }
+             if (span_reserved) {
+                 spu_lockline_lock();
+-                memcpy(ea_ptr, ls_ptr, size);
++                spu_put_copy(ea_ptr, (const uint8_t*)ls_ptr, size);
+                 if (SPU_LINE_TRACE_HIT(ea, size))
+                     spu_line_trace_note(SPU_LINE_TRACE_PUT, (uint32_t)ea, size, spu,
+                                         (uint32_t)spu->pc & SPU_LS_MASK,
+@@ -698,7 +699,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+                 }
+                 spu_lockline_unlock();
+             } else {
+-                memcpy(ea_ptr, ls_ptr, size);
++                spu_put_copy(ea_ptr, (const uint8_t*)ls_ptr, size);
+                 if (SPU_LINE_TRACE_HIT(ea, size))
+                     spu_line_trace_note(SPU_LINE_TRACE_PUT, (uint32_t)ea, size, spu,
+                                         (uint32_t)spu->pc & SPU_LS_MASK,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
 index eb2767f..d546404 100644
 --- a/runtime/spu/spu_drain.c
