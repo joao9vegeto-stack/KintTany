@@ -747,11 +747,43 @@ index 0000000..1682f6c
 +}
 +
 +#endif
+diff --git a/libs/video/rsx_commands.h b/libs/video/rsx_commands.h
+index 1d85399..c352065 100644
+--- a/libs/video/rsx_commands.h
++++ b/libs/video/rsx_commands.h
+@@ -91,6 +91,10 @@ extern "C" {
+  * belong to the dither/alpha-test block, so viewport rects read garbage). */
+ #define NV4097_SET_VIEWPORT_HORIZONTAL         0x00000A00
+ #define NV4097_SET_VIEWPORT_VERTICAL           0x00000A04
++/* Discards a pixel by the depth already stored there, not its own. */
++#define NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE     0x00000380
++#define NV4097_SET_DEPTH_BOUNDS_MIN             0x00000384
++#define NV4097_SET_DEPTH_BOUNDS_MAX             0x00000388
+ #define NV4097_SET_CLIP_MIN                    0x00000394
+ #define NV4097_SET_CLIP_MAX                    0x00000398
+ 
+@@ -170,6 +174,8 @@ extern "C" {
+ #define RSX_MAX_VERTEX_CONSTANTS                512
+ 
+ /* Color mask */
++/* Non-zero: the fragment program's colours are written sRGB-encoded. */
++#define NV4097_SET_SHADER_PACKER                0x00001FEC
+ #define NV4097_SET_COLOR_MASK                   0x00000324
+ 
+ /* Alpha test */
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index d16c0f5..afac989 100644
+index d16c0f5..b8e9917 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
-@@ -65,7 +65,9 @@ extern u32 ppu_vm_size;
+@@ -20,6 +20,7 @@
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <math.h>
+ #include <string.h>
+ #include <time.h>
+ 
+@@ -65,7 +66,9 @@ extern u32 ppu_vm_size;
  #define M_BLEND_ENABLE        0x0310
  #define M_BLEND_SFACTOR       0x0314
  #define M_BLEND_DFACTOR       0x0318
@@ -761,7 +793,37 @@ index d16c0f5..afac989 100644
  #define M_COLOR_MASK          0x0324
  #define M_STENCIL_TEST_ENABLE 0x0328
  #define M_STENCIL_MASK        0x032C
-@@ -1450,6 +1452,44 @@ static u32 eng_unnorm_units(u32 dim[RSX_DSP_NUM_TEXTURES][2])
+@@ -137,6 +140,7 @@ typedef struct {
+     u32 handle;
+     u8 fixed;
+     u16 tex_used;           /* units the pixel program samples */
++    u8  bounds_unit;        /* 1 + the unit holding the stored depth, or 0 */
+ } eng_pipeline;
+ 
+ typedef struct { u32 first, count; } eng_batch;
+@@ -1399,7 +1403,7 @@ static void eng_surfaces_wrote(const u32* targets, u32 n_targets)
+  * max LOD at [18:7] and min LOD at [30:19], both 4.8 fixed point. RSX's LOD
+  * bias, SET_TEXTURE_FILTER [12:0], is not applied: the reference engine
+  * leaves it at zero too. */
+-static void eng_decode_sampler(u32 filter, u32 wrap, u32 control0,
++static void eng_decode_sampler(u32 filter, u32 wrap, u32 control0, u32 border_argb,
+                                rsx_be_sampler_desc* out)
+ {
+     const u32 minf = (filter >> 16) & 7u;
+@@ -1415,6 +1419,12 @@ static void eng_decode_sampler(u32 filter, u32 wrap, u32 control0,
+     out->max_lod = out->mip_present ? (float)((control0 >> 7) & 0xFFFu) / 256.0f
+                                     : 0.0f;
+     if (out->max_lod < out->min_lod) out->max_lod = out->min_lod;
++    /* A shadow map's border is white with no alpha: lit, outside the map. Only
++     * an edge that shows it makes it part of the sampler. */
++    out->border = 0;
++    if (out->wrap_s == 4u || out->wrap_t == 4u || out->wrap_r == 4u)
++        out->border = (border_argb & 0x808080u) == 0x808080u ? 2u
++                    : (border_argb >> 31) ? 1u : 0u;
+ }
+ 
+ /* ---- pipelines ----------------------------------------------------------- */
+@@ -1450,6 +1460,83 @@ static u32 eng_unnorm_units(u32 dim[RSX_DSP_NUM_TEXTURES][2])
      return mask;
  }
  
@@ -803,23 +865,107 @@ index d16c0f5..afac989 100644
 +    return mask;
 +}
 +
++/* The conversions SET_TEXTURE_ADDRESS and SET_TEXTURE_FILTER ask the texture
++ * unit for, in the units `sampled` names. No host sampler does them on the
++ * images bound here, so the fragment program does. Returns the comparing
++ * units. */
++static u32 eng_unit_ops(u32 sampled, rsx_fp_unit_ops ops[RSX_DSP_NUM_TEXTURES])
++{
++    u32 comparing = 0;
++    memset(ops, 0, RSX_DSP_NUM_TEXTURES * sizeof ops[0]);
++    for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; u++) {
++        rsx_dsp_texture t;
++        if (!((sampled >> u) & 1u)) continue;
++        rsx_dsp_get_texture(&g.rsx, u, &t);
++        if (!t.enabled) continue;
++        const u32 base = t.format & RSX_TEX_FMT_BASE_MASK & ~(u32)RSX_TEX_FMT_UNNORM;
++        const u32 zfunc = t.wrap >> 28, sgn = t.filter >> 28;
++        if (base >= RSX_TEX_FMT_DEPTH24_D8 && base <= 0x93u) {
++            if (zfunc && zfunc < 8u && !t.cubemap) {
++                ops[u].compare = (u8)zfunc;
++                ops[u].unnorm = (t.format & RSX_TEX_FMT_UNNORM) != 0;
++                comparing |= 1u << u;
++            }
++            continue;
++        }
++        ops[u].gamma = (u8)((t.wrap >> 20) & 0xFu);
++        /* FILTER [12:0], signed 5.8. Worth a program only with mips to pick. */
++        if (t.mipmaps > 1 && ((t.filter >> 16) & 7u) >= 3u)
++            ops[u].lod_bias = (s16)((s32)(t.filter << 19) >> 19);
++        /* Unsigned remap 1, "biased": 0..1 becomes -1..1 on every channel. */
++        if (((t.wrap >> 12) & 0xFu) == 1u) ops[u].expand = 0xFu;
++        if (sgn) {
++            static u32 n = 0;
++            if (n++ < 8)
++                fprintf(stderr, "[rsx engine] unit %u asks for signed channels %X of format"
++                                " %02X, read as unsigned\n", u, sgn, t.format & 0xFFu);
++        }
++    }
++    return comparing;
++}
++
  static u32 eng_cube_mask(void)
  {
      u32 mask = 0;
-@@ -1618,7 +1658,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1589,6 +1676,23 @@ static u32 eng_sampled_units(const char* ps)
+     return mask;
+ }
+ 
++static float eng_reg_float(u32 method)
++{
++    const u32 raw = rsx_dsp_reg(&g.rsx, method);
++    float f;
++    memcpy(&f, &raw, sizeof f);
++    return f;
++}
++
++/* The depth bounds test, when this draw asks for one that can fail. */
++static int eng_depth_bounds(float bounds[2])
++{
++    if (!rsx_dsp_reg(&g.rsx, 0x0380)) return 0;
++    bounds[0] = eng_reg_float(0x0384);
++    bounds[1] = eng_reg_float(0x0388);
++    return bounds[0] > 0.0f || bounds[1] < 1.0f;
++}
++
+ /* The pipeline for this draw, built once per distinct key. A negative result
+  * is cached too (handle 0), so a program pair that will not translate is not
+  * retried on every draw of every frame. `out_tex_used` gets the units the
+@@ -1604,9 +1708,10 @@ static void eng_pipeline_fail_log(const char* why, u32 value)
+ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+                             const rsx_be_render_state* rs,
+                             rsx_be_format rt_fmt, u32 rt_count, int* out_fixed,
+-                            u32* out_tex_used)
++                            u32* out_tex_used, u32 depth_bounds, u32* out_bounds_unit)
+ {
+     *out_fixed = 1;
++    *out_bounds_unit = 0;
+     *out_tex_used = 0;
+     const u8* vp_uc = NULL;
+     const u8* fp_uc = NULL;
+@@ -1618,7 +1723,14 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
      const u32 cube_mask = eng_cube_mask();
      const u32 vtex_mask = eng_vtex_mask();
      u32 unnorm_dim[RSX_DSP_NUM_TEXTURES][2];
 -    const u32 unnorm_mask = eng_unnorm_units(unnorm_dim);
 +    rsx_fp_volume volumes[RSX_DSP_NUM_TEXTURES];
 +    const u32 volume_mask = eng_volume_units(volumes);
-+    const u32 unnorm_mask = eng_unnorm_units(unnorm_dim) & ~volume_mask;
++    rsx_fp_unit_ops unit_ops[RSX_DSP_NUM_TEXTURES];
++    const u32 compare_mask =
++        eng_unit_ops(fixed ? 0u : rsx_fp_sampled_units(fp_uc, fp_size), unit_ops);
++    const u32 unnorm_mask = eng_unnorm_units(unnorm_dim) & ~volume_mask & ~compare_mask;
++    /* SET_SHADER_PACKER. A float target holds the linear value as it is. */
++    const u32 srgb_out = rt_fmt == RSX_BE_FMT_R8G8B8A8 && rsx_dsp_reg(&g.rsx, 0x1FEC) != 0;
  
      memset(&g.fp_constants, 0, sizeof g.fp_constants);
      if (!fixed && rsx_fp_collect_constants(fp_uc, fp_size, &g.fp_constants) < 0) {
-@@ -1645,6 +1687,10 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1644,7 +1756,14 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+         key = eng_fnv1a(&cube_mask, sizeof cube_mask, key);
          key = eng_fnv1a(&vtex_mask, sizeof vtex_mask, key);
          key = eng_fnv1a(&unnorm_mask, sizeof unnorm_mask, key);
++        key = eng_fnv1a(unit_ops, sizeof unit_ops, key);
++        key = eng_fnv1a(&srgb_out, sizeof srgb_out, key);
++        key = eng_fnv1a(&depth_bounds, sizeof depth_bounds, key);
          if (unnorm_mask) key = eng_fnv1a(unnorm_dim, sizeof unnorm_dim, key);
 +        if (volume_mask) {
 +            key = eng_fnv1a(&volume_mask, sizeof volume_mask, key);
@@ -828,7 +974,15 @@ index d16c0f5..afac989 100644
      }
      key = eng_fnv1a(&layout->mask, sizeof layout->mask, key);
      key = eng_fnv1a(&layout->stride, sizeof layout->stride, key);
-@@ -1680,6 +1726,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1658,6 +1777,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+         if (g.pipelines[i].key == key) {
+             *out_fixed = g.pipelines[i].fixed;
+             *out_tex_used = g.pipelines[i].tex_used;
++            *out_bounds_unit = g.pipelines[i].bounds_unit;
+             return g.pipelines[i].handle;
+         }
+     if (g.n_pipelines >= ENG_MAX_PIPELINES) {
+@@ -1680,9 +1800,29 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
          fi = rsx_fp_decompile_buffered_ex(fp_uc, fp_size, fp_ctrl, cube_mask,
                                            s_ps_hlsl, sizeof s_ps_hlsl, &nconst);
          if (fi > 0 && nconst != g.fp_constants.count) fi = -1;
@@ -838,10 +992,40 @@ index d16c0f5..afac989 100644
          if (fi > 0 && rsx_fp_apply_unnorm_scale(s_ps_hlsl, sizeof s_ps_hlsl, unnorm_mask,
                                                  (const u32 (*)[2])unnorm_dim, cube_mask) < 0)
              fi = -1;
-@@ -1940,6 +1989,12 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
++        if (fi > 0 && rsx_fp_apply_unit_ops(s_ps_hlsl, sizeof s_ps_hlsl, unit_ops) < 0) {
++            fprintf(stderr, "[rsx engine] texture unit conversions not applied to FP 0x%08X\n",
++                    rsx_dsp_reg(&g.rsx, 0x08E4));
++            fi = -1;
++        }
++        if (fi > 0 && depth_bounds) {
++            const u32 taken = rsx_fp_sampled_units(fp_uc, fp_size) | cube_mask;
++            u32 unit = 16;
++            while (unit && ((taken >> (unit - 1u)) & 1u)) unit--;
++            if (unit && rsx_fp_apply_depth_bounds(s_ps_hlsl, sizeof s_ps_hlsl, unit - 1u,
++                                                  cube_mask) == 1)
++                *out_bounds_unit = unit;
++            else
++                fi = -1;
++        }
++        if (fi > 0 && srgb_out && rsx_fp_apply_srgb_output(s_ps_hlsl, sizeof s_ps_hlsl) < 0)
++            fi = -1;
+         if (fi > 0 && rs->alpha_test_enable &&
+             rsx_fp_apply_alpha_test_buffered(s_ps_hlsl, sizeof s_ps_hlsl,
+                                              rs->alpha_func) < 0)
+@@ -1735,6 +1875,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+     g.pipelines[g.n_pipelines].key = key;
+     g.pipelines[g.n_pipelines].handle = handle;
+     g.pipelines[g.n_pipelines].fixed = (u8)fixed;
++    g.pipelines[g.n_pipelines].bounds_unit = (u8)*out_bounds_unit;
+     g.pipelines[g.n_pipelines].tex_used =
+         (u16)(fixed ? 0xFFFFu : eng_sampled_units(s_ps_hlsl));
+     *out_tex_used = g.pipelines[g.n_pipelines].tex_used;
+@@ -1939,7 +2080,13 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+          * aliased surface a store to guest memory, for nothing. */
          if (!t.enabled || !((tex_used >> u) & 1u)) continue;
          mask |= 1u << u;
-         eng_decode_sampler(t.filter, t.wrap, t.control0, &samplers[u]);
+-        eng_decode_sampler(t.filter, t.wrap, t.control0, &samplers[u]);
++        eng_decode_sampler(t.filter, t.wrap, t.control0, t.border_color, &samplers[u]);
 +        if (eng_is_volume(&t)) {
 +            textures[u] = eng_texture_slot(t.location, t.offset, t.format, t.width,
 +                                           t.height * t.depth, 1, t.pitch, 0,
@@ -851,7 +1035,7 @@ index d16c0f5..afac989 100644
  
          int sampled = -1, own = 0, surface_at = -1;
          for (u32 i = 0; i < g.n_surfaces; i++) {
-@@ -1981,6 +2036,17 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+@@ -1981,6 +2128,17 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
                  continue;
              }
          }
@@ -869,7 +1053,16 @@ index d16c0f5..afac989 100644
          if (sampled >= 0 && zsrc < 0 &&
              g.surfaces[sampled].fmt == RSX_BE_FMT_R8G8B8A8 &&
              eng_format_reinterprets_rgba8(base_fmt)) {
-@@ -2054,6 +2120,9 @@ static u32 sink_bind_vertex_textures(
+@@ -2038,7 +2196,7 @@ static u32 sink_bind_vertex_textures(
+         if (!((vtex_mask >> u) & 1u)) continue;
+         rsx_dsp_vertex_texture vt;
+         rsx_dsp_get_vertex_texture(&g.rsx, u, &vt);
+-        eng_decode_sampler(vt.filter, vt.wrap, vt.control0, &samplers[u]);
++        eng_decode_sampler(vt.filter, vt.wrap, vt.control0, vt.border_color, &samplers[u]);
+         /* A vertex unit has no crossbar, so its remap is the identity. */
+         textures[u] = eng_texture_slot(vt.location, vt.offset, vt.format,
+                                        vt.width, vt.height, vt.mipmaps,
+@@ -2054,6 +2212,9 @@ static u32 sink_bind_vertex_textures(
   * the first draw RSX_ENGINE_PASS_DUMP_AFTER seconds after the engine's first
   * one or, without that, from the frame after the first presented frame of at
   * least RSX_ENGINE_PASS_DUMP_MINDRAWS guest draws (default 1).
@@ -879,7 +1072,7 @@ index d16c0f5..afac989 100644
   *
   * A pass is a run of draws and clears into one target set and zeta. When the
   * set changes, each colour target of the pass that ended is read back to
-@@ -2074,6 +2143,7 @@ static u32 sink_bind_vertex_textures(
+@@ -2074,6 +2235,7 @@ static u32 sink_bind_vertex_textures(
  static struct {
      int state;              /* 0 unread, 1 waiting, 2 capturing, 3 done/off */
      const char* dir;
@@ -887,7 +1080,7 @@ index d16c0f5..afac989 100644
      u32 min_draws;
      u32 after_s;
      u32 max_passes;
-@@ -2112,10 +2182,11 @@ static int pd_capturing(void)
+@@ -2112,10 +2274,11 @@ static int pd_capturing(void)
          s_pd.after_s = a ? (u32)strtoul(a, NULL, 0) : 0u;
          const char* x = getenv("RSX_ENGINE_PASS_DUMP_MAX");
          s_pd.max_passes = x ? (u32)strtoul(x, NULL, 0) : 64u;
@@ -900,7 +1093,7 @@ index d16c0f5..afac989 100644
          difftime(time(NULL), s_pd.start) >= (double)s_pd.after_s && pd_open_index())
          fprintf(s_pd.index, "from a draw of frame %u, %u s in\n", g.frames, s_pd.after_s);
      return s_pd.state == 2;
-@@ -2135,6 +2206,22 @@ static float pd_half(u16 h)
+@@ -2135,6 +2298,22 @@ static float pd_half(u16 h)
      return (h & 0x8000u) ? -v : v;
  }
  
@@ -923,7 +1116,24 @@ index d16c0f5..afac989 100644
  static u8 pd_unit(float v)
  {
      if (!(v > 0.0f)) return 0;
-@@ -2256,6 +2343,7 @@ static void pd_close_pass(void)
+@@ -2162,6 +2341,16 @@ static void pd_write_surface(u32 slot, const char* path)
+         memset(raw, 0, (size_t)s->w * s->h * bpp);
+         g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);
+         g.be->readback(g.be->user, s->handle, 0, 0, s->w, s->h, raw, s->w * bpp);
++        if (s->fmt == RSX_BE_FMT_R8G8B8A8) {       /* alpha is a mask in many passes */
++            char apath[1040];
++            snprintf(apath, sizeof apath, "%s.alpha.pgm", path);
++            FILE* af = fopen(apath, "wb");
++            if (af) {
++                fprintf(af, "P5\n%u %u\n255\n", s->w, s->h);
++                for (size_t i = 0; i < (size_t)s->w * s->h; i++) fputc(raw[i * 4u + 3u], af);
++                fclose(af);
++            }
++        }
+         for (size_t i = 0; i < (size_t)s->w * s->h; i++) {
+             const u8* p = raw + i * bpp;
+             u8* o = rgb + i * 3u;
+@@ -2256,6 +2445,7 @@ static void pd_close_pass(void)
          s_pd.state = 3;
          fprintf(stderr, "[rsx engine] pass dump: %u passes written to %s\n",
                  s_pd.pass, s_pd.dir);
@@ -931,19 +1141,44 @@ index d16c0f5..afac989 100644
      }
  }
  
-@@ -2288,8 +2376,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -2288,19 +2478,31 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
      }
      if (s_pd.draws_log) {
          fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
 -                " dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
 -                rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->depth_test, rs->depth_write,
-+                " eq %X color %08X dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
+-                rs->alpha_test_enable);
++                " eq %X color %08X dt %u dw %u at %u zb %u %g %g df %X cull %u %X ff %X st %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
 +                rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->eq_rgb,
 +                rsx_dsp_reg(&g.rsx, M_BLEND_COLOR), rs->depth_test, rs->depth_write,
-                 rs->alpha_test_enable);
++                rs->alpha_test_enable, rsx_dsp_reg(&g.rsx, 0x0380),
++                (double)eng_reg_float(0x0384), (double)eng_reg_float(0x0388), rs->depth_func,
++                rsx_dsp_reg(&g.rsx, 0x183C), rsx_dsp_reg(&g.rsx, 0x1830),
++                rsx_dsp_reg(&g.rsx, 0x1834), rs->stencil_enable);
          for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
              if (!(tex_mask & (1u << u))) continue;
-@@ -2385,7 +2474,7 @@ static void pd_note_vertices(const rsx_vertex_layout_plan* layout, u32 n_draw,
+             rsx_dsp_texture t;
+             rsx_dsp_get_texture(&g.rsx, u, &t);
+-            fprintf(s_pd.draws_log, " t%u %u:0x%08X f%02X %ux%u", u, t.location, t.offset,
+-                    t.format & 0xFFu, t.width, t.height);
++            fprintf(s_pd.draws_log, " t%u %u:0x%08X f%02X %ux%u w%08X l%08X r%04X", u, t.location, t.offset,
++                    t.format & 0xFFu, t.width, t.height, t.wrap, t.filter, t.remap & 0xFFFFu);
+         }
+         fprintf(s_pd.draws_log, "\n");
+     }
+     if (s_pd.draws++) return;
++    /* Every register as the pass's first draw sees it: a method nothing here
++     * decodes shows up by differing between passes. */
++    if (s_pd.draws_log) {
++        char path[1024];
++        snprintf(path, sizeof path, "%s/regs%03u.bin", s_pd.dir, s_pd.pass);
++        FILE* f = fopen(path, "wb");
++        if (f) { fwrite(g.rsx.regs, 4, 0x800, f); fclose(f); }
++    }
+ 
+     rsx_dsp_surface sf;
+     rsx_dsp_viewport vp;
+@@ -2385,7 +2587,7 @@ static void pd_note_vertices(const rsx_vertex_layout_plan* layout, u32 n_draw,
      const float* xf = (const float*)(g.vp_cb + RSX_DSP_NUM_CONSTANTS * 16u);
      fprintf(f, "    xf (%g %g %g) (%g %g %g)\n", xf[0], xf[1], xf[2], xf[4], xf[5], xf[6]);
      const float* fc = (const float*)g.fp_cb;
@@ -952,7 +1187,7 @@ index d16c0f5..afac989 100644
          fprintf(f, "    fc%u (%g %g %g %g)\n", r, fc[r * 4], fc[r * 4 + 1], fc[r * 4 + 2],
                  fc[r * 4 + 3]);
      for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
-@@ -2406,6 +2495,11 @@ static void pd_note_vertices(const rsx_vertex_layout_plan* layout, u32 n_draw,
+@@ -2406,6 +2608,11 @@ static void pd_note_vertices(const rsx_vertex_layout_plan* layout, u32 n_draw,
  static void pd_present(u32 presented)
  {
      if (s_pd.state == 0) pd_capturing();
@@ -964,7 +1199,67 @@ index d16c0f5..afac989 100644
      if (s_pd.state == 1 && g.guest_draws >= s_pd.min_draws &&
          (!s_pd.after_s || difftime(time(NULL), s_pd.start) >= (double)s_pd.after_s)) {
          if (pd_open_index())
-@@ -2599,6 +2693,11 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -2505,10 +2712,13 @@ static void sink_end(void* user, const rsx_dispatch* r)
+                                      sf.clip_w, sf.clip_h);
+ 
+     int pipeline_is_fixed = 1;
+-    u32 tex_used = 0;
++    u32 tex_used = 0, bounds_unit = 0;
++    float zbounds[4] = { -INFINITY, INFINITY, 0.0f, 0.0f };
++    const u32 depth_bounds = zslot != ENG_INVALID && eng_depth_bounds(zbounds);
+     const u32 pipeline = eng_pipeline_get(&layout, &rs,
+                                           eng_surface_format(sf.color_format),
+-                                          n_targets, &pipeline_is_fixed, &tex_used);
++                                          n_targets, &pipeline_is_fixed, &tex_used,
++                                          depth_bounds, &bounds_unit);
+     if (!pipeline) { g.dropped[ENG_DROP_PIPELINE]++; return; }
+ 
+     /* Textures before any pipeline or target binding: a cache refresh can
+@@ -2522,8 +2732,22 @@ static void sink_end(void* user, const rsx_dispatch* r)
+     memset(vtextures, 0, sizeof vtextures);
+     memset(vsamplers, 0, sizeof vsamplers);
+     g.draw_use_floor = g.texture_use_serial;
+-    const u32 tex_mask = sink_bind_textures(targets, n_targets, zslot, tex_used,
+-                                            textures, samplers);
++    u32 tex_mask = sink_bind_textures(targets, n_targets, zslot, tex_used,
++                                      textures, samplers);
++    if (bounds_unit) {
++        /* The attachment itself cannot be read, so the copy of it is. A target
++         * never written holds its clear value, which a copy cannot give: let
++         * the pixels through. */
++        const u32 snap = eng_zdepth_snapshot(zslot);
++        if (snap) {
++            textures[bounds_unit - 1u] = snap;
++            samplers[bounds_unit - 1u].wrap_s = samplers[bounds_unit - 1u].wrap_t = 3;
++            tex_mask |= 1u << (bounds_unit - 1u);
++        } else {
++            zbounds[0] = -INFINITY;
++            zbounds[1] = INFINITY;
++        }
++    }
+     const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
+                                                     vsamplers);
+ 
+@@ -2553,7 +2777,7 @@ static void sink_end(void* user, const rsx_dispatch* r)
+     memcpy(g.vp_cb + RSX_DSP_NUM_CONSTANTS * 16u, xf, sizeof xf);
+ 
+     const u32 nslots = g.fp_constants.count ? g.fp_constants.count : 1u;
+-    const u32 fp_bytes = (nslots + 1u) * 16u;
++    const u32 fp_bytes = (nslots + 2u) * 16u;
+     if (g.fp_cb_cap < fp_bytes) {
+         u8* n = (u8*)realloc(g.fp_cb, fp_bytes);
+         if (!n) return;
+@@ -2565,7 +2789,8 @@ static void sink_end(void* user, const rsx_dispatch* r)
+         memcpy(g.fp_cb, g.fp_constants.values, g.fp_constants.count * 16u);
+     { float* alpha = (float*)(g.fp_cb + nslots * 16u);
+       alpha[0] = rsx_fp_alpha_ref(rs.alpha_ref_raw, rs.alpha_ref_format);
+-      rsx_fp_wpos_params(rsx_dsp_reg(&g.rsx, M_SHADER_WINDOW), alpha + 1); }
++      rsx_fp_wpos_params(rsx_dsp_reg(&g.rsx, M_SHADER_WINDOW), alpha + 1);
++      memcpy(alpha + 4, zbounds, sizeof zbounds); }
+ 
+     pd_note(targets, n_targets, zslot, &rs, pipeline, tex_mask);
+     pd_note_vertices(&layout, n_draw, tex_mask);
+@@ -2599,6 +2824,11 @@ static void sink_end(void* user, const rsx_dispatch* r)
      /* Dynamic, and deliberately outside the pipeline key. */
      g.be->set_stencil_ref(g.be->user,
                            rsx_dsp_reg(&g.rsx, M_STENCIL_FUNC_REF) & 0xFFu);
@@ -977,10 +1272,20 @@ index d16c0f5..afac989 100644
      const u32 uploaded = indexed ? dc.n_verts : n_draw;
      g.be->draw(g.be->user, topology, dc.verts, uploaded, layout.stride,
 diff --git a/libs/video/rsx_draw_engine.h b/libs/video/rsx_draw_engine.h
-index 74ab3c8..2d185dd 100644
+index 74ab3c8..c70e99b 100644
 --- a/libs/video/rsx_draw_engine.h
 +++ b/libs/video/rsx_draw_engine.h
-@@ -192,6 +192,9 @@ typedef struct rsx_draw_backend {
+@@ -66,6 +66,9 @@ typedef struct rsx_be_sampler_desc {
+     u8  min_linear, mag_linear, mip_linear, mip_present;
+     u8  wrap_s, wrap_t, wrap_r;
+     float min_lod, max_lod;
++    /* What lies outside a BORDER edge, of the colours every host offers:
++     * 0 transparent black, 1 opaque black, 2 opaque white. */
++    u8  border;
+ } rsx_be_sampler_desc;
+ 
+ /* The NV4097 render state a pipeline is built from: rsx_live_draw.c's
+@@ -192,6 +195,9 @@ typedef struct rsx_draw_backend {
      void (*set_viewport)(void* user, float x, float y, float w, float h);
      void (*set_scissor)(void* user, u32 x, u32 y, u32 w, u32 h);
      void (*set_stencil_ref)(void* user, u32 ref);
@@ -991,10 +1296,64 @@ index 74ab3c8..2d185dd 100644
       * hardware has and the host does not -- quads, quad strips, fans,
       * polygons -- has already been expanded into a triangle list by the time
 diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
-index 2dd415b..59aa10b 100644
+index 2dd415b..041e893 100644
 --- a/libs/video/rsx_fp_decompiler.c
 +++ b/libs/video/rsx_fp_decompiler.c
-@@ -1308,3 +1308,88 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+@@ -25,6 +25,7 @@
+ #define FP_INPUT_SRC_MASK   (15u << 13)
+ #define FP_TEX_UNIT_SHIFT   17
+ #define FP_TEX_UNIT_MASK    (15u << 17)
++#define FP_TEX_EXPAND       (1u << 21)
+ #define FP_OPCODE_SHIFT     24
+ #define FP_OPCODE_MASK      (0x3Fu << 24)
+ #define FP_OUT_NONE         (1u << 30)
+@@ -237,6 +238,26 @@ u64 rsx_fp_structural_hash(const u8* ucode, u32 max_bytes, u64 seed)
+     return 0;
+ }
+ 
++u32 rsx_fp_sampled_units(const u8* ucode, u32 max_bytes)
++{
++    u32 units = 0;
++    for (u32 off = 0; ucode && off + 16 <= max_bytes; off += 16) {
++        const u32 w0 = rsx_fp_read_word(ucode + off);
++        switch ((w0 & FP_OPCODE_MASK) >> FP_OPCODE_SHIFT) {
++        case OP_TEX: case OP_TXP: case OP_TXD: case OP_TXL: case OP_TXB:
++            units |= 1u << ((w0 & FP_TEX_UNIT_MASK) >> FP_TEX_UNIT_SHIFT);
++            break;
++        default: break;
++        }
++        if (w0 & FP_END) break;
++        if (fp_instruction_has_constant(rsx_fp_read_word(ucode + off + 4),
++                                        rsx_fp_read_word(ucode + off + 8),
++                                        rsx_fp_read_word(ucode + off + 12)))
++            off += 16;
++    }
++    return units;
++}
++
+ u64 rsx_fp_literal_source_hash(
+     const u8* ucode, u32 max_bytes, u64 seed)
+ {
+@@ -754,6 +775,18 @@ static int rsx_fp_decompile_internal(
+             break;
+         }
+ 
++        /* _bx2: the texture instruction itself expands 0..1 to -1..1 (RPCS3
++         * OPDEST.exp_tex). Normal maps and velocity buffers are read this way;
++         * without it every normal leans to one corner. */
++        if (handled && (w0 & FP_TEX_EXPAND) &&
++            (opcode == OP_TEX || opcode == OP_TXP || opcode == OP_TXB || opcode == OP_TXL)) {
++            const size_t n = strlen(rhs);
++            if (n + 16u > sizeof rhs) return -1;
++            memmove(rhs + 1, rhs, n);
++            rhs[0] = '(';
++            strcpy(rhs + n + 1, " * 2.0 - 1.0)");
++        }
++
+         int has_dest = !(w0 & FP_OUT_NONE);
+         if (handled && (has_dest || set_cond)) {
+             u32 dst_idx = (w0 & FP_OUT_REG_MASK) >> FP_OUT_REG_SHIFT;
+@@ -1308,3 +1341,271 @@ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
      }
      return patched;
  }
@@ -1083,11 +1442,194 @@ index 2dd415b..59aa10b 100644
 +    if (patched && splice(hlsl, hlsl_size, hlsl, 0, kVolumeHelpers) < 0) return -1;
 +    return patched;
 +}
++
++/* The end of the call opening at `open`, or NULL. */
++static char* fp_call_end(char* open)
++{
++    int depth = 0;
++    for (char* p = open; *p; p++) {
++        if (*p == '(') depth++;
++        else if (*p == ')' && --depth == 0) return p;
++    }
++    return NULL;
++}
++
++static const char kUnitOpHelpers[] =
++"float4 rsx_to_linear(float4 v, float4 on) {\n"
++"    const float4 c = saturate(v);\n"
++"    const float4 l = lerp(pow((c + 0.055) / 1.055, (float4)2.4), c / 12.92,"
++" step(c, (float4)0.04045));\n"
++"    return lerp(v, l, on);\n"
++"}\n"
++"float4 rsx_expand(float4 v, float4 on) { return lerp(v, v * 2.0 - 1.0, on); }\n";
++
++static int fp_insert_before_main(char* hlsl, u32 hlsl_size, const char* text)
++{
++    char* at = strstr(hlsl, "\nfloat4 main(");
++    if (!at) at = strstr(hlsl, "\nPSOutput main(");
++    return at ? splice(hlsl, hlsl_size, at + 1, 0, text) : -1;
++}
++
++int rsx_fp_apply_unit_ops(char* hlsl, u32 hlsl_size, const rsx_fp_unit_ops ops[16])
++{
++    if (!hlsl || !ops) return 0;
++    /* stored depth OP reference, in CELL_GCM_TEXTURE_ZFUNC order */
++    static const char* const cmp[8] = { NULL, "<", "==", "<=", ">", "!=", ">=", NULL };
++    static char helpers[16384];
++    u32 hn = 0;
++    int patched = 0, converted = 0;
++    helpers[0] = 0;
++    for (u32 u = 0; u < 16; u++) {
++        const rsx_fp_unit_ops* o = &ops[u];
++        if (!o->compare && !o->gamma && !o->expand && !o->lod_bias) continue;
++        char names[2][16], args[24];
++        snprintf(names[0], sizeof names[0], "rsx_tex[%u].", u);
++        snprintf(names[1], sizeof names[1], "rsx_tex%u.", u);
++        snprintf(args, sizeof args, "(rsx_samp[%u], ", u);
++        int compared = 0;
++        for (int ni = 0; ni < 2; ni++) {
++            for (char* at = hlsl; (at = strstr(at, names[ni])) != NULL; ) {
++                char* open = strchr(at, '(');
++                if (!open || strncmp(open, args, strlen(args)) != 0) return -1;
++                char* end = fp_call_end(open);
++                if (!end) return -1;
++                static char call[4 * 4096], site[4 * 4096 + 256];
++                if (o->compare) {
++                    char* c = open + strlen(args);
++                    const u32 clen = (u32)(end - c);
++                    if (clen + 8u > sizeof call) return -1;
++                    memcpy(call, c, clen);
++                    call[clen] = 0;
++                    char* cut = strstr(call, ").xy, (");     /* LOD: one level */
++                    if (cut) cut[4] = 0;
++                    char* div = strstr(call, ").xy / (");
++                    if (!div) {
++                        const size_t n = strlen(call);
++                        if (n < 4 || strcmp(call + n - 4, ").xy") != 0) return -1;
++                        div = call + n - 4;
++                    }
++                    memmove(div + 5, div + 4, strlen(div + 4) + 1);
++                    div[4] = 'z';
++                    if (snprintf(site, sizeof site, "rsx_shadow%u(%s)", u, call)
++                            >= (int)sizeof site) return -1;
++                    if (!compared++) {
++                        char test[96];
++                        if (o->compare >= 7u) snprintf(test, sizeof test, "(float4)1.0");
++                        else snprintf(test, sizeof test, "(float4)(d %s (float4)z)",
++                                      cmp[o->compare]);
++                        const int n = snprintf(helpers + hn, sizeof helpers - hn,
++                            "float4 rsx_shadow%u(float3 c) {\n"
++                            "    float2 size;\n"
++                            "    %sGetDimensions(size.x, size.y);\n"
++                            "    const float2 uv = c.xy%s;\n"
++                            "    const float2 w = frac(uv * size - 0.5 + 1.0 / 512.0);\n"
++                            "    const float4 d = %sGather(rsx_samp[%u], uv);\n"
++                            "    const float z = saturate(c.z);\n"
++                            "    const float4 p = %s;\n"
++                            "    return (float4)lerp(lerp(p.w, p.z, w.x),"
++                            " lerp(p.x, p.y, w.x), w.y);\n"
++                            "}\n",
++                            u, names[ni], o->unnorm ? " / size" : "", names[ni], u, test);
++                        if (n < 0 || (u32)n >= sizeof helpers - hn) return -1;
++                        hn += (u32)n;
++                    }
++                } else {
++                    const u32 clen = (u32)(end + 1 - at);
++                    if (clen + 1u > sizeof call) return -1;
++                    memcpy(call, at, clen);
++                    call[clen] = 0;
++                    /* Sample(s, c) and SampleBias(s, c, b); an explicit level has
++                     * no bias to add to. */
++                    if (o->lod_bias && strncmp(open - 7, ".Sample", 7) == 0) {
++                        if (clen + 64u > sizeof call) return -1;
++                        memmove(call + (open - at) + 4, call + (open - at), clen + 1u - (u32)(open - at));
++                        memcpy(call + (open - at), "Bias", 4);
++                        sprintf(call + clen + 3, ", %.9g)", o->lod_bias / 256.0);
++                    } else if (o->lod_bias && strncmp(open - 11, ".SampleBias", 11) == 0) {
++                        if (clen + 64u > sizeof call) return -1;
++                        sprintf(call + clen - 1, " + (%.9g))", o->lod_bias / 256.0);
++                    }
++                    const u32 on = o->expand ? o->expand : o->gamma;
++                    if (!on) snprintf(site, sizeof site, "%s", call);
++                    else if (snprintf(site, sizeof site, "%s(%s, float4(%u.0, %u.0, %u.0, %u.0))",
++                                 o->expand ? "rsx_expand" : "rsx_to_linear", call, on & 1u,
++                                 (on >> 1) & 1u, (on >> 2) & 1u, (on >> 3) & 1u)
++                            >= (int)sizeof site) return -1;
++                    converted += on != 0;
++                }
++                if (splice(hlsl, hlsl_size, at, (u32)(end + 1 - at), site) < 0) return -1;
++                at += strlen(site);
++                patched++;
++            }
++        }
++    }
++    if (hn && fp_insert_before_main(hlsl, hlsl_size, helpers) < 0) return -1;
++    if (converted && fp_insert_before_main(hlsl, hlsl_size, kUnitOpHelpers) < 0) return -1;
++    return patched;
++}
++
++int rsx_fp_apply_depth_bounds(char* hlsl, u32 hlsl_size, u32 unit, u32 cube_mask)
++{
++    static const char kAlphaRow[] = "    float4 fp_alpha;\n";
++    if (!hlsl || unit > 15u || ((cube_mask >> unit) & 1u)) return -1;
++    char* row = strstr(hlsl, kAlphaRow);
++    if (!row || splice(hlsl, hlsl_size, row + strlen(kAlphaRow), 0,
++                       "    float4 fp_zbounds;\n") < 0) return -1;
++    char* body = strstr(hlsl, " main(PSInput input)");
++    body = body ? strstr(body, "{\n") : NULL;
++    if (!body) return -1;
++    char test[256];
++    snprintf(test, sizeof test,
++             "    const float _zb = %s%u%s.Load(int3(int2(input.position.xy), 0)).r;\n"
++             "    if (_zb < fp_zbounds.x || _zb > fp_zbounds.y) discard;\n",
++             cube_mask ? "rsx_tex" : "rsx_tex[", unit, cube_mask ? "" : "]");
++    return splice(hlsl, hlsl_size, body + 2, 0, test) < 0 ? -1 : 1;
++}
++
++int rsx_fp_apply_srgb_output(char* hlsl, u32 hlsl_size)
++{
++    if (!hlsl) return -1;
++    char* marker = NULL;
++    for (char* p = strstr(hlsl, "    return "); p; p = strstr(p + 1, "    return "))
++        marker = p;
++    if (!marker) return -1;
++    char* expr = marker + strlen("    return ");
++    char* end = strstr(expr, ";\n}\n");
++    if (!end || end == expr || end - expr >= 96) return -1;
++    char value[96], tail[768];
++    memcpy(value, expr, (size_t)(end - expr));
++    value[end - expr] = 0;
++    int n;
++    if (fp_returns_struct(hlsl)) {
++        n = snprintf(tail, sizeof tail, "    PSOutput _srgb = %s;\n", value);
++        for (u32 i = 0; i < 4 && n > 0; i++) {
++            char member[16];
++            snprintf(member, sizeof member, " t%u :", i);
++            if (!strstr(hlsl, member)) { member[strlen(member) - 2] = 0; strcat(member, ":"); }
++            if (!strstr(hlsl, member)) continue;
++            n += snprintf(tail + n, sizeof tail - (size_t)n,
++                          "    _srgb.t%u = rsx_to_srgb(_srgb.t%u);\n", i, i);
++        }
++        n += snprintf(tail + n, sizeof tail - (size_t)n, "    return _srgb;\n}\n");
++    } else {
++        n = snprintf(tail, sizeof tail, "    float4 _srgb = rsx_to_srgb(%s);\n"
++                                        "    return _srgb;\n}\n", value);
++    }
++    if (n < 0 || n >= (int)sizeof tail) return -1;
++    if ((size_t)(marker - hlsl) + (size_t)n + 1u > hlsl_size) return -1;
++    memcpy(marker, tail, (size_t)n + 1u);
++    return fp_insert_before_main(hlsl, hlsl_size,
++        "float4 rsx_to_srgb(float4 v) {\n"
++        "    const float3 c = saturate(v.rgb);\n"
++        "    return float4(lerp(1.055 * pow(c, (float3)(1.0 / 2.4)) - 0.055, c * 12.92,"
++        " step(c, (float3)0.0031308)), v.a);\n"
++        "}\n") < 0 ? -1 : 1;
++}
 diff --git a/libs/video/rsx_fp_decompiler.h b/libs/video/rsx_fp_decompiler.h
-index e950965..92c0a27 100644
+index e950965..507efe5 100644
 --- a/libs/video/rsx_fp_decompiler.h
 +++ b/libs/video/rsx_fp_decompiler.h
-@@ -94,6 +94,23 @@ void rsx_fp_wpos_params(u32 shader_window, float out[3]);
+@@ -94,11 +94,55 @@ void rsx_fp_wpos_params(u32 shader_window, float out[3]);
  int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
                                const u32 dim[][2], u32 cube_mask);
  
@@ -1111,6 +1653,48 @@ index e950965..92c0a27 100644
  /* Decode NV4097_SET_ALPHA_REF for the active surface color format. Ordinary
   * integer render targets use the low 8 bits as UNORM8; W16Z16Y16X16 uses a
   * half float and X32/W32Z32Y32X32 use a 32-bit float. */
+ float rsx_fp_alpha_ref(u32 raw, u32 surface_color_format);
+ 
++/* What the texture unit itself does to a sample on its way to the program.
++ * `compare` is SET_TEXTURE_ADDRESS zfunc on a depth format: the sample is not
++ * the depth but the filtered result of comparing it with the coordinate's z.
++ * `gamma` (R 1, G 2, B 4, A 8) marks channels stored sRGB-encoded, `expand`
++ * (same bits) the ones remapped from 0..1 to -1..1. */
++typedef struct rsx_fp_unit_ops {
++    u8 compare;          /* 0 none, else CELL_GCM_TEXTURE_ZFUNC_* */
++    u8 unnorm;           /* compare only: coordinates are in texels */
++    u8 gamma, expand;
++    s16 lod_bias;        /* 1/256 of a level, added to what the program asks */
++} rsx_fp_unit_ops;
++
++/* Apply them to the emitted program. Run it after rsx_fp_apply_volumes and
++ * rsx_fp_apply_unnorm_scale; leave comparing units out of the latter's mask.
++ * Returns the sites rewritten, or -1 on overflow or an unknown site. */
++int rsx_fp_apply_unit_ops(char* hlsl, u32 hlsl_size, const rsx_fp_unit_ops ops[16]);
++
++/* Discard the pixels whose stored depth, read from a copy bound at `unit`, is
++ * outside fp_zbounds.xy, a row this appends to the buffered constants after
++ * fp_alpha. `cube_mask` is the one the program was decompiled with; `unit` must
++ * be one the program does not sample. Returns 1, or -1. */
++int rsx_fp_apply_depth_bounds(char* hlsl, u32 hlsl_size, u32 unit, u32 cube_mask);
++
++/* Encode the colours the program returns as sRGB, before the alpha test is
++ * appended. Returns 1, or -1. */
++int rsx_fp_apply_srgb_output(char* hlsl, u32 hlsl_size);
++
+ /* Same as rsx_fp_decompile, plus per-texture-unit dimensionality.
+  *
+  *   tex_cube_mask : bit N set => texture unit N is a CUBEMAP. Cube units are
+@@ -133,6 +177,9 @@ int rsx_fp_collect_constants(
+  * malformed input. */
+ u64 rsx_fp_structural_hash(const u8* ucode, u32 max_bytes, u64 seed);
+ 
++/* The texture units the program samples, one bit each. */
++u32 rsx_fp_sampled_units(const u8* ucode, u32 max_bytes);
++
+ /* Hash the exact legacy HLSL literal spellings (%g) for a program while also
+  * retaining structural identity. This is intended for aggregate diagnostics;
+  * PSO identity should use rsx_fp_structural_hash in buffered mode. */
 diff --git a/libs/video/rsx_metal_backend.h b/libs/video/rsx_metal_backend.h
 index aee795c..3368eaa 100644
 --- a/libs/video/rsx_metal_backend.h
@@ -1155,7 +1739,7 @@ index aee795c..3368eaa 100644
  
  /* The clear colour most recently set via NV4097_SET_COLOR_CLEAR_VALUE, in the
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index d04b34e..eea4dc4 100644
+index d04b34e..4dadc16 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -60,23 +60,32 @@
@@ -1724,7 +2308,7 @@ index d04b34e..eea4dc4 100644
 + * there as MSL and the next run skips glslang and SPIRV-Cross for them. The
 + * number in the name is the translator's version: raise it with any change
 + * to what rsx_hlsl_to_msl emits. */
-+#define ENG_MSL_CACHE_VERSION 1
++#define ENG_MSL_CACHE_VERSION 2
 +
 +static NSString* eng_msl_cache_path(const char* what, u64 hash)
 +{
@@ -1930,7 +2514,7 @@ index d04b34e..eea4dc4 100644
      /* CULL_FACE FRONT=0x0404 BACK=0x0405 FRONT_AND_BACK=0x0408 (front here,
       * as in the D3D12 engine); FRONT_FACE CW=0x0900 CCW=0x0901. */
      s_eng_pipe[slot].cull = MTLCullModeNone;
-@@ -2600,10 +3010,102 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -2600,10 +3010,122 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      return slot + 1;
  }
  
@@ -1966,8 +2550,28 @@ index d04b34e..eea4dc4 100644
 +    return 0;
 +}
 +
++/* Programs and lists an older translator left behind: never read again. */
++static void eng_cache_prune(void)
++{
++    const char* dir = getenv("PS3RECOMP_METAL_SHADER_CACHE");
++    if (!dir || !*dir) return;
++    NSString* root = [NSString stringWithUTF8String:dir];
++    NSString* msl  = [NSString stringWithFormat:@".v%d.msl", ENG_MSL_CACHE_VERSION];
++    NSString* list = [NSString stringWithFormat:@"pipelines.v%d-", ENG_MSL_CACHE_VERSION];
++    NSFileManager* fm = [NSFileManager defaultManager];
++    u32 n = 0;
++    for (NSString* name in [fm contentsOfDirectoryAtPath:root error:nil]) {
++        const int ours = ([name hasSuffix:@".msl"] && [name rangeOfString:@".v"].length) ||
++                         ([name hasPrefix:@"pipelines.v"] && [name hasSuffix:@".bin"]);
++        if (!ours || [name hasSuffix:msl] || [name hasPrefix:list]) continue;
++        if ([fm removeItemAtPath:[root stringByAppendingPathComponent:name] error:nil]) n++;
++    }
++    if (n) fprintf(stderr, "[rsx engine/metal] removed %u cached file(s) of an older translator\n", n);
++}
++
 +static void eng_manifest_warm(void)
 +{
++    eng_cache_prune();
 +    NSString* path = eng_manifest_path();
 +    NSData* d = path ? [NSData dataWithContentsOfFile:path] : nil;
 +    const u32 n = (u32)([d length] / sizeof(EngPipeKey));
@@ -2033,7 +2637,27 @@ index d04b34e..eea4dc4 100644
          s_eng_pipe[pipeline - 1].pso = nil;
          s_eng_pipe[pipeline - 1].ds  = nil;
      }
-@@ -2708,6 +3210,8 @@ static void eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
+@@ -2616,7 +3138,7 @@ static int eng_sampler_slot(const rsx_be_sampler_desc* d)
+     const u64 key = (u64)d->min_linear | ((u64)d->mag_linear << 1)
+                   | ((u64)d->mip_linear << 2) | ((u64)d->mip_present << 3)
+                   | ((u64)d->wrap_s << 4) | ((u64)d->wrap_t << 8)
+-                  | ((u64)d->wrap_r << 12)
++                  | ((u64)d->wrap_r << 12) | ((u64)d->border << 62)
+                   | ((u64)(u32)(d->min_lod * 256.0f) << 16)
+                   | ((u64)(u32)(d->max_lod * 256.0f) << 32);
+     for (u32 i = 0; i < s_eng_samp_count; i++)
+@@ -2635,7 +3157,9 @@ static int eng_sampler_slot(const rsx_be_sampler_desc* d)
+     sd.sAddressMode = gcm_wrap_to_metal(d->wrap_s);
+     sd.tAddressMode = gcm_wrap_to_metal(d->wrap_t);
+     sd.rAddressMode = gcm_wrap_to_metal(d->wrap_r);
+-    sd.borderColor  = MTLSamplerBorderColorTransparentBlack;
++    sd.borderColor  = d->border == 2 ? MTLSamplerBorderColorOpaqueWhite
++                    : d->border == 1 ? MTLSamplerBorderColorOpaqueBlack
++                                     : MTLSamplerBorderColorTransparentBlack;
+     id<MTLSamplerState> s = [s_dev newSamplerStateWithDescriptor:sd];
+     if (!s) return -1;
+     const int slot = (int)s_eng_samp_count++;
+@@ -2708,6 +3232,8 @@ static void eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
  
  static void eng_set_stencil_ref(void* user, u32 ref)
  { (void)user; s_eng_pending.stencil_ref = ref; }
@@ -2042,7 +2666,7 @@ index d04b34e..eea4dc4 100644
  
  static void eng_draw(void* user, rsx_topology topology, const void* vertices,
                       u32 vertex_count, u32 stride, const u32* indices,
-@@ -2765,23 +3269,193 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -2765,23 +3291,193 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
      r->clear_stencil = stencil;
  }
  
@@ -2239,7 +2863,7 @@ index d04b34e..eea4dc4 100644
      [enc setVertexBuffer:stage offset:r->vb_off atIndex:MTL_VB_INDEX];
      if (r->vs_cb_bytes) [enc setVertexBuffer:stage offset:r->vs_cb_off atIndex:0];
      if (r->ps_cb_bytes) [enc setFragmentBuffer:stage offset:r->ps_cb_off atIndex:1];
-@@ -2830,6 +3504,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2830,6 +3526,14 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
  {
      u32 i = 0;
      while (i < s_eng_rec_count) {
@@ -2254,7 +2878,7 @@ index d04b34e..eea4dc4 100644
          if (s_eng_rec[i].kind == ENG_REC_DEPTH_RESOLVE) {
              const EngRecord* r = &s_eng_rec[i++];
              id<MTLTexture> src = eng_obj(r->depth);
-@@ -2860,11 +3542,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2860,11 +3564,16 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
          u32 cd = 0, ds_flags = 0;
          float cdepth = 1.0f;
          u8 cstencil = 0;
@@ -2273,7 +2897,7 @@ index d04b34e..eea4dc4 100644
                  while (k < n_cc && cc_surf[k] != r->rt[0]) k++;
                  if (k == n_cc) {
                      if (n_cc == RSX_BE_MAX_COLOR_TARGETS) break;
-@@ -2921,6 +3608,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -2921,6 +3630,25 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              tex[attach++] = t;
          }
          id<MTLTexture> zbuf = eng_obj(depth);
@@ -2299,7 +2923,7 @@ index d04b34e..eea4dc4 100644
          if (!attach && !zbuf) { if (i < s_eng_rec_count && s_eng_rec[i].kind == ENG_REC_DRAW) i++; continue; }
          /* A pipeline always declares the depth attachment, so a draw pass
           * always has to have one; the display's shared buffer is the fallback
-@@ -3032,18 +3738,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3032,18 +3760,23 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
      @autoreleasepool {
          id<CAMetalDrawable> drawable = nil;
          id<MTLTexture> dst = nil;
@@ -2327,7 +2951,7 @@ index d04b34e..eea4dc4 100644
              }
          }
  
-@@ -3063,8 +3774,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -3063,8 +3796,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }];
              [cb commit];
          } else {
@@ -2343,7 +2967,7 @@ index d04b34e..eea4dc4 100644
          }
  
          if (s_eng_dropped) {
-@@ -3085,7 +3803,20 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3085,7 +3825,20 @@ static void eng_dump_frame(id<MTLTexture> src)
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
      static unsigned frame;
@@ -2365,7 +2989,7 @@ index d04b34e..eea4dc4 100644
      if ([src pixelFormat] != MTLPixelFormatRGBA8Unorm &&
          [src pixelFormat] != MTLPixelFormatBGRA8Unorm) return;
      size_t w = [src width], h = [src height];
-@@ -3103,13 +3834,16 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -3103,13 +3856,16 @@ static void eng_dump_frame(id<MTLTexture> src)
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
          int bgra = [src pixelFormat] == MTLPixelFormatBGRA8Unorm;
@@ -2383,7 +3007,7 @@ index d04b34e..eea4dc4 100644
      }
      free(rgba);
  }
-@@ -3134,6 +3868,48 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -3134,6 +3890,48 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
       fromRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0];
  }
  
@@ -2432,7 +3056,7 @@ index d04b34e..eea4dc4 100644
  static const rsx_draw_backend s_engine_backend = {
      .user                 = NULL,
      .init                 = eng_init,
-@@ -3159,15 +3935,55 @@ static const rsx_draw_backend s_engine_backend = {
+@@ -3159,15 +3957,55 @@ static const rsx_draw_backend s_engine_backend = {
      .set_viewport         = eng_set_viewport,
      .set_scissor          = eng_set_scissor,
      .set_stencil_ref      = eng_set_stencil_ref,
@@ -2488,7 +3112,7 @@ index d04b34e..eea4dc4 100644
  int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  {
      @autoreleasepool {
-@@ -3190,8 +4006,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -3190,8 +4028,20 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          int rc;
  #if TARGET_OS_IPHONE
@@ -2511,7 +3135,7 @@ index d04b34e..eea4dc4 100644
  #else
          rc = s_headless ? create_offscreen() : create_window(title);
  #endif
-@@ -3248,6 +4076,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -3248,6 +4098,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
          if (rsx_draw_engine_enabled() &&
              rsx_draw_engine_init(s_width, s_height) == 0) {
              s_eng_active = 1;
@@ -2519,7 +3143,7 @@ index d04b34e..eea4dc4 100644
          } else {
              rsx_set_backend(&s_backend_vtable);
          }
-@@ -3430,7 +4259,10 @@ void rsx_metal_backend_present(void)
+@@ -3430,7 +4281,10 @@ void rsx_metal_backend_present(void)
          } else {
              dispatch_semaphore_t sem = s_inflight;
              [cb addCompletedHandler:^(id<MTLCommandBuffer> _unused) {
@@ -2565,7 +3189,7 @@ index d2715f2..d1d255a 100644
      if (spvc_compiler_install_compiler_options(comp, opt) != SPVC_SUCCESS) {
          put_log(log, log_size, "MSL options install", spvc_context_get_last_error_string(ctx));
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index d8add35..69e06d5 100644
+index d8add35..ffd1278 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -104,7 +104,7 @@
@@ -2635,7 +3259,27 @@ index d8add35..69e06d5 100644
  
  static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, VkImageView dview,
                                          u32 dkey, u32 w, u32 h)
-@@ -4534,12 +4549,18 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4325,7 +4340,7 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
+     const u64 key = (u64)d->min_linear | ((u64)d->mag_linear << 1) | ((u64)d->mip_linear << 2)
+                   | ((u64)d->mip_present << 3) | ((u64)(d->wrap_s & 0xF) << 4)
+                   | ((u64)(d->wrap_t & 0xF) << 8) | ((u64)(d->wrap_r & 0xF) << 12)
+-                  | ((u64)(lo >> 16) << 16) | ((u64)(hi >> 16) << 32);
++                  | ((u64)(lo >> 16) << 16) | ((u64)(hi >> 16) << 32) | ((u64)d->border << 48);
+     for (u32 i = 0; i < s_esamp_count; i++) if (s_esamp[i].key == key) return s_esamp[i].s;
+     if (s_esamp_count >= VK_ENG_SAMP_CACHE) return s_vk.sampler;
+     float min_lod = d->min_lod, max_lod = d->mip_present ? d->max_lod : d->min_lod;
+@@ -4338,7 +4353,9 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
+         .addressModeU = vk_gcm_wrap(d->wrap_s), .addressModeV = vk_gcm_wrap(d->wrap_t),
+         .addressModeW = vk_gcm_wrap(d->wrap_r),
+         .minLod = min_lod, .maxLod = max_lod,
+-        .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK };
++        .borderColor = d->border == 2 ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
++                     : d->border == 1 ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK
++                                      : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK };
+     VkSampler smp;
+     if (pvkCreateSampler(s_vk.device, &sci, NULL, &smp) != VK_SUCCESS) return s_vk.sampler;
+     s_esamp[s_esamp_count].key = key;
+@@ -4534,12 +4551,18 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      pvkCmdSetViewport(s_vk.cmd, 0, 1, &vp);
      pvkCmdSetScissor(s_vk.cmd, 0, 1, &sc);
      pvkCmdSetStencilReference(s_vk.cmd, VK_STENCIL_FACE_FRONT_AND_BACK, s_e2.stencil_ref & 0xFFu);
@@ -2655,7 +3299,7 @@ index d8add35..69e06d5 100644
          pvkCmdBindIndexBuffer(s_vk.cmd, s_vb.ring.buf, i_off, VK_INDEX_TYPE_UINT32);
          pvkCmdDrawIndexed(s_vk.cmd, index_count, 1, 0, 0, 0);
      } else {
-@@ -4577,6 +4598,7 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4577,6 +4600,7 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .set_viewport         = vk_eng_set_viewport,
      .set_scissor          = vk_eng_set_scissor,
      .set_stencil_ref      = vk_eng_set_stencil_ref,
@@ -2664,10 +3308,10 @@ index d8add35..69e06d5 100644
      .clear_color          = vk_eng_clear_color,
      .clear_depth_stencil  = vk_eng_clear_depth_stencil,
 diff --git a/libs/video/tests/test_fp_decompiler.c b/libs/video/tests/test_fp_decompiler.c
-index 5d7bf46..6225a8a 100644
+index 5d7bf46..a73113e 100644
 --- a/libs/video/tests/test_fp_decompiler.c
 +++ b/libs/video/tests/test_fp_decompiler.c
-@@ -398,6 +398,28 @@ int main(void)
+@@ -398,6 +398,90 @@ int main(void)
          check("large_program_return", backend_hlsl, "return (_o == _o) ? _o");
      }
  
@@ -2691,6 +3335,68 @@ index 5d7bf46..6225a8a 100644
 +        check("volume_projected", h, "rsx_vol_uv(((r[3]).xyzw).xyz / ((r[3]).xyzw).w, 1.0,");
 +        check_true("volume_none", rsx_fp_apply_volumes(h, sizeof h, 0u, vol) == 0);
 +        check_true("volume_no_room", rsx_fp_apply_volumes(h, (unsigned)strlen(h) + 8u, 2u, vol) < 0);
++    }
++
++    /* TEX with the _bx2 bit expands its result; without it, not. */
++    for (int bx2 = 0; bx2 < 2; bx2++) {
++        u8 prog[16];
++        static char h[16384];
++        put_word(prog + 0, 0x17000000u | OUTMASK_ALL | (3u << 17) | (bx2 ? 1u << 21 : 0u) | 1u);
++        put_word(prog + 4, T_TEMP | REG(0) | SWZ_IDENT | EXEC_ALWAYS);
++        put_word(prog + 8, T_TEMP | REG(0) | SWZ_IDENT);
++        put_word(prog + 12, T_TEMP | REG(0) | SWZ_IDENT);
++        check_true("bx2_count", rsx_fp_decompile(prog, sizeof prog, RSX_FP_CTRL_AUTO, h, sizeof h) == 1);
++        check(bx2 ? "bx2_on" : "bx2_off", h, bx2
++              ? "(rsx_tex[3].Sample(rsx_samp[3], ((r[0]).xyzw).xy) * 2.0 - 1.0)"
++              : "(float4)(rsx_tex[3].Sample(rsx_samp[3], ((r[0]).xyzw).xy));");
++    }
++
++    /* What the texture unit does to a sample: compare, decode, expand. */
++    {
++        static char h[16384];
++        static const char kProg[] = "\nfloat4 main(PSInput input) : SV_TARGET {\n"
++            "a = rsx_tex[2].Sample(rsx_samp[2], ((r[0]).xyzw).xy); "
++            "b = rsx_tex[3].Sample(rsx_samp[3], ((r[0]).xyzw).xy); "
++            "c = rsx_tex[2].Sample(rsx_samp[2], ((r[1]).xyzw).xy / ((r[1]).xyzw).w); "
++            "d = rsx_tex[4].SampleLevel(rsx_samp[4], ((r[1]).xyzw).xy, ((r[2]).xyzw).x);\n"
++            "    return (_o == _o) ? _o : (float4)0;\n}\n";
++        rsx_fp_unit_ops ops[16];
++        memset(ops, 0, sizeof ops);
++        strcpy(h, kProg);
++        check_true("ops_none", rsx_fp_apply_unit_ops(h, sizeof h, ops) == 0 && !strcmp(h, kProg));
++        ops[2].compare = 6; ops[2].unnorm = 1; ops[3].gamma = 7; ops[4].expand = 15;
++        check_true("ops_sites", rsx_fp_apply_unit_ops(h, sizeof h, ops) == 4);
++        check("ops_compare", h, "a = rsx_shadow2(((r[0]).xyzw).xyz);");
++        check("ops_compare_proj", h, "c = rsx_shadow2(((r[1]).xyzw).xyz / ((r[1]).xyzw).w);");
++        check("ops_compare_fn", h, "(d >= (float4)z)");
++        check("ops_compare_texels", h, "uv = c.xy / size;");
++        check("ops_gamma", h, "b = rsx_to_linear(rsx_tex[3].Sample(rsx_samp[3], "
++              "((r[0]).xyzw).xy), float4(1.0, 1.0, 1.0, 0.0));");
++        check("ops_expand", h, "d = rsx_expand(rsx_tex[4].SampleLevel(");
++        check_true("srgb_out", rsx_fp_apply_srgb_output(h, sizeof h) == 1);
++        check("srgb_out_ret", h, "rsx_to_srgb((_o == _o) ? _o : (float4)0);\n    return _srgb;");
++        strcpy(h, kProg);
++        memset(ops, 0, sizeof ops);
++        ops[3].lod_bias = -256; ops[3].gamma = 7; ops[4].lod_bias = -256;
++        check_true("bias_sites", rsx_fp_apply_unit_ops(h, sizeof h, ops) == 2);
++        check("bias_sample", h, "b = rsx_to_linear(rsx_tex[3].SampleBias(rsx_samp[3], "
++              "((r[0]).xyzw).xy, -1), float4(");
++        check("bias_level", h, "d = rsx_tex[4].SampleLevel(rsx_samp[4], ((r[1]).xyzw).xy, ((r[2]).xyzw).x);");
++        strcpy(h, "x = rsx_tex[4].SampleBias(rsx_samp[4], (a).xy, (b).x);");
++        check_true("bias_added", rsx_fp_apply_unit_ops(h, sizeof h, ops) == 1 &&
++                   !strcmp(h, "x = rsx_tex[4].SampleBias(rsx_samp[4], (a).xy, (b).x + (-1));"));
++        {
++            static char b[16384];
++            strcpy(b, "cbuffer C {\n    float4 fp_alpha;\n};");
++            strcat(b, kProg);
++            check_true("bounds_ok", rsx_fp_apply_depth_bounds(b, sizeof b, 15, 0) == 1);
++            check("bounds_row", b, "float4 fp_alpha;\n    float4 fp_zbounds;\n};");
++            check("bounds_test", b, "SV_TARGET {\n    const float _zb = rsx_tex[15].Load(");
++            check_true("bounds_cube", rsx_fp_apply_depth_bounds(b, sizeof b, 2, 4) < 0);
++        }
++        ops[2].compare = 6;
++        strcpy(h, kProg);
++        check_true("ops_no_room", rsx_fp_apply_unit_ops(h, (unsigned)strlen(h) + 9u, ops) < 0);
 +    }
 +
      printf("\n===========================================\n");
@@ -2953,7 +3659,7 @@ index 0000000..c7de516
 +    return s_bad != 0;
 +}
 diff --git a/libs/video/tests/test_rsx_draw_engine.c b/libs/video/tests/test_rsx_draw_engine.c
-index 09a76df..71b8e7e 100644
+index 09a76df..4a79cc9 100644
 --- a/libs/video/tests/test_rsx_draw_engine.c
 +++ b/libs/video/tests/test_rsx_draw_engine.c
 @@ -90,6 +90,8 @@ typedef struct {
@@ -2977,7 +3683,19 @@ index 09a76df..71b8e7e 100644
      if (stub.texture_live_cap && stub.n_texture_live >= stub.texture_live_cap) return 0;
      stub.last_created_texture = stub_handle();
      if (stub.last_created_texture) stub.n_texture_live++;
-@@ -264,6 +267,9 @@ static void stub_clear_ds_rect(void* u, u32 d, u32 f, float z, u8 st, u32 x, u32
+@@ -195,8 +198,9 @@ static void stub_bind_vs(void* u, const void* d, u32 n) { (void)u; (void)d; (voi
+ static void stub_bind_ps(void* u, const void* d, u32 n)
+ {
+     (void)u;
+-    if (d && n >= sizeof stub.ps_tail)
+-        memcpy(stub.ps_tail, (const u8*)d + n - sizeof stub.ps_tail, sizeof stub.ps_tail);
++    /* fp_alpha: the depth bounds row follows it */
++    if (d && n >= sizeof stub.ps_tail + 16u)
++        memcpy(stub.ps_tail, (const u8*)d + n - 16u - sizeof stub.ps_tail, sizeof stub.ps_tail);
+ }
+ 
+ static void stub_bind_textures(void* u, const u32* tex,
+@@ -264,6 +268,9 @@ static void stub_clear_ds_rect(void* u, u32 d, u32 f, float z, u8 st, u32 x, u32
      stub.last_clear_depth = z;
  }
  
@@ -2987,7 +3705,7 @@ index 09a76df..71b8e7e 100644
  static u32 stub_surface_region(void* u, u32 surface, u32 w, u32 h, u32 remap, u32 fmt)
  {
      (void)u; (void)remap; (void)fmt;
-@@ -371,6 +377,7 @@ static rsx_draw_backend g_stub_backend = {
+@@ -371,6 +378,7 @@ static rsx_draw_backend g_stub_backend = {
      .set_viewport = stub_viewport,
      .set_scissor = stub_scissor,
      .set_stencil_ref = stub_stencil_ref,
@@ -2995,7 +3713,7 @@ index 09a76df..71b8e7e 100644
      .draw = stub_draw,
      .clear_color = stub_clear_color,
      .clear_depth_stencil = stub_clear_ds,
-@@ -615,11 +622,11 @@ static void test_mrt_set(void)
+@@ -615,11 +623,11 @@ static void test_mrt_set(void)
      /* A texture unit naming target C must not alias it: reading a target the
       * pass writes is undefined, and an MRT set writes more than one. */
      bind_texture_unit(RSX_LOCATION_LOCAL, 0x60000u);
@@ -3011,7 +3729,7 @@ index 09a76df..71b8e7e 100644
  
      /* Back to target A alone: one attachment, and a pipeline of its own,
       * because the attachment count is part of the pipeline key. */
-@@ -882,6 +889,43 @@ static void test_surface_subregions(void)
+@@ -882,6 +890,43 @@ static void test_surface_subregions(void)
      engine_down();
  }
  
@@ -3055,7 +3773,7 @@ index 09a76df..71b8e7e 100644
  /* ---- 5. restart cuts and topology expansion ------------------------------ */
  
  static void test_restart_expansion(void)
-@@ -1474,6 +1518,7 @@ int main(void)
+@@ -1474,6 +1519,7 @@ int main(void)
      test_pipeline_key();
      test_pipeline_capacity();
      test_surface_subregions();
