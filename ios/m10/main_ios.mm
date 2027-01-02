@@ -349,10 +349,11 @@ static NSString* prepare_session(NSString* __strong* out_elf, BOOL anyway) {
     static const char* const env[][2] = {
         {"SPU_INTERP_UNLIFTED", "1"}, {"SPURS_PM_OWNS_READY", "1"}, {"GCM_SEMA_ACQUIRE", "1"},
         {"GCM_PARK_RESYNC_MS", "2000000000"}, {"GCM_FLIP_MIN_MS", "250"}, {"GCM_FLIP_PACE_WINDOW", "3"},
-        /* Uma thread por fila de jobs (o jogo cria 18). Com menos, a fila do tecido,
-         * longa, segurava na mesma thread as de RenJobSet, RenderJobs e RsxSync. */
-        {"SPURS_KERN_THREADS", "18"},
-        {"SPURS_KERN_PARALLEL", "7,13,14,15,16,2,12,8,9,10,17,1,0,4,6,11,3"},
+        {"GCM_FLIP_CAP_HZ", "60"},
+        /* Seis, como as SPUs do console. Uma thread para cada uma das 18 filas foi
+         * testada: o jogo chegou a pedir memoria de video alem dos 256 MB e a travar
+         * (4 de 6 corridas no Linux; com seis, nenhuma). Causa ainda aberta. */
+        {"SPURS_KERN_THREADS", "6"}, {"SPURS_KERN_PARALLEL", "7,13,14,15,16"},
         {"SPURS_KERN_BUSY_RERUN", "1"}, {"SPURS_KERN_IDLE_SHIFT", "0"},
     };
     for (auto& e : env) setenv(e[0], e[1], 0);

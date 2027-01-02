@@ -519,6 +519,47 @@ index b444f7a..1d7b9ec 100644
      return CELL_OK;
  }
  
+diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
+index eb74db1..c208dd4 100644
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -1509,6 +1509,27 @@ static int gcm_flip_pacing_active(void)
+     return !s_window || (s_pace_window_open && s_pace_window_open <= s_window);
+ }
+ 
++/* GCM_FLIP_CAP_HZ=<n>: never complete flips faster than the display would, all
++ * the time and apart from the pacing above. Nothing in this runtime is as slow
++ * as an RSX, so a loading screen could flip several hundred times a second;
++ * God of War: Ascension counts frames before it reuses video memory, and at
++ * that speed its compactor moves blocks past the end of the 256 MB. */
++static int gcm_flip_over_cap(void)
++{
++    static long long s_gap_ns = -1, s_next_ns;
++    if (s_gap_ns < 0) {
++        const char* e = getenv("GCM_FLIP_CAP_HZ");
++        const int hz = e ? atoi(e) : 0;
++        s_gap_ns = hz > 0 ? 1000000000ll / hz : 0;
++    }
++    if (!s_gap_ns) return 0;
++    const long long now = (long long)get_timestamp_ns();
++    if (now < s_next_ns) return 1;
++    /* Keep the beat while on time; a late frame starts a new one. */
++    s_next_ns = now - s_next_ns < s_gap_ns ? s_next_ns + s_gap_ns : now + s_gap_ns;
++    return 0;
++}
++
+ static int gcm_flip_too_early(void)
+ {
+     extern unsigned long long ps3_ms_now(void);
+@@ -1868,7 +1889,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+ 
+         if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
+             extern s32 cellGcmSetFlipCommand(u32 bufferId);
+-            if (gcm_flip_too_early()) { why = "flip-pace-wait"; break; }
++            if (gcm_flip_over_cap() || gcm_flip_too_early()) { why = "flip-pace-wait"; break; }
+             s_fifo_getoff += 4;
+             /* Count the flip WORDS the title actually writes into the FIFO,
+              * separately from the presents that result. When a title stops
 diff --git a/libs/video/rsx_bc_decode.h b/libs/video/rsx_bc_decode.h
 new file mode 100644
 index 0000000..1682f6c
@@ -2041,22 +2082,24 @@ index d2715f2..d1d255a 100644
      if (spvc_compiler_install_compiler_options(comp, opt) != SPVC_SUCCESS) {
          put_log(log, log_size, "MSL options install", spvc_context_get_last_error_string(ctx));
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index d8add35..1f399a2 100644
+index d8add35..771f61d 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
-@@ -804,6 +804,11 @@ static int vk_submit_current(VkSemaphore signal)
+@@ -804,6 +804,13 @@ static int vk_submit_current(VkSemaphore signal)
      VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                          .commandBufferCount = 1, .pCommandBuffers = &s_vk.cmd,
                          .signalSemaphoreCount = signal ? 1u : 0u, .pSignalSemaphores = &signal };
-+    /* PS3RECOMP_VK_NULL_GPU=1: submit nothing, to time the CPU side on a
-+     * machine whose GPU is a software one. The picture is meaningless. */
++    /* PS3RECOMP_VK_NULL_GPU=<ms>: submit nothing, to time the CPU side on a
++     * machine whose GPU is a software one; above 1, every submission takes
++     * that long. The picture, and what the guest reads back, is meaningless. */
 +    { static int s_null = -1;
-+      if (s_null < 0) s_null = getenv("PS3RECOMP_VK_NULL_GPU") != NULL;
-+      if (s_null) si.commandBufferCount = 0; }
++      if (s_null < 0) { const char* e = getenv("PS3RECOMP_VK_NULL_GPU"); s_null = e ? atoi(e) : 0; }
++      if (s_null) si.commandBufferCount = 0;
++      if (s_null > 1) { struct timespec d = { 0, s_null * 1000000l }; nanosleep(&d, NULL); } }
      VK_CHECK(pvkResetFences(s_vk.device, 1, &s_vk.fence), "vkResetFences");
      VK_CHECK(pvkQueueSubmit(s_vk.queue, 1, &si, s_vk.fence), "vkQueueSubmit");
      if (s_vb.fences[0]) s_vb.inflight[s_vb.slot] = 1;
-@@ -4539,7 +4544,12 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4539,7 +4546,12 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
                               0, 1, &set, 0, NULL);
      VkDeviceSize off = v_off;
      pvkCmdBindVertexBuffers(s_vk.cmd, 0, 1, &s_vb.ring.buf, &off);
@@ -2570,6 +2613,20 @@ index a3c9a6e..51d20a7 100644
      return 0;
  }
  
+diff --git a/runtime/ppu/tests/smoke/smoke_recomp.c b/runtime/ppu/tests/smoke/smoke_recomp.c
+index 092654c..f2cb2c1 100644
+--- a/runtime/ppu/tests/smoke/smoke_recomp.c
++++ b/runtime/ppu/tests/smoke/smoke_recomp.c
+@@ -62,7 +62,9 @@
+  * its source preamble; the smoke title, having no generated source, declares
+  * them here. */
+ extern void ps3_hle_call(unsigned int nid, ppu_context* ctx);
++#ifndef g_trampoline_fn   /* a field of the context, where the lifter made it one */
+ extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
++#endif
+ 
+ /* Drain pending cross-fragment trampolines after a call, exactly as the
+  * lifter's DRAIN_TRAMPOLINE does. The smoke title emits no tail calls, so this
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
 index 0c066d1..d6258b5 100644
 --- a/runtime/spu/spu_channels.c
