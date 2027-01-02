@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Roda o port arm64 com o ELF e SEM os dados do jogo, e relata ate' onde foi.
+"""Roda o port com o ELF e uma pasta de jogo SINTETICA, e relata ate' onde foi.
 
 Isso prova (ou desmente) o que um build sozinho nao prova: que o codigo PPU
-traduzido executa em arm64, que o HLE responde e que o backend Metal inicia com
-tradutor de shader. Nao prova imagem: sem os PSARC o jogo nao tem o que desenhar.
-O ponto esperado e' o jogo procurar USRDIR/ARCHIVES, nao achar e abortar por
-conta propria. Chegar la' e' sucesso; morrer antes, nao.
+traduzido executa, que o HLE responde, que o backend Metal inicia e que o jogo
+chega a montar o video. Nao prova imagem: os PSARC sinteticos nao tem o que
+desenhar. O ponto esperado e' o jogo registrar os buffers de video, pedir o
+R_FX.WAD, nao achar e encerrar por conta propria, sem morrer por sinal.
+O caminho imita o tamanho dos do LiveContainer, que ja' estourou um buffer.
 """
-import argparse, os, re, signal, struct, subprocess, sys, tempfile, time
+import argparse, os, re, signal, subprocess, sys, tempfile, time
 from pathlib import Path
+from m10_fake_game import make
 
 ENV = {  # gowa-pc/scripts/run.sh; os mesmos do app iOS
     "SPU_INTERP_UNLIFTED": "1", "SPURS_PM_OWNS_READY": "1", "GCM_SEMA_ACQUIRE": "1",
@@ -19,19 +21,8 @@ ENV = {  # gowa-pc/scripts/run.sh; os mesmos do app iOS
     "SDL_AUDIODRIVER": "dummy",
 }
 
-DATA = r"\[fs\] open FAIL guest='[^']*USRDIR/ARCHIVES'"
-
-def param_sfo(fields):
-    """PARAM.SFO minimo, so com campos de texto."""
-    keys = data = index = b""
-    for name, value in sorted(fields.items()):
-        raw = value.encode() + b"\0"
-        index += struct.pack("<HHIII", len(keys), 0x0204, len(raw), len(raw), len(data))
-        keys += name.encode() + b"\0"
-        data += raw
-    keys += b"\0" * (-len(keys) % 4)
-    k = 20 + len(index)
-    return struct.pack("<4sIIII", b"\0PSF", 0x101, k, k + len(keys), len(fields)) + index + keys + data
+REACHED = r"\[cellGcmSys\] SetDisplayBuffer\(id=2.*"
+WANTS = r"\[fs\] open FAIL guest='[^']*R_FX\.WAD'"
 
 def main():
     ap = argparse.ArgumentParser()
@@ -40,12 +31,9 @@ def main():
     ap.add_argument("--report", type=Path, required=True)
     ap.add_argument("--seconds", type=int, default=45)
     a = ap.parse_args()
-    root = Path(tempfile.mkdtemp(prefix="m10-"))
+    root = Path(tempfile.mkdtemp(prefix="m10-")) / ("A" * 36) / "Documents/Data/Application" / ("B" * 36) / "vfs"
     title = root / "title"
-    (title / "USRDIR").mkdir(parents=True)
-    (title / "PARAM.SFO").write_bytes(param_sfo({
-        "TITLE_ID": "NPUA80918", "CATEGORY": "HG", "TITLE": "God of War: Ascension",
-        "VERSION": "01.00", "APP_VER": "01.12", "PS3_SYSTEM_VER": "04.3100"}))
+    make(title, True)
     for link in (root / "bdvd/PS3_GAME", root / "hdd0/game/NPUA80918"):
         link.parent.mkdir(parents=True)
         link.symlink_to(title)
@@ -69,21 +57,26 @@ def main():
     for what, pat in (("entrada do jogo despachada", r"\[boot\] dispatching entry"),
                       ("Metal iniciado", r"\[RSX metal\] \w+ on .*"),
                       ("tipo do jogo", r"\[cellGame\] CATEGORY.*"),
-                      ("cellGcm inicializado", r".*cellGcm.*[Ii]nit.*"),
+                      ("cellGcm inicializado", r"\[cellGcmSys\] Init.*"),
                       ("SPURS", r".*[Ss]purs.*[Ii]nit.*"),
                       ("DXT", r"\[rsx engine/metal\] DXT.*"),
                       ("policy module do SPURS", r".*PM resolved.*"),
-                      ("parou por falta dos dados", DATA)):
+                      ("buffers de video registrados", REACHED),
+                      ("pediu conteudo real", WANTS),
+                      ("encerrou por conta propria", r".*the title ended itself|.*sys_process_exit\(code.*")):
         m = re.search(pat, text)
         facts.append((what, m.group(0).strip()[:160] if m else "NAO apareceu no log"))
-    summary = "### Boot sem dados do jogo\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in facts) + "\n"
+    summary = "### Boot com arquivos sinteticos\n\n" + "\n".join(f"- **{k}:** {v}" for k, v in facts) + "\n"
     (a.report / "boot-summary.md").write_text(summary)
     print(summary)
     print("--- fim do log ---\n" + "\n".join(text.splitlines()[-60:]))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write(summary)
-    if not re.search(DATA, text):
-        sys.exit("o boot nao chegou a procurar os dados do jogo")
+    if rc is not None and rc < 0:
+        sys.exit("o boot morreu por sinal")
+    for what, pat in (("registrar os buffers de video", REACHED), ("pedir o R_FX.WAD", WANTS)):
+        if not re.search(pat, text):
+            sys.exit("o boot nao chegou a " + what)
 
 if __name__ == "__main__":
     main()

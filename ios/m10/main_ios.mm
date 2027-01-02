@@ -35,6 +35,7 @@ int gowa_guest_main(int argc, char** argv);             /* main.cpp, renomeado *
 extern "C" unsigned ppu_boot_frames_presented(void);    /* main.cpp */
 extern "C" unsigned cellGcm_flip_request_count(void);   /* libs/video/cellGcmSys.c */
 extern "C" uint32_t rsx_draw_engine_guest_draws(void);  /* draws do quadro atual */
+extern "C" void (*g_ps3_guest_exit_hook)(int32_t);       /* libs/system/sysPrxForUser.c */
 
 static NSString* const kTitle = @"NPUA80918";
 
@@ -150,15 +151,141 @@ static BOOL link_to(NSString* target, NSString* at) {
     return symlink(target.fileSystemRepresentation, at.fileSystemRepresentation) == 0;
 }
 
+/* ---- o que o jogo precisa encontrar -------------------------------------- */
+
+static const struct GameFile { const char* name; uint64_t bytes; char list; } kFiles[] = {
+#include "game_files.inc"
+};
+
+static uint64_t file_size(NSString* path) {
+    struct stat st;
+    return path && stat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0;
+}
+
+/* A pasta que tem mesmo os PSARC: USRDIR, ou a de uma copia aninhada. */
+static NSString* find_usrdir(NSString* title) {
+    NSString* usr = find_ci(title, @"USRDIR");
+    if (usr && find_ci(usr, @"GAME.PSARC")) return usr;
+    NSDirectoryEnumerator* e = [NSFileManager.defaultManager enumeratorAtPath:title];
+    for (NSString* p in e) {
+        if (e.level > 4) [e skipDescendants];
+        if ([p.lastPathComponent caseInsensitiveCompare:@"GAME.PSARC"] == NSOrderedSame)
+            return [title stringByAppendingPathComponent:p].stringByDeletingLastPathComponent;
+    }
+    return usr;
+}
+
+static NSData* list_bytes(char which) {
+    if (which == 'P') return [NSData dataWithBytes:"5" length:1];       /* PATCHES: TPPS1 a TPPS5 */
+    NSMutableArray* names = [NSMutableArray array];
+    for (auto& f : kFiles) if (f.list == which) [names addObject:@(f.name)];
+    return [[NSString stringWithFormat:@"%lu\r\n%@", (unsigned long)names.count,
+             [names componentsJoinedByString:@"\r\n"]] dataUsingEncoding:NSASCIIStringEncoding];
+}
+
+/* Confere a copia e escreve o resultado no log. As tres listas pequenas, se
+ * faltarem, entram por NPUA80918-DATA, onde o jogo procura primeiro: a pasta do
+ * usuario nunca e' alterada. Devolve nil, ou o que falta. */
+static NSString* check_files(NSString* usr, NSString* data_usr) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString*>* bad = [NSMutableArray array];
+    NSMutableSet* known = [NSMutableSet set];
+    unsigned good = 0;
+    for (auto& f : kFiles) {
+        NSString* name = @(f.name), *p = find_ci(usr, name);
+        [known addObject:name];
+        uint64_t n = file_size(p);
+        if (n == f.bytes) { good++; continue; }
+        [bad addObject:p ? [NSString stringWithFormat:@"%@ (incompleto: %llu de %llu bytes)", name, n, f.bytes]
+                         : [name stringByAppendingString:@" (falta)"]];
+    }
+    static const struct { const char* name; char which; } lists[] = {
+        {"ARCHIVES", 'A'}, {"LOCALIZED_ARCHIVES", 'L'}, {"PATCHES", 'P'}};
+    [fm createDirectoryAtPath:data_usr withIntermediateDirectories:YES attributes:nil error:NULL];
+    for (auto& l : lists) {
+        NSString* name = @(l.name), *ours = [data_usr stringByAppendingPathComponent:name];
+        NSData* want = list_bytes(l.which);
+        [known addObject:name];
+        if (file_size(find_ci(usr, name))) {
+            if ([[NSData dataWithContentsOfFile:ours] isEqualToData:want]) [fm removeItemAtPath:ours error:NULL];
+            continue;
+        }
+        fprintf(stderr, "[m10] dados: %s falta em USRDIR; fornecido pelo app%s\n", l.name,
+                [want writeToFile:ours atomically:YES] ? "" : " FALHOU");
+    }
+    fprintf(stderr, "[m10] dados: %u de %zu PSARC completos em %s\n", good, sizeof kFiles / sizeof *kFiles,
+            usr.fileSystemRepresentation);
+    for (NSString* b in bad) fprintf(stderr, "[m10] dados: %s\n", b.UTF8String);
+    unsigned other = 0;
+    for (NSString* f in [fm contentsOfDirectoryAtPath:usr error:NULL])
+        if (![known containsObject:f.uppercaseString] && other++ < 40)
+            fprintf(stderr, "[m10] dados: tambem ha %s\n", f.UTF8String);
+    if (!bad.count) return nil;
+    NSArray* head = [bad subarrayWithRange:NSMakeRange(0, MIN(bad.count, 5u))];
+    return [NSString stringWithFormat:@"A copia do jogo tem %lu arquivo(s) com problema em USRDIR:\n%@%@\n"
+            "Copie-os de novo. Toque em Iniciar outra vez para tentar mesmo assim.", (unsigned long)bad.count,
+            [head componentsJoinedByString:@"\n"], bad.count > head.count ? @"\n..." : @""];
+}
+
+/* ---- VFS ----------------------------------------------------------------- */
+
+/* Fora de Documentos: la' o app Arquivos mostrava os links como copias do jogo. */
+static NSString* vfs(NSString* name) {
+    NSString* d = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
+                   stringByAppendingPathComponent:@"AscensionRecomp/vfs"];
+    return name ? [d stringByAppendingPathComponent:name] : d;
+}
+
+/* O primeiro M10 usava Documentos/m10 (com os saves) e, por um caminho cortado em
+ * 127 bytes, criava uma pasta vazia fora do lugar. rmdir so apaga pasta vazia. */
+static void migrate_old_vfs(void) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* old = docs(@"m10");
+    const char* was = [old stringByAppendingPathComponent:@"hdd0/game"].fileSystemRepresentation;
+    if (strlen(was) > 127 && was[127] != '/' && was[126] != '/') {
+        char cut[128];
+        memcpy(cut, was, 127); cut[127] = 0;
+        if (rmdir(cut) == 0) fprintf(stderr, "[m10] pasta vazia do build anterior removida: %s\n", cut);
+    }
+    if (![fm fileExistsAtPath:old] || [fm fileExistsAtPath:vfs(nil)]) return;
+    [fm createDirectoryAtPath:vfs(nil).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSError* e = nil;
+    BOOL ok = [fm moveItemAtPath:old toPath:vfs(nil) error:&e];
+    fprintf(stderr, "[m10] Documentos/m10 movida para fora de Documentos: %s\n", ok ? "ok" : e.localizedDescription.UTF8String);
+}
+
+/* Monta hdd0/game/NPUA80918 como pasta de links, um por item do titulo, com
+ * USRDIR e PARAM.SFO nos nomes exatos que o jogo usa. */
+static BOOL mount_title(NSString* title, NSString* usr) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* at = vfs([@"hdd0/game/" stringByAppendingString:kTitle]);
+    struct stat st;
+    if (lstat(at.fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode)) unlink(at.fileSystemRepresentation);
+    if (![fm createDirectoryAtPath:at withIntermediateDirectories:YES attributes:nil error:NULL]) return NO;
+    for (NSString* f in [fm contentsOfDirectoryAtPath:at error:NULL]) {
+        NSString* p = [at stringByAppendingPathComponent:f];
+        if (lstat(p.fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode)) unlink(p.fileSystemRepresentation);
+    }
+    for (NSString* f in [fm contentsOfDirectoryAtPath:title error:NULL]) {
+        NSString* up = f.uppercaseString;
+        if ([up isEqualToString:@"USRDIR"] || [up isEqualToString:@"PARAM.SFO"]) continue;
+        link_to([title stringByAppendingPathComponent:f], [at stringByAppendingPathComponent:f]);
+    }
+    return link_to(usr, [at stringByAppendingPathComponent:@"USRDIR"]) &&
+           link_to(find_ci(title, @"PARAM.SFO"), [at stringByAppendingPathComponent:@"PARAM.SFO"]) &&
+           link_to(at, vfs(@"bdvd/PS3_GAME"));
+}
+
 /* Devolve nil se pronto, ou o motivo de nao poder iniciar. */
-static NSString* prepare_session(NSString* __strong* out_elf) {
+static NSString* prepare_session(NSString* __strong* out_elf, BOOL anyway) {
     char buf[1024];
     int rc = ARGameFolderBeginGuestSession(buf, sizeof buf);
     if (rc != 0) return @"Escolha primeiro a pasta do jogo (NPUA80918).";
     NSString* title = [NSFileManager.defaultManager stringWithFileSystemRepresentation:buf length:strlen(buf)];
     if (!find_ci(title, @"USRDIR") && find_ci(title.stringByDeletingLastPathComponent, @"PARAM.SFO"))
         title = title.stringByDeletingLastPathComponent;
-    NSString* usr = find_ci(title, @"USRDIR");
+    NSString* usr = find_usrdir(title);
+    if (usr && find_ci(usr.stringByDeletingLastPathComponent, @"PARAM.SFO")) title = usr.stringByDeletingLastPathComponent;
     NSString* why = nil, *elf = nil, *seen = nil;
     if (!usr || !find_ci(title, @"PARAM.SFO")) {
         why = @"A pasta escolhida precisa conter PARAM.SFO e USRDIR.";
@@ -177,19 +304,20 @@ static NSString* prepare_session(NSString* __strong* out_elf) {
             ? [NSString stringWithFormat:@"%@ nao e' o ELF de que este app foi compilado (%.12s...). Use o da versao 1.12.", seen, GOWA_ELF_SHA256]
             : @"GOWA.ELF descriptografado nao encontrado. Use \"Importar GOWA.ELF\".";
     }
-    NSString* hdd0 = docs(@"m10/hdd0"), *hdd1 = docs(@"m10/hdd1"), *bdvd = docs(@"m10/bdvd");
     if (!why) {
-        [NSFileManager.defaultManager createDirectoryAtPath:hdd1 withIntermediateDirectories:YES attributes:nil error:NULL];
-        [NSFileManager.defaultManager createDirectoryAtPath:docs(@"m10/hdd0/home/00000001/savedata")
-                                withIntermediateDirectories:YES attributes:nil error:NULL];
-        if (!link_to(title, [hdd0 stringByAppendingPathComponent:[@"game/" stringByAppendingString:kTitle]]) ||
-            !link_to(title, [bdvd stringByAppendingPathComponent:@"PS3_GAME"]))
-            why = @"Nao consegui montar o VFS em Documentos/m10.";
+        migrate_old_vfs();
+        for (NSString* d in @[@"hdd1", @"hdd0/home/00000001/savedata"])
+            [NSFileManager.defaultManager createDirectoryAtPath:vfs(d) withIntermediateDirectories:YES attributes:nil error:NULL];
+        if (!mount_title(title, usr)) why = @"Nao consegui montar o VFS do jogo.";
+    }
+    if (!why) {
+        NSString* missing = check_files(usr, vfs(@"hdd0/game/NPUA80918-DATA/USRDIR"));
+        if (!anyway) why = missing;
     }
     if (why) { ARGameFolderEndGuestSession(); return why; }
 
     struct { const char* k; NSString* v; } paths[] = {
-        {"PS3_VFS_ROOT", bdvd}, {"PS3_HDD0_ROOT", hdd0}, {"PS3_HDD1_ROOT", hdd1},
+        {"PS3_VFS_ROOT", vfs(@"bdvd")}, {"PS3_HDD0_ROOT", vfs(@"hdd0")}, {"PS3_HDD1_ROOT", vfs(@"hdd1")},
         {"PS3_DEV_FLASH", docs(@"dev_flash")},
         {"PS3_BOOT_PATH", @"/dev_hdd0/game/NPUA80918/USRDIR/GOWA.SELF"},
         {"PS3RECOMP_METAL_FRAME_DUMP", docs(@"m10-ultimo-quadro.ppm")},
@@ -208,7 +336,7 @@ static NSString* prepare_session(NSString* __strong* out_elf) {
     for (auto& e : env) setenv(e[0], e[1], 0);
     /* O runtime usa alguns caminhos relativos (saves, caches); o cwd de um app
      * iOS e' "/", que nao e' gravavel. */
-    chdir(docs(@"m10").fileSystemRepresentation);
+    chdir(vfs(nil).fileSystemRepresentation);
     fprintf(stderr, "[m10] jogo=%s\n[m10] elf=%s\n", title.fileSystemRepresentation, elf.fileSystemRepresentation);
     *out_elf = elf;
     return nil;
@@ -216,6 +344,15 @@ static NSString* prepare_session(NSString* __strong* out_elf) {
 
 static std::atomic<int> g_guest_state{0};   /* 0 parado, 1 rodando, 2 terminou */
 static std::atomic<int> g_guest_rc{0};
+
+/* O jogo pediu para encerrar. exit() num app iOS parece um crash e leva o
+ * motivo junto: para-se a thread e a tela diz o que houve. */
+static void guest_exit(int32_t rc) {
+    g_guest_rc = rc;
+    g_guest_state = 2;
+    fprintf(stderr, "[m10] o jogo encerrou a si mesmo, codigo %d\n", rc);
+    for (;;) sleep(3600);
+}
 
 static void* guest_thread(void* arg) {
     pthread_setname_np("gowa.ppu.main");
@@ -266,6 +403,7 @@ static void* guest_thread(void* arg) {
     BOOL _pickingElf;
     CFTimeInterval _start;
     unsigned _ticks;
+    BOOL _warned;
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -379,8 +517,8 @@ static void* guest_thread(void* arg) {
 - (void)startGame {
     if (g_guest_state.load()) return;
     NSString* elf = nil;
-    NSString* why = prepare_session(&elf);
-    if (why) { _message.text = why; return; }
+    NSString* why = prepare_session(&elf, _warned);
+    if (why) { _message.text = why; _warned = [why hasPrefix:@"A copia"]; return; }
     [self run:elf];
 }
 
@@ -390,6 +528,12 @@ static void* guest_thread(void* arg) {
     [super viewDidAppear:animated];
     const char* smoke = getenv("M10_SMOKE_ELF");
     if (smoke && !g_guest_state.load()) [self run:@(smoke)];
+    else if (getenv("M10_SMOKE_FOLDER") && !g_guest_state.load()) {
+        [self detectFolder];        /* o caminho inteiro do usuario, com uma pasta sintetica */
+        [self startGame];           /* avisa dos arquivos sinteticos */
+        fprintf(stderr, "[m10] aviso: %s\n", _message.text.UTF8String);
+        [self startGame];           /* inicia mesmo assim */
+    }
 }
 #endif
 
@@ -400,6 +544,7 @@ static void* guest_thread(void* arg) {
         return;
     }
     cellPad_set_host_adapter(pad_read, pad_rumble);
+    g_ps3_guest_exit_hook = guest_exit;
     [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:NULL];
     [AVAudioSession.sharedInstance setActive:YES error:NULL];
     UIApplication.sharedApplication.idleTimerDisabled = YES;
@@ -429,7 +574,7 @@ static void* guest_thread(void* arg) {
     const unsigned draws = rsx_draw_engine_guest_draws();
     const double t = CACurrentMediaTime() - _start, mem = os_proc_available_memory() / 1048576.0;
     NSString* state = g_guest_state.load() == 2
-        ? [NSString stringWithFormat:@"jogo terminou (%d)", g_guest_rc.load()] : @"rodando";
+        ? [NSString stringWithFormat:@"o jogo encerrou (codigo %d), veja m10-log.txt", g_guest_rc.load()] : @"rodando";
     _hud.text = [NSString stringWithFormat:@" %@ %.0fs  quadros %u  flips pedidos %u  draws %u  livre %.0f MB ",
                  state, t, shown, asked, draws, mem];
     if (_ticks++ % 5 == 0)

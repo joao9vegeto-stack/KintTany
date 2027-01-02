@@ -254,10 +254,50 @@ index bb33d2f..32eff12 100644
   * Poll dispatcher
   * -----------------------------------------------------------------------*/
 diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
-index 28a7adc..d9cdd7b 100644
+index 28a7adc..a2bfb5d 100644
 --- a/libs/system/cellGame.c
 +++ b/libs/system/cellGame.c
-@@ -333,6 +333,14 @@ void cellGame_init_from_paramsfo(const char* sfo_path)
+@@ -57,7 +57,11 @@ static char s_app_ver[16]   = "01.00";
+  *
+  * The literal below is only the fallback for a host with no VFS configured;
+  * content_root() resolves the real one on first use. */
+-static char s_content_path[CELL_GAME_PATH_MAX] = "./gamedata/dev_hdd0/game";
++/* HOST paths. CELL_GAME_PATH_MAX (128) is the size of the GUEST buffers; an iOS
++ * container path alone is longer than that, and a cut path is a wrong directory
++ * that mkdir then creates. */
++#define HOST_PATH_CAP 1100
++static char s_content_path[HOST_PATH_CAP] = "./gamedata/dev_hdd0/game";
+ static int  s_content_path_resolved = 0;
+ 
+ static int  s_boot_checked = 0;
+@@ -93,7 +97,7 @@ static const char* content_root(void)
+ 
+ static void ensure_dirs(const char* path)
+ {
+-    char tmp[CELL_GAME_PATH_MAX];
++    char tmp[HOST_PATH_CAP];
+     strncpy(tmp, path, sizeof(tmp) - 1);
+     tmp[sizeof(tmp) - 1] = '\0';
+ 
+@@ -124,7 +128,7 @@ static int dir_exists(const char* path)
+  * so installation checks use the destination volume, without creating data. */
+ static s32 content_free_kb(void)
+ {
+-    char path[CELL_GAME_PATH_MAX];
++    char path[HOST_PATH_CAP];
+     snprintf(path, sizeof(path), "%s", s_content_path[0] ? s_content_path : ".");
+     for (;;) {
+ #ifdef _WIN32
+@@ -300,7 +304,7 @@ static void detect_patch_boot(void)
+     memcpy(boot_dir, dir, (size_t)(end - dir));
+     boot_dir[end - dir] = '\0';
+ 
+-    char sfo_path[CELL_GAME_PATH_MAX];
++    char sfo_path[HOST_PATH_CAP];
+     char category[8];
+     char title_id[64];
+     snprintf(sfo_path, sizeof sfo_path, "%s/%s/PARAM.SFO", content_root(), boot_dir);
+@@ -333,6 +337,14 @@ void cellGame_init_from_paramsfo(const char* sfo_path)
          printf("[cellGame] PARAM.SFO not read ('%s'); keeping title id '%s'\n",
                 sfo_path, s_title_id);
      }
@@ -272,6 +312,90 @@ index 28a7adc..d9cdd7b 100644
      sfo_load_params(sfo_path);
      detect_patch_boot();
  }
+@@ -402,12 +414,12 @@ s32 cellGameContentPermit(char* contentInfoPath, char* usrdirPath)
+            s_check_is_disc ? "/dev_bdvd/PS3_GAME" : "game-data dir");
+ 
+     if (!s_check_is_disc) {
+-        char host[CELL_GAME_PATH_MAX];
++        char host[HOST_PATH_CAP];
+         snprintf(host, sizeof host, "%s/%s/USRDIR", content_root(), s_check_dir);
+         ensure_dirs(host);
+     }
+ 
+-    char tmp[CELL_GAME_PATH_MAX];
++    char tmp[HOST_PATH_CAP];
+     uint32_t cip_ea = (uint32_t)(uintptr_t)contentInfoPath;
+     uint32_t usr_ea = (uint32_t)(uintptr_t)usrdirPath;
+     if (cip_ea) {
+@@ -441,7 +453,7 @@ s32 cellGameDataCheck(u32 type, const char* dirName, CellGameContentSize* size)
+     strncpy(s_check_dir, check_dir, sizeof(s_check_dir) - 1);
+     s_check_dir[sizeof(s_check_dir) - 1] = '\0';
+ 
+-    char path[CELL_GAME_PATH_MAX];
++    char path[HOST_PATH_CAP];
+     snprintf(path, sizeof(path), "%s/%s", content_root(), check_dir);
+ 
+     uint32_t size_ea = (uint32_t)(uintptr_t)size;
+@@ -720,13 +732,13 @@ s32 cellGameCreateGameData(CellGameSetInitParams* init, char* tmp_contentInfoPat
+      * precedes this call, which is exactly what firmware creates. */
+     const char* create_dir = s_check_dir[0] ? s_check_dir : s_title_id;
+ 
+-    char path[CELL_GAME_PATH_MAX];
++    char path[HOST_PATH_CAP];
+     snprintf(path, sizeof(path), "%s/%s", content_root(), create_dir);
+ 
+     ensure_dirs(path);
+ 
+     /* Also create USRDIR */
+-    char usrdir[CELL_GAME_PATH_MAX];
++    char usrdir[HOST_PATH_CAP];
+     snprintf(usrdir, sizeof(usrdir), "%s/USRDIR", path);
+     ensure_dirs(usrdir);
+ 
+@@ -734,7 +746,7 @@ s32 cellGameCreateGameData(CellGameSetInitParams* init, char* tmp_contentInfoPat
+      * results back to cellFs, which resolves PS3 virtual paths through VFS. */
+     uint32_t cip_ea = (uint32_t)(uintptr_t)tmp_contentInfoPath;
+     uint32_t usr_ea = (uint32_t)(uintptr_t)tmp_usrdirPath;
+-    char guest_path[CELL_GAME_PATH_MAX];
++    char guest_path[HOST_PATH_CAP];
+     if (cip_ea) {
+         snprintf(guest_path, sizeof(guest_path), "/dev_hdd0/game/%s", create_dir);
+         memcpy(vm_base + cip_ea, guest_path, strlen(guest_path) + 1);
+diff --git a/libs/system/sysPrxForUser.c b/libs/system/sysPrxForUser.c
+index b444f7a..1d7b9ec 100644
+--- a/libs/system/sysPrxForUser.c
++++ b/libs/system/sysPrxForUser.c
+@@ -168,6 +168,10 @@ static u32 s_next_heap_id = 1;
+ int g_sys_process_exit_called = 0;
+ s32 g_sys_process_exit_code   = 0;
+ 
++/* A host that cannot let the guest take the whole process down (an iOS app)
++ * installs this; it must not return. */
++void (*g_ps3_guest_exit_hook)(s32 exitcode) = 0;
++
+ void sys_process_exit(s32 exitcode)
+ {
+     g_sys_process_exit_code   = exitcode;
+@@ -195,6 +199,7 @@ void sys_process_exit(s32 exitcode)
+ #endif
+         }
+     }
++    if (g_ps3_guest_exit_hook) g_ps3_guest_exit_hook(exitcode);
+     exit(exitcode);
+ }
+ 
+@@ -1037,7 +1042,10 @@ s32 _sys_heap_free(sys_heap_t heap, void* ptr)
+ 
+ s32 sys_prx_exitspawn_with_level(void)
+ {
+-    printf("[sysPrxForUser] sys_prx_exitspawn_with_level() - no-op\n");
++    /* The last call of the SDK's exit(): it never returns on the console. Lifted
++     * code after it is unreachable, and returning there ran into a null call. */
++    printf("[sysPrxForUser] sys_prx_exitspawn_with_level(): the title ended itself\n");
++    sys_process_exit(g_sys_process_exit_called ? g_sys_process_exit_code : 1);
+     return CELL_OK;
+ }
+ 
 diff --git a/libs/video/rsx_bc_decode.h b/libs/video/rsx_bc_decode.h
 new file mode 100644
 index 0000000..1682f6c
@@ -688,3 +812,101 @@ index 11a7480..28fef0c 100644
      if (name != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), name);
      if (kr != KERN_SUCCESS) return 0;             /* nothing at or above it */
      if ((uintptr_t)a > addr) { *next = (uintptr_t)a; return 0; }
+diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
+index a8fcc8c..cc1f4f4 100644
+--- a/runtime/ppu/ppu_fs.cpp
++++ b/runtime/ppu/ppu_fs.cpp
+@@ -86,6 +86,7 @@ static void guest_strcpy(char* dst, uint32_t gaddr, size_t cap)
+ /* Defined in runtime/syscalls/sys_fs.c -- shared by all three path
+  * translators. (extern "C" is ill-formed at block scope.) */
+ extern "C" void ps3_vfs_ps3game_fallback(char* path, size_t cap);
++extern "C" void ps3_vfs_match_case(char* path);
+ 
+ /* Translate a guest path to a host path under ppu_vfs_root. Known PS3 mount
+  * prefixes are stripped; the rest is appended to the root. */
+@@ -102,6 +103,7 @@ static void host_path(char* out, size_t cap, const char* guest)
+     if (hdd0_root && strncmp(guest, "/dev_hdd0/", 10) == 0) {
+         snprintf(out, cap, "%s/%s", hdd0_root, guest + 10);
+         for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
++        ps3_vfs_match_case(out);
+         return;
+     }
+     static const char* hdd1_root = nullptr; static int hdd1_init = 0;
+@@ -154,6 +156,7 @@ static void host_path(char* out, size_t cap, const char* guest)
+     snprintf(out, cap, "%s/%s", ppu_vfs_root, rel);
+     for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
+     ps3_vfs_ps3game_fallback(out, cap);
++    ps3_vfs_match_case(out);
+ }
+ 
+ /* ---- fd / dir handle tables ---- */
+diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
+index 87231df..90fb843 100644
+--- a/runtime/syscalls/sys_fs.c
++++ b/runtime/syscalls/sys_fs.c
+@@ -6,6 +6,9 @@
+ #include "../../libs/filesystem/edat.h"
+ #include "../memory/vm.h"
+ #include <string.h>
++#ifndef _WIN32
++#include <strings.h>   /* strcasecmp */
++#endif
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <errno.h>
+@@ -89,6 +92,39 @@ static void fs_normalize_sep(char* p) {
+  *
+  * All three path translators call this -- sys_fs, cellFs and ppu_fs each do
+  * their own translation (see docs), and a guest path can arrive at any of them. */
++/* A dump copied by way of a case-insensitive file system can come out with other
++ * letter case, and iOS and Linux then do not find it. Last resort, for a path
++ * that does not exist: correct its components, from the first missing one on, to
++ * the entry that differs only in case. What has no such entry stays as asked. */
++void ps3_vfs_match_case(char* path)
++{
++#ifndef _WIN32
++    struct stat st;
++    if (!path || path[0] != '/' || stat(path, &st) == 0) return;
++    for (char* at = path; at; ) {
++        char* end = strchr(at + 1, '/');
++        if (end) *end = 0;
++        int found = at[1] == 0 || stat(path, &st) == 0;
++        if (!found) {
++            *at = 0;
++            DIR* d = opendir(at == path ? "/" : path);
++            *at = '/';
++            if (d) {
++                struct dirent* e;
++                while (!found && (e = readdir(d)))
++                    if (strcasecmp(e->d_name, at + 1) == 0) { memcpy(at + 1, e->d_name, strlen(e->d_name)); found = 1; }
++                closedir(d);
++            }
++        }
++        if (end) *end = '/';
++        if (!found) return;
++        at = end;
++    }
++#else
++    (void)path;
++#endif
++}
++
+ void ps3_vfs_ps3game_fallback(char* path, size_t cap)
+ {
+     struct stat st;
+@@ -140,6 +176,7 @@ void sys_fs_translate_path(const char* ps3_path, char* host_path, int host_path_
+         if (hdd0_root && strncmp(ps3_path, "/dev_hdd0/", 10) == 0) {
+             snprintf(host_path, (size_t)host_path_size, "%s/%s", hdd0_root, ps3_path + 10);
+             fs_normalize_sep(host_path);
++            ps3_vfs_match_case(host_path);
+             return;
+         }
+     }
+@@ -269,6 +306,7 @@ void sys_fs_translate_path(const char* ps3_path, char* host_path, int host_path_
+             snprintf(host_path, (size_t)host_path_size, "%s", alt2);
+     }
+     ps3_vfs_ps3game_fallback(host_path, (size_t)host_path_size);
++    ps3_vfs_match_case(host_path);
+ }
+ 
+ /* ---------------------------------------------------------------------------
