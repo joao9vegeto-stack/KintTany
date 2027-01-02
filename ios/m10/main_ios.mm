@@ -16,15 +16,20 @@
 #import "ARGameFolderStore.h"
 #include "cellPad_host.h"
 #include "rsx_metal_backend.h"
+#include <algorithm>
 #include <atomic>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
 #include <os/proc.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <string>
+#include <utility>
+#include <vector>
 #include <TargetConditionals.h>
 
 #ifndef GOWA_ELF_SHA256
@@ -321,6 +326,7 @@ static NSString* prepare_session(NSString* __strong* out_elf, BOOL anyway) {
         {"PS3_DEV_FLASH", docs(@"dev_flash")},
         {"PS3_BOOT_PATH", @"/dev_hdd0/game/NPUA80918/USRDIR/GOWA.SELF"},
         {"PS3RECOMP_METAL_FRAME_DUMP", docs(@"m10-ultimo-quadro.ppm")},
+        {"PS3RECOMP_METAL_FRAME_DUMP_MS", @"3000"},
     };
     for (auto& p : paths) setenv(p.k, p.v.fileSystemRepresentation, 1);
     /* Os mesmos padroes de gowa-pc/scripts/run.sh, a configuracao em que o port
@@ -372,25 +378,266 @@ static void* guest_thread(void* arg) {
 + (Class)layerClass { return CAMetalLayer.class; }
 @end
 
-@interface M10Stick : UIView
-@property(nonatomic) int shift;                       /* 16 = esquerdo, 0 = direito */
+/* O controle na tela. Uma view so, que recebe todos os toques: assim o dedo
+ * desliza de um botao a outro, o direcional aceita diagonais e cada analogico
+ * segue o dedo que o segurou, mesmo fora do circulo. */
+struct PadItem { int bit; CGPoint c; CGFloat r; CALayer* layer; };
+struct PadStick { int shift; CGPoint c, origin; CGFloat r; CAShapeLayer *base, *knob; UITouch* held; };
+
+@interface M10Pad : UIView
+- (void)releaseAll;
 @end
-@implementation M10Stick
-- (void)set:(UITouch*)t {
-    float x = 0, y = 0;
-    if (t) {
-        CGPoint p = [t locationInView:self];
-        CGFloat r = self.bounds.size.width / 2;
-        x = (float)((p.x - r) / r); y = (float)((p.y - r) / r);
-    }
-    uint32_t v = (uint32_t)stick(x) << 8 | stick(y), old = g_touch_sticks.load();
-    while (!g_touch_sticks.compare_exchange_weak(old, (old & ~(0xFFFFu << self.shift)) | v << self.shift)) {}
+@implementation M10Pad {
+    std::vector<PadItem> _items;
+    PadStick _stick[2];
+    CGPoint _dpad; CGFloat _dpadR;
+    CAShapeLayer* _arrows[4];                         /* cima, direita, baixo, esquerda */
+    NSMutableSet<UITouch*>* _touches;
+    uint32_t _down;
+    CGRect _laidOut;
+    UIImpactFeedbackGenerator* _tap;
 }
-- (void)touchesBegan:(NSSet<UITouch*>*)t withEvent:(UIEvent*)e { [self set:t.anyObject]; }
-- (void)touchesMoved:(NSSet<UITouch*>*)t withEvent:(UIEvent*)e { [self set:t.anyObject]; }
-- (void)touchesEnded:(NSSet<UITouch*>*)t withEvent:(UIEvent*)e { [self set:nil]; }
-- (void)touchesCancelled:(NSSet<UITouch*>*)t withEvent:(UIEvent*)e { [self set:nil]; }
+- (instancetype)initWithFrame:(CGRect)f {
+    self = [super initWithFrame:f];
+    self.multipleTouchEnabled = YES;
+    self.backgroundColor = UIColor.clearColor;
+    _touches = [NSMutableSet new];
+    _tap = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    return self;
+}
+
+- (CAShapeLayer*)shape:(UIBezierPath*)path fill:(CGFloat)fill line:(CGFloat)line {
+    CAShapeLayer* l = [CAShapeLayer layer];
+    l.path = path.CGPath;
+    l.fillColor = [UIColor colorWithWhite:0 alpha:fill].CGColor;
+    l.strokeColor = [UIColor colorWithWhite:1 alpha:line].CGColor;
+    l.lineWidth = 1.5;
+    l.contentsScale = self.traitCollection.displayScale;
+    [self.layer addSublayer:l];
+    return l;
+}
+- (void)label:(NSString*)t size:(CGFloat)size color:(UIColor*)c in:(CALayer*)l box:(CGSize)box {
+    CATextLayer* x = [CATextLayer layer];
+    UIFont* f = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
+    x.font = (__bridge CFTypeRef)f;
+    x.fontSize = size;
+    x.string = t;
+    x.alignmentMode = kCAAlignmentCenter;
+    x.foregroundColor = c.CGColor;
+    x.contentsScale = self.traitCollection.displayScale;
+    x.frame = CGRectMake(-box.width / 2, -f.lineHeight / 2, box.width, f.lineHeight);
+    [l addSublayer:x];
+}
+- (void)key:(NSString*)t bit:(int)bit at:(CGPoint)c size:(CGSize)z {
+    CAShapeLayer* l = [self shape:[UIBezierPath bezierPathWithRoundedRect:
+        CGRectMake(-z.width / 2, -z.height / 2, z.width, z.height) cornerRadius:z.height / 2] fill:.28 line:.45];
+    l.position = c;
+    [self label:t size:z.height * .42 color:[UIColor colorWithWhite:1 alpha:.85] in:l box:z];
+    _items.push_back({bit, c, MAX(z.width, z.height) / 2, l});
+}
+/* Os quatro simbolos em traco, nas cores do controle original. */
+- (void)face:(int)bit at:(CGPoint)c radius:(CGFloat)r {
+    CAShapeLayer* l = [self shape:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-r, -r, 2 * r, 2 * r)] fill:.28 line:.4];
+    l.position = c;
+    UIBezierPath* p = [UIBezierPath bezierPath];
+    const CGFloat k = r * .38;
+    UIColor* tint;
+    if (bit == B_TRI) {
+        [p moveToPoint:CGPointMake(0, -k * 1.1)]; [p addLineToPoint:CGPointMake(k * 1.1, k * .8)];
+        [p addLineToPoint:CGPointMake(-k * 1.1, k * .8)]; [p closePath];
+        tint = [UIColor colorWithRed:.45 green:.9 blue:.75 alpha:.95];
+    } else if (bit == B_CIRCLE) {
+        p = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(-k, -k, 2 * k, 2 * k)];
+        tint = [UIColor colorWithRed:1 green:.5 blue:.5 alpha:.95];
+    } else if (bit == B_CROSS) {
+        [p moveToPoint:CGPointMake(-k, -k)]; [p addLineToPoint:CGPointMake(k, k)];
+        [p moveToPoint:CGPointMake(k, -k)]; [p addLineToPoint:CGPointMake(-k, k)];
+        tint = [UIColor colorWithRed:.6 green:.75 blue:1 alpha:.95];
+    } else {
+        p = [UIBezierPath bezierPathWithRect:CGRectMake(-k, -k, 2 * k, 2 * k)];
+        tint = [UIColor colorWithRed:1 green:.65 blue:.9 alpha:.95];
+    }
+    CAShapeLayer* m = [CAShapeLayer layer];
+    m.path = p.CGPath; m.fillColor = nil; m.strokeColor = tint.CGColor;
+    m.lineWidth = 2.5; m.lineCap = kCALineCapRound; m.lineJoin = kCALineJoinRound;
+    [l addSublayer:m];
+    _items.push_back({bit, c, r, l});
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const UIEdgeInsets in = self.safeAreaInsets;
+    const CGRect b = self.bounds;
+    const CGRect now = CGRectMake(in.left, in.right, b.size.width, b.size.height);
+    if (CGRectEqualToRect(now, _laidOut)) return;
+    _laidOut = now;
+    [self releaseAll];
+    self.layer.sublayers = nil;
+    _items.clear();
+
+    /* Desenhado para 400 pt de altura; em telas maiores cresce ate' 1,35x. */
+    const CGFloat W = b.size.width, H = b.size.height, k = MIN(H / 400, 1.35);
+    const CGFloat lx = MAX(in.left, 16) + 72 * k, rx = W - MAX(in.right, 16) - 72 * k;
+    const CGFloat low = H - 84 * k;
+    const CGSize trig = CGSizeMake(84 * k, 36 * k), small = CGSizeMake(44 * k, 30 * k), pill = CGSizeMake(70 * k, 26 * k);
+    [self key:@"L2" bit:B_L2 at:CGPointMake(lx, 30 * k) size:trig];
+    [self key:@"L1" bit:B_L1 at:CGPointMake(lx, 76 * k) size:trig];
+    [self key:@"R2" bit:B_R2 at:CGPointMake(rx, 30 * k) size:trig];
+    [self key:@"R1" bit:B_R1 at:CGPointMake(rx, 76 * k) size:trig];
+    [self key:@"L3" bit:B_L3 at:CGPointMake(lx + 100 * k, H - 30 * k) size:small];
+    [self key:@"R3" bit:B_R3 at:CGPointMake(rx - 100 * k, H - 30 * k) size:small];
+    [self key:@"SELECT" bit:B_SELECT at:CGPointMake(W / 2 - 46 * k, H - 24 * k) size:pill];
+    [self key:@"START" bit:B_START at:CGPointMake(W / 2 + 46 * k, H - 24 * k) size:pill];
+
+    const CGPoint f = CGPointMake(rx - 2 * k, 180 * k);
+    const CGFloat d = 45 * k, r = 27 * k;
+    [self face:B_TRI at:CGPointMake(f.x, f.y - d) radius:r];
+    [self face:B_CROSS at:CGPointMake(f.x, f.y + d) radius:r];
+    [self face:B_SQUARE at:CGPointMake(f.x - d, f.y) radius:r];
+    [self face:B_CIRCLE at:CGPointMake(f.x + d, f.y) radius:r];
+
+    /* Direcional: uma cruz inteira; a seta acende conforme a direcao. */
+    _dpad = CGPointMake(lx, 174 * k); _dpadR = 54 * k;
+    const CGFloat a = 18 * k, R = _dpadR;
+    UIBezierPath* cross = [UIBezierPath bezierPath];
+    const CGPoint pts[] = {{-a,-R},{a,-R},{a,-a},{R,-a},{R,a},{a,a},{a,R},{-a,R},{-a,a},{-R,a},{-R,-a},{-a,-a}};
+    [cross moveToPoint:pts[0]];
+    for (int i = 1; i < 12; i++) [cross addLineToPoint:pts[i]];
+    [cross closePath];
+    CAShapeLayer* body = [self shape:cross fill:.28 line:.4];
+    body.lineJoin = kCALineJoinRound;
+    body.position = _dpad;
+    for (int i = 0; i < 4; i++) {
+        UIBezierPath* t = [UIBezierPath bezierPath];
+        const CGFloat u = 7 * k, at = R - 16 * k;
+        [t moveToPoint:CGPointMake(0, -at - u)]; [t addLineToPoint:CGPointMake(u, -at + u * .6)];
+        [t addLineToPoint:CGPointMake(-u, -at + u * .6)]; [t closePath];
+        _arrows[i] = [CAShapeLayer layer];
+        _arrows[i].path = t.CGPath;
+        _arrows[i].fillColor = [UIColor colorWithWhite:1 alpha:.6].CGColor;
+        _arrows[i].transform = CATransform3DMakeRotation(i * M_PI_2, 0, 0, 1);
+        [body addSublayer:_arrows[i]];
+    }
+
+    for (int i = 0; i < 2; i++) {
+        PadStick& s = _stick[i];
+        s.shift = i ? 0 : 16;
+        s.r = 54 * k;
+        s.c = s.origin = CGPointMake(i ? rx : lx, low + 12 * k);
+        s.held = nil;
+        s.base = [self shape:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-s.r, -s.r, 2 * s.r, 2 * s.r)] fill:.2 line:.35];
+        const CGFloat q = 25 * k;
+        s.knob = [self shape:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-q, -q, 2 * q, 2 * q)] fill:0 line:.6];
+        s.knob.fillColor = [UIColor colorWithWhite:1 alpha:.28].CGColor;
+        s.base.position = s.knob.position = s.c;
+    }
+}
+
+- (void)move:(PadStick&)s to:(const CGPoint*)p {
+    CGFloat x = 0, y = 0;
+    if (p) {
+        x = (p->x - s.origin.x) / s.r; y = (p->y - s.origin.y) / s.r;
+        const CGFloat n = hypot(x, y);
+        if (n > 1) { x /= n; y /= n; }
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    s.base.position = s.origin;
+    s.knob.position = CGPointMake(s.origin.x + x * s.r, s.origin.y + y * s.r);
+    [CATransaction commit];
+    /* O curso util chega ao maximo um pouco antes da borda. */
+    uint32_t v = (uint32_t)stick((float)(x * 1.12)) << 8 | stick((float)(y * 1.12)), old = g_touch_sticks.load();
+    while (!g_touch_sticks.compare_exchange_weak(old, (old & ~(0xFFFFu << s.shift)) | v << s.shift)) {}
+}
+
+/* Os botoes sao o conjunto do que esta' sob os dedos agora. */
+- (void)refresh {
+    uint32_t b = 0;
+    for (UITouch* t in _touches) {
+        const CGPoint p = [t locationInView:self];
+        const PadItem* best = nullptr;
+        CGFloat near = 1e9;
+        for (const PadItem& i : _items) {
+            const CGFloat n = hypot(p.x - i.c.x, p.y - i.c.y);
+            if (n < i.r + 12 && n < near) { near = n; best = &i; }
+        }
+        if (best) { b |= 1u << best->bit; continue; }
+        const CGFloat x = p.x - _dpad.x, y = p.y - _dpad.y, n = hypot(x, y);
+        if (n > 8 && n < _dpadR + 16) {
+            if (y < -n * .38) b |= 1u << B_UP;
+            if (x >  n * .38) b |= 1u << B_RIGHT;
+            if (y >  n * .38) b |= 1u << B_DOWN;
+            if (x < -n * .38) b |= 1u << B_LEFT;
+        }
+    }
+    if (b & ~_down) [_tap impactOccurred];
+    _down = b;
+    g_touch_buttons = b;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (const PadItem& i : _items)
+        ((CAShapeLayer*)i.layer).fillColor = (b >> i.bit & 1)
+            ? [UIColor colorWithWhite:1 alpha:.45].CGColor : [UIColor colorWithWhite:0 alpha:.28].CGColor;
+    for (int i = 0; i < 4; i++)
+        _arrows[i].fillColor = [UIColor colorWithWhite:1 alpha:(b >> (B_UP + i) & 1) ? 1 : .6].CGColor;
+    [CATransaction commit];
+}
+- (void)releaseAll {
+    [_touches removeAllObjects];
+    for (PadStick& s : _stick) { s.held = nil; s.origin = s.c; if (s.base) [self move:s to:nullptr]; }
+    if (_arrows[0]) [self refresh];
+    g_touch_buttons = 0;
+    g_touch_sticks = 0x80808080u;
+}
+- (void)touchesBegan:(NSSet<UITouch*>*)ts withEvent:(UIEvent*)e {
+    for (UITouch* t in ts) {
+        const CGPoint p = [t locationInView:self];
+        bool stick = false;
+        for (PadStick& s : _stick) {
+            if (s.held || hypot(p.x - s.c.x, p.y - s.c.y) > s.r + 14) continue;
+            /* Comeca em zero sob o dedo: pousar fora do centro nao empurra. */
+            s.held = t; s.origin = p; stick = true;
+            [self move:s to:&p];
+            break;
+        }
+        if (!stick) [_touches addObject:t];
+    }
+    [self refresh];
+}
+- (void)touchesMoved:(NSSet<UITouch*>*)ts withEvent:(UIEvent*)e {
+    for (PadStick& s : _stick)
+        if (s.held && [ts containsObject:s.held]) {
+            const CGPoint p = [s.held locationInView:self];
+            [self move:s to:&p];
+        }
+    [self refresh];
+}
+- (void)touchesEnded:(NSSet<UITouch*>*)ts withEvent:(UIEvent*)e {
+    for (PadStick& s : _stick)
+        if (s.held && [ts containsObject:s.held]) { s.held = nil; s.origin = s.c; [self move:s to:nullptr]; }
+    [_touches minusSet:ts];
+    [self refresh];
+}
+- (void)touchesCancelled:(NSSet<UITouch*>*)ts withEvent:(UIEvent*)e { [self touchesEnded:ts withEvent:e]; }
 @end
+
+/* As threads que mais gastam CPU, para o log dizer onde o quadro demora. */
+static void log_threads(void) {
+    thread_act_array_t list; mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) return;
+    std::vector<std::pair<int, std::string>> top;
+    for (unsigned i = 0; i < n; i++) {
+        thread_extended_info_data_t x; mach_msg_type_number_t c = THREAD_EXTENDED_INFO_COUNT;
+        if (thread_info(list[i], THREAD_EXTENDED_INFO, (thread_info_t)&x, &c) == KERN_SUCCESS && x.pth_cpu_usage > 20)
+            top.push_back({x.pth_cpu_usage / 10, x.pth_name[0] ? x.pth_name : "sem nome"});
+        mach_port_deallocate(mach_task_self(), list[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof *list);
+    std::sort(top.rbegin(), top.rend());
+    fprintf(stderr, "[m10] cpu:");
+    for (size_t i = 0; i < top.size() && i < 10; i++) fprintf(stderr, " %s=%d%%", top[i].second.c_str(), top[i].first);
+    fprintf(stderr, " (%u threads)\n", n);
+}
 
 @interface M10Controller : UIViewController <UIDocumentPickerDelegate>
 @end
@@ -399,7 +646,12 @@ static void* guest_thread(void* arg) {
     UIStackView* _menu;
     UILabel* _message;
     UILabel* _hud;
-    UIView* _pad;
+    M10Pad* _pad;
+    UIButton* _menuButton;
+    UIView* _panel;
+    UIButton *_padToggle, *_infoToggle;
+    unsigned _lastShown;
+    BOOL _showInfo, _hidePad, _ended;
     BOOL _pickingElf;
     CFTimeInterval _start;
     unsigned _ticks;
@@ -456,7 +708,7 @@ static void* guest_thread(void* arg) {
     [self.view addSubview:_menu];
 
     _hud = [UILabel new];
-    _hud.textColor = UIColor.greenColor;
+    _hud.textColor = [UIColor colorWithWhite:1 alpha:.8];
     _hud.backgroundColor = [UIColor colorWithWhite:0 alpha:.5];
     _hud.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
     _hud.numberOfLines = 2;
@@ -468,7 +720,7 @@ static void* guest_thread(void* arg) {
         [_menu.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],
         [_menu.centerYAnchor constraintEqualToAnchor:g.centerYAnchor],
         [_menu.widthAnchor constraintEqualToConstant:420],
-        [_hud.topAnchor constraintEqualToAnchor:g.topAnchor],
+        [_hud.topAnchor constraintEqualToAnchor:g.topAnchor constant:50],
         [_hud.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],
     ]];
     NSDictionary* m = ARGameFolderRestore(NULL);
@@ -563,9 +815,12 @@ static void* guest_thread(void* arg) {
         return;
     }
     _menu.hidden = YES;
-    _hud.hidden = NO;
+    _showInfo = [NSUserDefaults.standardUserDefaults boolForKey:@"m10.info"];
+    _hidePad = [NSUserDefaults.standardUserDefaults boolForKey:@"m10.semControle"];
     _start = CACurrentMediaTime();
     [self buildPad];
+    [self buildPanel];
+    [self applyChoices];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
 }
 
@@ -573,62 +828,128 @@ static void* guest_thread(void* arg) {
     const unsigned shown = ppu_boot_frames_presented(), asked = cellGcm_flip_request_count();
     const unsigned draws = rsx_draw_engine_guest_draws();
     const double t = CACurrentMediaTime() - _start, mem = os_proc_available_memory() / 1048576.0;
-    NSString* state = g_guest_state.load() == 2
-        ? [NSString stringWithFormat:@"o jogo encerrou (codigo %d), veja m10-log.txt", g_guest_rc.load()] : @"rodando";
-    _hud.text = [NSString stringWithFormat:@" %@ %.0fs  quadros %u  flips pedidos %u  draws %u  livre %.0f MB ",
-                 state, t, shown, asked, draws, mem];
-    if (_ticks++ % 5 == 0)
-        fprintf(stderr, "[m10] t=%.0fs quadros=%u flips=%u draws=%u livre=%.0fMB\n", t, shown, asked, draws, mem);
+    const unsigned fps = shown - _lastShown;
+    _lastShown = shown;
+    _ended = g_guest_state.load() == 2;
+    _hud.text = _ended
+        ? [NSString stringWithFormat:@"  O jogo encerrou (codigo %d). Detalhes em m10-log.txt  ", g_guest_rc.load()]
+        : [NSString stringWithFormat:@"  %u q/s   %u desenhos   %.0f MB livres  ", fps, draws, mem];
+    _hud.hidden = !(_showInfo || _ended);
+    if (_ticks++ % 5) return;
+    static rsx_metal_engine_stats was;
+    rsx_metal_engine_stats m;
+    rsx_metal_backend_engine_stats(&m);
+    fprintf(stderr, "[m10] t=%.0fs quadros=%u (%u/s) flips=%u draws=%u livre=%.0fMB | metal: %u passes, "
+            "%u esperas da GPU (%.0f ms), %u conversoes, %u texturas, %u erros\n", t, shown, fps, asked, draws, mem,
+            m.passes - was.passes, m.waits - was.waits, (m.wait_us - was.wait_us) / 1000.0,
+            m.conversions - was.conversions, m.objects, m.gpu_errors);
+    was = m;
+    log_threads();
 }
 
 /* ---- controles na tela ---- */
-- (void)down:(UIButton*)b { g_touch_buttons.fetch_or(1u << b.tag); }
-- (void)up:(UIButton*)b { g_touch_buttons.fetch_and(~(1u << b.tag)); }
-
 - (void)buildPad {
-    _pad = [[UIView alloc] initWithFrame:self.view.bounds];
+    _pad = [[M10Pad alloc] initWithFrame:self.view.bounds];
     _pad.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _pad.multipleTouchEnabled = YES;
     [self.view addSubview:_pad];
-    /* x,y em pontos a partir do canto: x<0 mede da direita, y<0 de baixo. */
-    static const struct { const char* label; int bit, x, y, w; } keys[] = {
-        {"△", B_TRI, -130, -190, 48}, {"✕", B_CROSS, -130, -90, 48},
-        {"□", B_SQUARE, -180, -140, 48}, {"○", B_CIRCLE, -80, -140, 48},
-        {"↑", B_UP, 130, -190, 44}, {"↓", B_DOWN, 130, -90, 44},
-        {"←", B_LEFT, 82, -140, 44}, {"→", B_RIGHT, 178, -140, 44},
-        {"L2", B_L2, 70, 24, 56}, {"L1", B_L1, 140, 24, 56},
-        {"R2", B_R2, -70, 24, 56}, {"R1", B_R1, -140, 24, 56},
-        {"L3", B_L3, 210, 24, 44}, {"R3", B_R3, -210, 24, 44},
-        {"SELECT", B_SELECT, 290, -36, 70}, {"START", B_START, -290, -36, 70},
-    };
-    const CGSize z = self.view.bounds.size;
-    for (auto& k : keys) {
-        UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.tag = k.bit;
-        b.frame = CGRectMake(0, 0, k.w, 44);
-        b.center = CGPointMake(k.x < 0 ? z.width + k.x : k.x, k.y < 0 ? z.height + k.y : k.y + 20);
-        b.tintColor = UIColor.whiteColor;
-        b.backgroundColor = [UIColor colorWithWhite:1 alpha:.15];
-        b.layer.cornerRadius = 10;
-        [b setTitle:@(k.label) forState:UIControlStateNormal];
-        [b addTarget:self action:@selector(down:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
-        [b addTarget:self action:@selector(up:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
-             UIControlEventTouchDragExit | UIControlEventTouchCancel];
-        [_pad addSubview:b];
-    }
-    for (int i = 0; i < 2; i++) {
-        M10Stick* s = [[M10Stick alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
-        s.shift = i ? 0 : 16;
-        s.center = CGPointMake(i ? z.width - 270 : 270, z.height - 120);
-        s.backgroundColor = [UIColor colorWithWhite:1 alpha:.1];
-        s.layer.cornerRadius = 50;
-        [_pad addSubview:s];
-    }
-    [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification object:nil
-        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { self->_pad.hidden = YES; }];
-    [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidDisconnectNotification object:nil
-        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { self->_pad.hidden = NO; }];
-    _pad.hidden = GCController.controllers.count > 0;
+    for (NSNotificationName n in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification*) { [self applyChoices]; }];
+}
+
+/* ---- menu durante o jogo ---- */
+- (void)buildPanel {
+    UILayoutGuide* g = self.view.safeAreaLayoutGuide;
+    UIButtonConfiguration* c = UIButtonConfiguration.plainButtonConfiguration;
+    c.image = [UIImage systemImageNamed:@"ellipsis.circle"
+                      withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20]];
+    c.baseForegroundColor = [UIColor colorWithWhite:1 alpha:.55];
+    _menuButton = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    _menuButton.accessibilityLabel = @"Menu";
+    [_menuButton addTarget:self action:@selector(openPanel) forControlEvents:UIControlEventTouchUpInside];
+    _menuButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_menuButton];
+
+    _panel = [[UIView alloc] initWithFrame:self.view.bounds];
+    _panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _panel.backgroundColor = [UIColor colorWithWhite:0 alpha:.7];
+    _panel.hidden = YES;
+    UILabel* head = [UILabel new];
+    head.text = @"God of War: Ascension";
+    head.textColor = UIColor.whiteColor;
+    head.font = [UIFont boldSystemFontOfSize:20];
+    head.textAlignment = NSTextAlignmentCenter;
+    UILabel* note = [UILabel new];
+    note.text = @"O jogo continua rodando por tras deste menu.";
+    note.textColor = [UIColor colorWithWhite:1 alpha:.6];
+    note.font = [UIFont systemFontOfSize:13];
+    note.textAlignment = NSTextAlignmentCenter;
+    _padToggle = [self menuButton:@" " action:@selector(togglePad)];
+    _infoToggle = [self menuButton:@" " action:@selector(toggleInfo)];
+    UIButton* quit = [self menuButton:@"Sair do jogo" action:@selector(askQuit)];
+    UIButtonConfiguration* q = quit.configuration;
+    q.baseBackgroundColor = UIColor.systemRedColor;
+    quit.configuration = q;
+    UIStackView* v = [[UIStackView alloc] initWithArrangedSubviews:@[
+        head, note, [self menuButton:@"Continuar" action:@selector(closePanel)], _padToggle, _infoToggle, quit]];
+    v.axis = UILayoutConstraintAxisVertical;
+    v.spacing = 10;
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    [_panel addSubview:v];
+    [self.view addSubview:_panel];
+    [NSLayoutConstraint activateConstraints:@[
+        [_menuButton.topAnchor constraintEqualToAnchor:g.topAnchor constant:4],
+        [_menuButton.centerXAnchor constraintEqualToAnchor:g.centerXAnchor],
+        [_menuButton.widthAnchor constraintEqualToConstant:48],
+        [_menuButton.heightAnchor constraintEqualToConstant:44],
+        [v.centerXAnchor constraintEqualToAnchor:_panel.centerXAnchor],
+        [v.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
+        [v.widthAnchor constraintEqualToConstant:320],
+    ]];
+}
+- (void)title:(NSString*)t of:(UIButton*)b {
+    UIButtonConfiguration* c = b.configuration;
+    c.title = t;
+    c.baseBackgroundColor = [UIColor colorWithWhite:.25 alpha:1];
+    b.configuration = c;
+}
+- (void)applyChoices {
+    const BOOL hide = _hidePad || GCController.controllers.count > 0;
+    if (hide && !_pad.hidden) [_pad releaseAll];
+    _pad.hidden = hide;
+    _hud.hidden = !(_showInfo || _ended);
+    [self title:_hidePad ? @"Mostrar controles na tela" : @"Ocultar controles na tela" of:_padToggle];
+    [self title:_showInfo ? @"Ocultar desempenho" : @"Mostrar desempenho" of:_infoToggle];
+}
+- (void)openPanel { [_pad releaseAll]; _panel.hidden = NO; }
+- (void)closePanel { _panel.hidden = YES; }
+- (void)togglePad {
+    _hidePad = !_hidePad;
+    [NSUserDefaults.standardUserDefaults setBool:_hidePad forKey:@"m10.semControle"];
+    [self applyChoices];
+}
+- (void)toggleInfo {
+    _showInfo = !_showInfo;
+    [NSUserDefaults.standardUserDefaults setBool:_showInfo forKey:@"m10.info"];
+    [self applyChoices];
+}
+- (void)askQuit {
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Sair do jogo?"
+        message:@"O que nao foi salvo desde o ultimo ponto de controle sera' perdido. Nao saia enquanto o jogo estiver salvando."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sair" style:UIAlertActionStyleDestructive
+                                        handler:^(UIAlertAction*) { [self quit]; }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+/* O jogo nao tem como ser desmontado e iniciado de novo no mesmo processo, e
+ * exit() rodaria destrutores com dezenas de threads dele ainda em uso. */
+- (void)quit {
+    fprintf(stderr, "[m10] encerrado pelo usuario\n");
+    fflush(NULL);
+    [NSUserDefaults.standardUserDefaults synchronize];
+    ARGameFolderEndGuestSession();
+    _exit(0);
 }
 @end
 

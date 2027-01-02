@@ -35,6 +35,7 @@ raise SystemExit(0 if all(abs(a-b)<=20 for p in px for a,b in zip(p,(0x20,0x40,0
 P
   then ok=1; break; fi
 done
+sips -r 270 report/simulador.png --out report/simulador-deitado.png >/dev/null 2>&1 || true
 cp "$DATA/Documents/m10-log.txt" report/simulador.log || true
 tail -40 report/simulador.log || true
 xcrun simctl shutdown "$DEV" || true

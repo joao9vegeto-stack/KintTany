@@ -55,6 +55,10 @@ jobs:
         env: { PS3RECOMP_METAL_HEADLESS: "1" }
         run: |
           ./build-rt/test_shader_msl | tail -1
+          clang -fobjc-arc -fblocks -I ps3recomp/include -I ps3recomp/libs/video \
+            ps3recomp/libs/video/tests/test_metal_engine_ops.m ps3recomp/libs/video/rsx_texture_layout.c \
+            -Wl,-dead_strip -framework Metal -framework Cocoa -framework QuartzCore -o build-rt/test_metal_engine_ops
+          MTL_DEBUG_LAYER=1 ./build-rt/test_metal_engine_ops 2>&1 | tee report/metal-engine-ops.log
           for m in --draw --depth --shader --tex --mip --rtt --quads --depthtex --mrt; do
             echo "== $m"; ./build-rt/ps3recomp_host $m > report/host$m.log 2>&1 || { tail -30 report/host$m.log; exit 1; }; tail -1 report/host$m.log
           done
