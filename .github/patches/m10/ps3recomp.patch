@@ -6234,10 +6234,10 @@ index bb148c4..a7b732b 100644
          if mn == "vspltw":
 diff --git a/tools/spu_optimize.py b/tools/spu_optimize.py
 new file mode 100644
-index 0000000..69edc7a
+index 0000000..248ffdd
 --- /dev/null
 +++ b/tools/spu_optimize.py
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,471 @@
 +#!/usr/bin/env python3
 +"""Second pass over lifted SPU code: registers in C locals, transfers as tail calls.
 +
@@ -6253,7 +6253,10 @@ index 0000000..69edc7a
 +  * a direct transfer is a guaranteed tail call when nothing asks for the
 +    drain's attention (SPU_XFER in spu_context.h), the trampoline otherwise;
 +  * a loop, whether a transfer to the function itself or a goto, keeps its
-+    registers in the locals from one iteration to the next.
++    registers in the locals from one iteration to the next;
++  * with --fuse, functions that form a loop between them become one body, at the places the
++    loop is entered, so that going round it does not go through ctx. Every
++    function also stays on its own for whoever branches into the middle.
 +What a function leaves in ctx and in the local store is unchanged
 +(tools/spu_optimize_diff.py runs every function both ways and compares).
 +
@@ -6411,11 +6414,14 @@ index 0000000..69edc7a
 +ENDS = ("xfer", "self", "ind", "goto", "exit")
 +
 +
-+def rewrite(name, lines):
-+    ops = parse(lines, name)
-+    if ops is None:
-+        return None
-+    # unreachable tail after an unconditional way out (padding the lifter kept)
++JUMPS = ("self", "if-self", "goto", "if-goto")
++FUSE = "--fuse" in sys.argv     # measured at 4% of the SPU time for 40% more code: off
++MAX_OPS, MAX_MEMBERS, MAX_ENTRIES = 2500, 40, 3
++
++
++def prune(ops):
++    """Drop the unreachable tail after an unconditional way out (padding the
++    lifter kept)."""
 +    out_ops, dead = [], False
 +    for o in ops:
 +        if o.kind == "label":
@@ -6424,30 +6430,71 @@ index 0000000..69edc7a
 +            out_ops.append(o)
 +        if o.kind in ENDS:
 +            dead = True
-+    ops = out_ops
-+    used = set()
-+    for o in ops:
-+        used |= o.reads | o.writes
-+    if any(o.kind in ("self", "if-self") for o in ops):
-+        ops.insert(0, Op("label", target="top_"))
-+        for o in ops:
-+            if o.kind in ("self", "if-self"):
-+                o.target = "top_"
++    return out_ops
++
++
++def copy(o, **kw):
++    n = Op(o.kind, o.text, o.reads, o.writes, o.arg, o.pc, o.target)
++    for k, v in kw.items():
++        setattr(n, k, v)
++    return n
++
++
++def fuse(name, members, parsed):
++    """The ops of every member, name first; a transfer between two of them is
++    a jump. arg of a jump keeps the function, for the way through the drain."""
++    res = []
++    for f in [name] + sorted(members - {name}):
++        res.append(Op("label", target="top_" + f))
++        for o in parsed[f]:
++            if o.kind in ("label", "goto", "if-goto"):
++                res.append(copy(o, target=o.target + "_" + f))
++            elif o.kind in ("self", "if-self"):
++                res.append(copy(o, target="top_" + f, arg=f))
++            elif o.kind in ("xfer", "if-xfer") and o.target in members:
++                res.append(copy(o, kind="self" if o.kind == "xfer" else "if-self",
++                                target="top_" + o.target, arg=o.target))
++            else:
++                res.append(o)
++        if not parsed[f] or parsed[f][-1].kind not in ENDS:
++            res.append(Op("exit", "return;"))
++    return res
++
++
++def emit(name, ops):
++    fused = sum(o.kind == "label" and o.target.startswith("top_") for o in ops) > 1
++    aimed = {o.target for o in ops if o.kind in JUMPS}
++    ops = [o for o in ops if o.kind != "label" or o.target in aimed or o.target.startswith("loc_")]
 +    where = {o.target: i for i, o in enumerate(ops) if o.kind == "label"}
 +
-+    # What a loop header may take for granted: every register its body touches,
-+    # as long as nothing in the body can change ctx behind the locals.
-+    header = {l: set() for l in where}
-+    for l, h in where.items():
-+        back = [i for i, o in enumerate(ops) if i > h and o.target == l and
-+                o.kind in ("self", "if-self", "goto", "if-goto")]
-+        if not back:
-+            continue
-+        body = ops[h + 1:max(back) + 1]
-+        if any(o.kind == "opaque" for o in body):
-+            continue
-+        for o in body:
-+            header[l] |= o.reads | o.writes
++    # What a label takes for granted: the registers touched from there on, up
++    # to anything that can change ctx behind the locals. Every edge into the
++    # label brings them (edge() below), so any choice is correct; this one is
++    # what lets a loop go round without ctx.
++    touch = [(o.reads | o.writes) if o.kind != "ind" else set() for o in ops]
++    after = [set() for _ in range(len(ops) + 1)]
++    looped = set()
++    for i, o in enumerate(ops):
++        if o.kind in JUMPS and where[o.target] <= i:
++            looped.add(o.target)
++    changed = bool(looped)
++    while changed:
++        changed = False
++        for i in range(len(ops) - 1, -1, -1):
++            o = ops[i]
++            if o.kind == "opaque":
++                continue
++            new = touch[i] | (after[i + 1] if o.kind not in ENDS else set())
++            if o.kind in JUMPS:
++                new |= after[where[o.target]]
++            if new != after[i]:
++                after[i] = new
++                changed = True
++    header = {l: set(after[i]) for l, i in where.items()}
++    written = set()
++    for o in ops:
++        written |= o.writes
++    hdirty = {l: h & written for l, h in header.items()}
 +
 +    out, valid, dirty, ind = [], set(), set(), "        "
 +
@@ -6462,7 +6509,7 @@ index 0000000..69edc7a
 +    def edge(label, pad):
 +        """Bring the locals to what the label expects."""
 +        want = header[label]
-+        res = [pad + "ctx->gpr[%d] = r%d;" % (r, r) for r in sorted(dirty - want)]
++        res = [pad + "ctx->gpr[%d] = r%d;" % (r, r) for r in sorted(dirty - hdirty[label])]
 +        res += [pad + "r%d = ctx->gpr[%d];" % (r, r) for r in sorted(want - valid)]
 +        return res
 +
@@ -6476,9 +6523,10 @@ index 0000000..69edc7a
 +                res.append(pad + "ctx->int_enable = %s;" % en)
 +            return res + [pad + "SPU_XFER_IND(ctx, ctx->gpr[%d]._u32[0]);" % r]
 +        if o.kind.endswith("self"):
-+            return [pad + "if (SPU_XFER_OK(ctx)) {"] + edge("top_", pad + "    ") + \
-+                   [pad + "    goto top_;", pad + "}"] + flush(pad) + \
-+                   [pad + "SPU_XFER_SLOW(ctx, %s, %s);" % (o.pc, name)]
++            return [pad + "if (SPU_XFER_OK(ctx)) {"] + edge(o.target, pad + "    ") + \
++                   ([pad + "    ctx->pc = %s;" % o.pc] if fused else []) + \
++                   [pad + "    goto %s;" % o.target, pad + "}"] + flush(pad) + \
++                   [pad + "SPU_XFER_SLOW(ctx, %s, %s);" % (o.pc, o.arg)]
 +        raise AssertionError(o.kind)
 +
 +    dead = False
@@ -6488,7 +6536,7 @@ index 0000000..69edc7a
 +            if not dead:
 +                out.extend(edge(o.target, ind))
 +            out.append("%s:;" % o.target)
-+            valid, dirty, dead = set(header[o.target]), set(header[o.target]), False
++            valid, dirty, dead = set(header[o.target]), set(hdirty[o.target]), False
 +            continue
 +        if k == "opaque":
 +            out.extend(flush(ind))
@@ -6546,11 +6594,84 @@ index 0000000..69edc7a
 +    return head + ([text] if text else []) + ["}"]
 +
 +
++def components(nodes, succ):
++    """Strongly connected components with a cycle, iteratively (Tarjan)."""
++    index, low, on, stack, res = {}, {}, set(), [], []
++    for root in nodes:
++        if root in index:
++            continue
++        work = [(root, iter(sorted(succ[root] & nodes)))]
++        index[root] = low[root] = len(index); stack.append(root); on.add(root)
++        while work:
++            v, it = work[-1]
++            for w in it:
++                if w not in index:
++                    index[w] = low[w] = len(index); stack.append(w); on.add(w)
++                    work.append((w, iter(sorted(succ[w] & nodes))))
++                    break
++                if w in on:
++                    low[v] = min(low[v], index[w])
++            else:
++                work.pop()
++                if work:
++                    low[work[-1][0]] = min(low[work[-1][0]], low[v])
++                if low[v] == index[v]:
++                    c = set()
++                    while True:
++                        w = stack.pop(); on.discard(w); c.add(w)
++                        if w == v:
++                            break
++                    if len(c) > 1:
++                        res.append(c)
++    return res
++
++
++def regions(parsed):
++    """{entry function: member functions} for the loops worth one body."""
++    succ = {f: {o.target for o in ops if o.kind in ("xfer", "if-xfer")} & set(parsed)
++            for f, ops in parsed.items()}
++    res, todo = {}, components(set(parsed), succ)
++    while todo:
++        c = todo.pop()
++        back = {}
++        for f in c:
++            for g in succ[f] & c:
++                if g <= f:                   # names end in the address
++                    back[g] = back.get(g, 0) + 1
++        head = min(back) if back else min(c)
++        size = sum(len(parsed[f]) for f in c)
++        if size > MAX_OPS or len(c) > MAX_MEMBERS:
++            for f in c:                      # too big as a whole: its inner loops
++                succ[f] = succ[f] - {head}
++            todo += components(c, succ)
++            continue
++        into = {}
++        for f in parsed:
++            if f not in c:
++                for g in succ[f] & c:
++                    into[g] = into.get(g, 0) + 1
++        entries = [head] + sorted((g for g in into if g != head), key=lambda g: -into[g])
++        for g in entries[:MAX_ENTRIES]:
++            res[g] = c
++    return res
++
++
 +def convert(path):
 +    src = open(path, encoding="utf-8", errors="surrogateescape").read()
 +    if MARK in src:
 +        return path, 0, 0
 +    lines, out, i, done, kept = src.split("\n"), [], 0, 0, 0
++    parsed, k = {}, 0
++    while k < len(lines):
++        m = FUNC.match(lines[k])
++        k += 1
++        if m:
++            e = lines.index("}", k)
++            ops = parse(lines[k:e], m.group(1))
++            if ops is not None:
++                parsed[m.group(1)] = prune(ops)
++            k = e
++    loops = regions(parsed) if FUSE else {}
 +    while i < len(lines):
 +        m = FUNC.match(lines[i])
 +        if not m:
@@ -6559,7 +6680,8 @@ index 0000000..69edc7a
 +        j = i + 1
 +        while lines[j] != "}":
 +            j += 1
-+        new = rewrite(m.group(1), lines[i + 1:j])
++        f = m.group(1)
++        new = emit(f, fuse(f, loops.get(f, {f}), parsed)) if f in parsed else None
 +        if new is None:
 +            for l in lines[i:j + 1]:
 +                link = LINK.match(l.strip())
@@ -6589,10 +6711,10 @@ index 0000000..69edc7a
 +    main()
 diff --git a/tools/spu_optimize_diff.c b/tools/spu_optimize_diff.c
 new file mode 100644
-index 0000000..80a86e0
+index 0000000..4f56333
 --- /dev/null
 +++ b/tools/spu_optimize_diff.c
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,127 @@
 +/* Runs every function of an image as lifted and as optimised from the same
 + * random state and compares what each leaves behind. See spu_optimize_diff.py.
 + * usage: diff LIFTED.so OPTIMISED.so NAMES SEEDS STEPS */
@@ -6657,9 +6779,10 @@ index 0000000..80a86e0
 +    }
 +    c->ls = c->ls_store; c->status = 1; c->image_id = 300; c->pic_base = (uint32_t)(rnd() & 0x3FF0); c->host_depth = rnd() & 1;
 +}
++static int s_limit_us = 30000;
 +static int run(spu_context* c, fn_t f)
 +{
-+    struct itimerval t = {{0, 0}, {0, 30000}}, off = {{0, 0}, {0, 0}};
++    struct itimerval t = {{0, 0}, {0, s_limit_us}}, off = {{0, 0}, {0, 0}};
 +    trace = 14695981039346656037ull; events = 0;
 +    const int r = sigsetjmp(env, 1);
 +    if (!r) {
@@ -6691,9 +6814,16 @@ index 0000000..80a86e0
 +        if (!p || !q) { printf("missing %s\n", name); bad++; continue; }
 +        for (int s = 0; s < seeds; s++) {
 +            fill(o); memcpy(x, o, sizeof *o); memcpy(y, o, sizeof *o); x->ls = x->ls_store; y->ls = y->ls_store;
-+            const int rx = run(x, p); const uint64_t tx = trace; const unsigned ex = events;
++            s_limit_us = 30000;
++            int rx = run(x, p); uint64_t tx = trace; unsigned ex = events;
 +            if (rx == 2) { slow++; continue; }
-+            const int ry = run(y, q);
++            int ry = run(y, q);
++            if (ry == 2) {   /* one side just inside the limit, the other just past it: settle it with a long one */
++                memcpy(x, o, sizeof *o); memcpy(y, o, sizeof *o); x->ls = x->ls_store; y->ls = y->ls_store;
++                s_limit_us = 800000;
++                rx = run(x, p); tx = trace; ex = events;
++                ry = run(y, q);
++            }
 +            const char* why = rx != ry ? "way out" : memcmp(x->gpr, y->gpr, sizeof x->gpr) ? "registers" :
 +                memcmp(x->ls_store, y->ls_store, SPU_LS_SIZE) ? "local store" : (tx != trace || ex != events) ? "calls" :
 +                ((x->pc ^ y->pc) & SPU_LS_MASK) ? "pc" : strcmp(target(x), target(y)) ? "target" :

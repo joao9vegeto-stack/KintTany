@@ -76,8 +76,9 @@ O tradutor gera uma função por bloco e guarda os 128 registradores em memória
 `tools/spu_optimize.py` (no patch do ps3recomp) põe os registradores em variáveis locais e
 troca a volta ao despachante por salto direto. Ganho medido com o jogo sozinho no Linux:
 **só cerca de 8% de CPU** nas threads de SPU (o custo do runtime caiu quase à metade, mas cada
-bloco ainda carrega e grava registradores demais na entrada e na saída; é o próximo ponto a
-atacar). No iPhone o ganho ainda não foi medido. Toda mudança nele passa por `spu_optimize_diff.py`, que executa o original e o
+bloco ainda carrega e grava registradores demais na entrada e na saída). No iPhone o ganho ainda não foi medido. Juntar num
+corpo só as funções que formam um laço (`--fuse`, desligado) passou no teste diferencial, mas
+rendeu só uns 4% numa medição, com 40% mais código. Toda mudança nele passa por `spu_optimize_diff.py`, que executa o original e o
 otimizado com as mesmas entradas e compara registradores e memória.
 O clang do Xcode pode cair em recursão infinita com esse código: compilar com o clang 19 no
 Linux, com alvo arm64, reproduz a queda sem gastar um run.
